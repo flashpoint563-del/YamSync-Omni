@@ -5,6 +5,7 @@ package io.github.audiz
  * Устраняют опечатки и централизуют доступ к настройкам приложения.
  */
 object AppConfigKeys {
+    const val STAR_PROMPT_STATE = "star_prompt_state"
     const val DOWNLOAD_QUALITY = "download_quality"
     const val APP_THEME = "app_theme"
     const val ACCENT_COLOR = "accent_color"
@@ -20,6 +21,8 @@ object AppConfigKeys {
     const val EQ_PRESET = "eq_preset"
     const val SESSION_COOKIE = "session_cookie"
     const val KNOWN_LATEST_VERSION = "known_latest_version"
+    const val KNOWN_LATEST_RELEASE_URL = "known_latest_release_url"
+    const val LAST_UPDATE_CHECK_AT = "last_update_check_at"
     const val RECENT_THEMATIC_WAVES = "recent_thematic_waves"
     const val LAST_WAVE_STYLE = "last_wave_style"
     const val CUSTOM_LOCAL_SOURCES = "custom_local_sources"
@@ -27,6 +30,7 @@ object AppConfigKeys {
     const val UI_WATCHDOG_ENABLED = "ui_watchdog_enabled"
     const val YAMSYNC_DEVICE_TOKEN = "yamsync_device_token"
     const val YAMSYNC_KNOWN_DEVICES = "yamsync_known_devices"
+    const val PLAYER_UP_NEXT = "player_up_next"
     const val PLAYER_SHUFFLE = "player_shuffle"
     const val MOBILE_PLAYER_EXPANDED = "mobile_player_expanded"
     const val TRACKS_LIST_VISIBLE = "tracks_list_visible"

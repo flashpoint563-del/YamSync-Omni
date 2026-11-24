@@ -77,6 +77,10 @@ fun ArtistTracksList(
     onArtistClick: ((artistId: String, artistName: String) -> Unit)? = null,
     isTrackInPlaylist: ((FullTrackInfo) -> Boolean)? = null,
     bottomPadding: Dp = 100.dp,
+    scrollToTrackRequest: Any? = null,
+    onScrollToTrackHandled: (Any) -> Unit = {},
+    highlightedTrackId: String? = null,
+    isPlaybackQueue: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()

@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.audiz.api.MusicRepository
 import io.github.audiz.models.YandexMusicResponse
+import io.github.audiz.models.SearchResult
+import io.github.audiz.models.TypedResult
+import io.github.audiz.models.toTrackInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullAlbumInfo
@@ -18,7 +21,9 @@ import io.github.audiz.download.DownloadManager
 import io.github.audiz.player.LocalTrackResolver
 import io.github.audiz.player.PlaybackManager
 import io.github.audiz.player.PlaybackQueueSource
+import io.github.audiz.player.PlaybackQueueManager
 import io.github.audiz.player.PlayerUiState
+import io.github.audiz.player.resolvePlayerArtist
 import io.github.audiz.playlist.PlaylistManager
 import io.github.audiz.playlist.PlaylistDownloadProgress
 import io.github.audiz.settings.SettingsManager
@@ -31,7 +36,14 @@ import io.github.audiz.models.LastPlaybackSession
 import io.github.audiz.models.LastPlaybackType
 import io.github.audiz.player.PlaybackSessionManager
 import io.github.audiz.tracklist.TrackListCoordinator
+import io.github.audiz.tracklist.TrackListNavigation
+import io.github.audiz.tracklist.TrackListScrollRequest
 import io.github.audiz.util.AppLogger
+import io.github.audiz.search.SearchSuggestion
+import io.github.audiz.search.SearchSuggestionType
+import io.github.audiz.search.buildSearchSuggestions
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -140,7 +152,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     val isUserPlaylistsLoading: Boolean
         get() = playlistManager.isUserPlaylistsLoading
     var currentOpenUserPlaylist: PlaylistInfo?
-        get() = playlistManager.currentOpenUserPlaylist
+        get() = if (trackListNavigation.isPreview) trackListCoordinator.viewedUserPlaylist else playlistManager.currentOpenUserPlaylist
         set(value) { playlistManager.currentOpenUserPlaylist = value }
 
     // ☁️ Кеш идентификаторов треков пользовательских плейлистов Яндекс (kind -> Set<trackId>)
@@ -203,6 +215,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     val currentWaveSeeds: List<String> get() = waveManager.currentWaveSeeds
     val recentThematicWaves: List<ThematicWavePreset> get() = waveManager.recentThematicWaves
     val defaultThematicWaves: List<ThematicWavePreset> get() = waveManager.defaultThematicWaves
+    val thematicWavePresets: List<ThematicWavePreset> get() = WaveManager.ALL_STYLE_PRESETS
 
     // 🔑 Сервис авторизации:
     val cookieService: YandexCookieService get() = settingsManager.cookieService
@@ -210,6 +223,13 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     var authStatusMessage: String?
         get() = settingsManager.authStatusMessage
         set(value) { settingsManager.authStatusMessage = value }
+    private val messageEvents = Channel<String>(Channel.CONFLATED)
+    val messages = messageEvents.receiveAsFlow()
+
+    private fun showMessage(message: String) {
+        messageEvents.trySend(message)
+    }
+
     var storageStatusMessage: String?
         get() = settingsManager.storageStatusMessage
         set(value) { settingsManager.storageStatusMessage = value }
@@ -306,7 +326,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 trackId = trackId,
                 albumId = albumId
             )
-            storageStatusMessage = "📋 Ссылка на трек скопирована в буфер обмена"
+            showMessage("📋 Ссылка на трек скопирована в буфер обмена")
         } catch (e: Exception) {
             errorMessage = "Ошибка при отправке трека: ${e.message}"
         }
@@ -449,14 +469,16 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         onStopPlayback = { playbackManager.stopPlayback() },
         onTrackDeleted = { trackId, wasPlaying ->
             val cleanId = trackId.removePrefix("local:")
-            val removedIndex = loadedTracks.indexOfFirst {
+            val queueTracks = trackListNavigation.active.loadedTracks
+            val removedIndex = queueTracks.indexOfFirst {
                 it.id == trackId || it.realId == trackId ||
                 it.id.removePrefix("local:") == cleanId ||
                 it.realId?.removePrefix("local:") == cleanId
             }
 
             // Безусловно удаляем трек из текущего списка loadedTracks и allTrackIds
-            trackListCoordinator.removeTrack(trackId)
+            trackListNavigation.active.removeTrack(trackId)
+            if (trackListNavigation.isPreview) trackListCoordinator.removeTrack(trackId)
 
             // Очищаем трек из локальных плейлистов
             playlistManager.removeTrackFileFromAllPlaylists(cleanId)
@@ -464,9 +486,9 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             // Если удаленный трек играл прямо сейчас и в списке еще остались треки —
             // плавно переключаемся на следующий трек в очереди
             if (wasPlaying) {
-                if (loadedTracks.isNotEmpty()) {
-                    val nextIndex = if (removedIndex != -1) removedIndex.coerceIn(0, loadedTracks.size - 1) else 0
-                    val nextTrack = loadedTracks[nextIndex]
+                if (queueTracks.isNotEmpty()) {
+                    val nextIndex = if (removedIndex != -1) removedIndex.coerceIn(0, queueTracks.size - 1) else 0
+                    val nextTrack = queueTracks[nextIndex]
                     playTrack(
                         trackId = nextTrack.id,
                         trackTitle = nextTrack.title,
@@ -482,17 +504,19 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             }
         },
         onAllTracksCleared = {
-            trackListCoordinator.clearAll()
+            trackListNavigation.active.clearAll()
+            if (trackListNavigation.isPreview) trackListCoordinator.clearAll()
             stopPlayback()
         },
         onError = { errorMessage = it },
-        onStatusMessage = { storageStatusMessage = it },
+        onStatusMessage = ::showMessage,
+        onStorageStatusMessage = { storageStatusMessage = it },
         findTrackInfo = { playbackManager.findTrackInfo(it) },
         getPlayingTrackCoverUrl = { playerCoverUri }
     )
 
     // 💾 МЕНЕДЖЕР СЕССИИ ВОСПРОИЗВЕДЕНИЯ (Восстановление плейлиста или Волны при рестарте)
-    val playbackSessionManager = PlaybackSessionManager()
+    val playbackSessionManager = PlaybackSessionManager(viewModelScope)
 
     // 🎵 АУДИОПЛЕЕР (Делегирован в PlaybackManager):
     val playbackManager: PlaybackManager = PlaybackManager(
@@ -500,27 +524,36 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         repository = repository,
         localTrackResolver = localTrackResolver,
         queueSource = object : PlaybackQueueSource {
-            override fun getLoadedTracks(): List<FullTrackInfo> = trackListCoordinator.loadedTracks
+            override fun getLoadedTracks(): List<FullTrackInfo> = trackListNavigation.active.loadedTracks
             override fun getSearchTracks(): List<FullTrackInfo> =
                 searchResult?.result?.results?.filter { it.type == "track" }?.mapNotNull { it.track?.toFullTrackInfo() } ?: emptyList()
-            override suspend fun loadMoreTracks(): Boolean = trackListCoordinator.loadNextPageChunk()
+            override suspend fun loadMoreTracks(): Boolean = trackListNavigation.active.loadNextPageChunk()
         },
         waveBridge = waveManager,
         getSelectedQuality = { settingsManager.selectedQuality },
         isRecordToDisk = { downloadManager.isRecordToDiskActive },
         onTrackSavedToDisk = { downloadManager.incrementDownloadVersion() },
         onTrackStarted = { trackId, title, artist, cover, isWave ->
-            if (isWave) {
-                playbackSessionManager.recordWave(waveManager.currentWaveTitle, waveManager.currentWaveSeeds)
+            if (playbackManager.upNextQueue.state.current?.inserted != true) {
+                if (isWave) {
+                    playbackSessionManager.recordWave(waveManager.currentWaveTitle, waveManager.currentWaveSeeds)
+                }
+                playbackSessionManager.updateLastTrack(
+                    trackId = trackId,
+                    trackTitle = title,
+                    artistName = artist,
+                    coverUri = cover,
+                    durationMs = playbackManager.durationMs,
+                    trackInfo = playbackManager.findTrackInfo(trackId)
+                )
             }
-            playbackSessionManager.updateLastTrack(
-                trackId = trackId,
-                trackTitle = title,
-                artistName = artist,
-                coverUri = cover
-            )
         },
-        onError = { errorMessage = it }
+        onError = { errorMessage = it },
+        onTrackMetadataChanged = { track ->
+            if (playbackManager.upNextQueue.state.current?.inserted != true) {
+                playbackSessionManager.updateTrackMetadata(track)
+            }
+        }
     )
 
     // 📂 МЕНЕДЖЕР ПЛЕЙЛИСТОВ:
@@ -530,27 +563,89 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         getMusicStoragePath = { settingsManager.musicStoragePath },
         getAccessToken = { settingsManager.currentAccessToken },
         downloadManager = downloadManager,
-        onStatusMessage = { storageStatusMessage = it },
+        onStatusMessage = ::showMessage,
         onError = { errorMessage = it }
     )
 
     // 📋 КООРДИНАТОР СПИСКА ТРЕКОВ, ОЧЕРЕДЕЙ И ПАГИНАЦИИ:
-    val trackListCoordinator: TrackListCoordinator = TrackListCoordinator(
-        scope = viewModelScope,
-        repository = repository,
-        playbackManager = playbackManager,
-        playbackSessionManager = playbackSessionManager,
-        playlistManager = playlistManager,
-        localMediaManager = localMediaManager,
-        getMusicStoragePath = { settingsManager.musicStoragePath },
-        getSearchResult = { searchResult },
-        onPlayTrack = { trackId, trackTitle, artistName, albumId, isManual, isWave, source ->
-            playTrack(trackId, trackTitle, artistName, albumId, isManual, isWave, source)
-        },
-        onSetTracksListVisible = { isTracksListVisible = it },
-        onLoadingChanged = { isLoading = it },
-        onError = { errorMessage = it }
-    )
+    private val trackListNavigation = TrackListNavigation(createTrackListCoordinator())
+
+    val trackListCoordinator: TrackListCoordinator
+        get() = trackListNavigation.displayed
+
+    private fun createTrackListCoordinator(): TrackListCoordinator {
+        lateinit var coordinator: TrackListCoordinator
+        coordinator = TrackListCoordinator(
+            scope = viewModelScope,
+            repository = repository,
+            playbackManager = playbackManager,
+            playbackSessionManager = playbackSessionManager,
+            playlistManager = playlistManager,
+            localMediaManager = localMediaManager,
+            getMusicStoragePath = { settingsManager.musicStoragePath },
+            getSearchResult = { searchResult },
+            onPlayTrack = { trackId, trackTitle, artistName, albumId, isManual, isWave, source ->
+                playTrack(trackId, trackTitle, artistName, albumId, isManual, isWave, source)
+            },
+            onSetTracksListVisible = { if (trackListCoordinator === coordinator) isTracksListVisible = it },
+            onLoadingChanged = { if (trackListCoordinator === coordinator) isLoading = it },
+            onError = {
+                if (trackListCoordinator === coordinator) {
+                    errorMessage = it
+                    if (it != null) queueScrollRequest = null
+                }
+            }
+        )
+        return coordinator
+    }
+
+    private fun closeTrackListPreview() {
+        val preview = trackListNavigation.closePreview() ?: return
+        preview.dispose()
+        isLoading = false
+    }
+
+    private fun playbackListForNavigation(): TrackListCoordinator {
+        queueScrollRequest = null
+        closeTrackListPreview()
+        return trackListNavigation.active
+    }
+
+    var queueScrollRequest by mutableStateOf<TrackListScrollRequest?>(null)
+        private set
+    private var queueScrollRequestId = 0L
+
+    fun requestScrollToTrack(trackId: String) {
+        queueScrollRequest = TrackListScrollRequest(++queueScrollRequestId, trackId)
+    }
+
+    private fun requestScrollToPlayingTrack() {
+        val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
+        val queue = trackListNavigation.active
+        val isInQueue = queue.loadedTracks.any { PlaybackQueueManager.isSameTrack(it, trackId) } ||
+            queue.allTrackIds.any { PlaybackQueueManager.isSameTrackId(it, trackId) }
+        if (isInQueue) {
+            queueScrollRequest = TrackListScrollRequest(++queueScrollRequestId, trackId)
+        }
+    }
+
+    fun consumeQueueScrollRequest(request: TrackListScrollRequest) {
+        if (queueScrollRequest == request) queueScrollRequest = null
+    }
+
+    val isPreviewingTrackList: Boolean
+        get() = trackListNavigation.isPreview
+
+    private fun browseTrackList(session: LastPlaybackSession, load: (TrackListCoordinator) -> Unit) {
+        queueScrollRequest = null
+        closeTrackListPreview()
+        val coordinator = createTrackListCoordinator().apply { isBrowsingPreview = true }
+        trackListNavigation.browse(coordinator, session)
+        load(coordinator)
+    }
+
+    val hasPlaybackQueue: Boolean
+        get() = trackListNavigation.active.loadedTracks.isNotEmpty() || (isWaveMode && waveTracks.isNotEmpty())
 
     // ⚡ МЕНЕДЖЕР P2P СИНХРОНИЗАЦИИ YAMSYNC:
     val yamSyncManager: io.github.audiz.sync.YamSyncManager = io.github.audiz.sync.YamSyncManager(
@@ -606,7 +701,8 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun getCurrentPlayingTrackInfo(): FullTrackInfo? {
         val id = playerTrackId
         if (id != null) {
-            val loaded = loadedTracks.firstOrNull { it.id == id || it.realId == id }
+            val loaded = playbackManager.findTrackInfo(id)
+                ?: loadedTracks.firstOrNull { it.id == id || it.realId == id }
             if (loaded != null) return loaded
             if (currentWaveTrack?.id == id) return currentWaveTrack
             val cleanArtist = playerArtistName.ifBlank { "Unknown Artist" }
@@ -678,7 +774,10 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             loadPersonalPlaylists()
             loadUserPlaylists()
         }
-        restoreLastPlaybackSession()
+        viewModelScope.launch {
+            playbackManager.restoreUpNextQueue()
+            restoreLastPlaybackSession()
+        }
     }
 
     /**
@@ -692,14 +791,15 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
             if (session == null || session.type == LastPlaybackType.WAVE) {
                 isTracksListVisible = false
-                if (currentAccessToken.isNotBlank()) {
+                if (currentAccessToken.isNotBlank() || !session?.lastTrackId.isNullOrBlank()) {
                     val seeds = session?.waveSeeds?.takeIf { it.isNotEmpty() } ?: savedWaveStyle?.seeds ?: emptyList()
                     val title = session?.waveTitle ?: savedWaveStyle?.title
-                    if (seeds.isNotEmpty()) {
-                        startThematicWave(title, seeds, autoPlay = false)
-                    } else {
-                        loadInitialWave(autoPlay = false)
-                    }
+                    waveManager.restoreSession(
+                        (session ?: LastPlaybackSession(type = LastPlaybackType.WAVE)).copy(
+                            waveTitle = title,
+                            waveSeeds = seeds
+                        )
+                    )
                 }
                 return
             }
@@ -729,7 +829,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
                 loadInitialWave(autoPlay = true)
             }
         } else {
-            trackListCoordinator.restorePlaylistSession(session, wasTracksListVisible = true)
+            playbackListForNavigation().restorePlaylistSession(session, wasTracksListVisible = true)
         }
     }
 
@@ -737,7 +837,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         if (session.type == LastPlaybackType.WAVE) {
             resumeLastSession(session)
         } else {
-            trackListCoordinator.restorePlaylistSession(session, wasTracksListVisible)
+            playbackListForNavigation().restorePlaylistSession(session, wasTracksListVisible)
         }
     }
 
@@ -746,10 +846,12 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     fun loadInitialWave(autoPlay: Boolean = false, source: TrackPlaySource = TrackPlaySource.PLAY) {
+        if (autoPlay) playbackManager.clearUpNextForSelection()
         waveManager.loadInitialWave(autoPlay, source)
     }
 
     fun playWaveTrack(index: Int = waveCurrentIndex, source: TrackPlaySource = TrackPlaySource.PLAY) {
+        playbackManager.clearUpNextForSelection()
         playbackSessionManager.recordWave(waveManager.currentWaveTitle, waveManager.currentWaveSeeds)
         waveManager.playWaveTrack(index, source)
     }
@@ -773,8 +875,18 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     fun startThematicWave(title: String?, seeds: List<String>, autoPlay: Boolean = true) {
+        if (autoPlay) playbackManager.clearUpNextForSelection()
         playbackSessionManager.recordWave(title, seeds)
         waveManager.startThematicWave(title, seeds, autoPlay = autoPlay)
+    }
+
+    fun selectWaveTheme(theme: ThematicWavePreset? = null) {
+        if (isWaveLoading) return
+        if (isWaveMode && currentWaveSeeds == theme?.seeds.orEmpty()) {
+            if (playerIsPaused || !playerIsPlaying) togglePlayPauseWave()
+            return
+        }
+        if (theme == null) resetToDefaultWave() else startThematicWave(theme.title, theme.seeds)
     }
 
     fun refreshDefaultThematicWaves() {
@@ -782,6 +894,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     fun resetToDefaultWave() {
+        playbackManager.clearUpNextForSelection()
         playbackSessionManager.recordWave(null, emptyList())
         waveManager.resetToDefaultWave()
     }
@@ -802,6 +915,163 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         settingsManager.saveMusicPath(newPath)
     }
 
+    var highlightedTrackId by mutableStateOf<String?>(null)
+        private set
+
+    fun highlightTrack(trackId: String) {
+        highlightedTrackId = trackId
+        viewModelScope.launch {
+            delay(4000)
+            if (highlightedTrackId == trackId) {
+                highlightedTrackId = null
+            }
+        }
+    }
+
+    private var cachedLocalTracks: List<FullTrackInfo> = emptyList()
+    private var cachedLocalTracksKey: String = ""
+    private var cachedLocalTracksVersion: Long = -1L
+    private val localTracksLock = Any()
+
+    fun getCachedLocalTracks(): List<FullTrackInfo> {
+        val storagePath = settingsManager.musicStoragePath.trim()
+        val sourcesSnapshot = localMediaManager.customSources.toList()
+        val currentVersion = LocalTrackResolver.globalCacheVersion
+        val currentKey = buildString {
+            append(storagePath).append(";")
+            for (src in sourcesSnapshot) {
+                append(src.id).append(":").append(src.path).append(";")
+            }
+        }
+
+        synchronized(localTracksLock) {
+            if (cachedLocalTracksVersion == currentVersion && cachedLocalTracksKey == currentKey && cachedLocalTracks.isNotEmpty()) {
+                return cachedLocalTracks
+            }
+
+            val allTracks = mutableListOf<FullTrackInfo>()
+            val scannedFolders = mutableSetOf<String>()
+
+            // 1. Сканируем пользовательские источники (папки, одиночные файлы, плейлисты)
+            for (src in sourcesSnapshot) {
+                try {
+                    when (src.type) {
+                        LocalSourceType.FOLDER -> {
+                            val cleanPath = src.path.trim().replace('\\', '/')
+                            if (cleanPath.isNotBlank() && scannedFolders.add(cleanPath)) {
+                                allTracks.addAll(scanDownloadedTracks(cleanPath))
+                            }
+                        }
+                        LocalSourceType.SINGLE_FILE,
+                        LocalSourceType.PLAYLIST_FILE -> {
+                            allTracks.addAll(localMediaManager.getTracksForSource(src))
+                        }
+                    }
+                } catch (e: Exception) {
+                    AppLogger.e("SearchViewModel", "Ошибка сканирования источника '${src.name}': ${e.message}")
+                }
+            }
+
+            // 2. Сканируем стандартную папку хранилища, если она ещё не была охвачена
+            val cleanStorage = storagePath.replace('\\', '/')
+            if (cleanStorage.isNotBlank()) {
+                val alreadyCovered = scannedFolders.any { folder ->
+                    cleanStorage == folder || cleanStorage.startsWith(folder.trimEnd('/') + "/")
+                }
+                if (!alreadyCovered && scannedFolders.add(cleanStorage)) {
+                    try {
+                        allTracks.addAll(scanDownloadedTracks(cleanStorage))
+                    } catch (e: Exception) {
+                        AppLogger.e("SearchViewModel", "Ошибка сканирования storagePath: ${e.message}")
+                    }
+                }
+            }
+
+            val deduplicated = allTracks.distinctBy { it.realId ?: it.id }
+            cachedLocalTracks = deduplicated
+            cachedLocalTracksKey = currentKey
+            cachedLocalTracksVersion = currentVersion
+            return deduplicated
+        }
+    }
+
+    suspend fun getSearchSuggestions(query: String): List<SearchSuggestion> {
+        val text = query.trim()
+        if (text.isEmpty() || DeepLinkHandler.extractTrackId(text) != null) return emptyList()
+        return withContext(DispatcherIO) {
+            val localTracks = getCachedLocalTracks()
+            val results = if (currentAccessToken.isBlank()) emptyList() else try {
+                repository.searchSuggestions(text).result?.results.orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            buildSearchSuggestions(text, results, localTracks)
+        }
+    }
+
+    fun selectSearchSuggestion(suggestion: SearchSuggestion) {
+        searchQuery = suggestion.title
+        when (suggestion.type) {
+            SearchSuggestionType.LOCAL_TRACK -> suggestion.localTrack?.let {
+                openLocalTrackInDownloadedList(it)
+            } ?: performSearch()
+            SearchSuggestionType.ARTIST -> suggestion.artist?.let {
+                loadArtistTracks(it.id, it.name)
+            } ?: performSearch()
+            SearchSuggestionType.TRACK,
+            SearchSuggestionType.QUERY -> performSearch()
+        }
+    }
+
+    fun openLocalTrackInDownloadedList(track: FullTrackInfo) {
+        searchQuery = track.title
+        clearSearch()
+        closeArtistTracks()
+
+        val filePath = (track.realId ?: track.id.removePrefix("local:")).replace('\\', '/')
+        val storagePath = settingsManager.musicStoragePath.trim().replace('\\', '/')
+
+        val matchingCustomSource = localMediaManager.customSources.firstOrNull { src ->
+            val srcPath = src.path.trim().replace('\\', '/')
+            when (src.type) {
+                LocalSourceType.FOLDER -> filePath == srcPath || filePath.startsWith(srcPath.trimEnd('/') + "/")
+                LocalSourceType.SINGLE_FILE -> filePath.equals(srcPath, ignoreCase = true)
+                LocalSourceType.PLAYLIST_FILE -> {
+                    localMediaManager.parseM3uFile(src.path).any { it.replace('\\', '/').equals(filePath, ignoreCase = true) }
+                }
+            }
+        }
+
+        val inStoragePath = storagePath.isNotBlank() && (
+            filePath == storagePath || filePath.startsWith(storagePath.trimEnd('/') + "/")
+        )
+
+        if (matchingCustomSource != null && (!inStoragePath || matchingCustomSource.path.length >= storagePath.length)) {
+            when (matchingCustomSource.type) {
+                LocalSourceType.FOLDER -> {
+                    openFolderPlaylist(
+                        folderPath = matchingCustomSource.path,
+                        folderName = matchingCustomSource.name,
+                        source = matchingCustomSource,
+                        restoreTrackId = null,
+                        isRecursive = true,
+                        origin = TracksListOrigin.HOME
+                    )
+                }
+                else -> {
+                    openCustomSource(matchingCustomSource)
+                }
+            }
+        } else {
+            loadDownloadedTracksPlaylist()
+        }
+
+        requestScrollToTrack(track.id)
+        highlightTrack(track.id)
+    }
+
     fun performSearch() {
         val query = searchQuery.trim()
         if (query.isBlank() || isLoading) return
@@ -814,6 +1084,12 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         }
 
         if (currentAccessToken.isBlank()) {
+            val local = findMatchingLocalTracks(query)
+            if (local.isNotEmpty()) {
+                val typedResults = local.map { TypedResult("track", track = it.toTrackInfo()) }
+                searchResult = YandexMusicResponse(result = SearchResult(text = query, results = typedResults))
+                return
+            }
             errorMessage = "⚠️ Требуется авторизация. Пожалуйста, откройте настройки (шестерёнка вверху) и сохраните OAuth токен Яндекс Музыки."
             return
         }
@@ -824,15 +1100,58 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             errorMessage = null
             resetPagination()
             try {
-                searchResult = withContext(DispatcherIO) {
-                    repository.searchInstant(query)
+                val localMatches = withContext(DispatcherIO) {
+                    findMatchingLocalTracks(query)
+                }
+                val onlineResult = withContext(DispatcherIO) {
+                    try {
+                        repository.searchInstant(query)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+                if (localMatches.isNotEmpty()) {
+                    val localTypedResults = localMatches.map { TypedResult("track", track = it.toTrackInfo()) }
+                    val onlineList = onlineResult?.result?.results.orEmpty()
+                    val merged = localTypedResults + onlineList
+                    val baseResult = onlineResult?.result ?: SearchResult(text = query)
+                    searchResult = (onlineResult ?: YandexMusicResponse()).copy(
+                        result = baseResult.copy(results = merged)
+                    )
+                } else if (onlineResult != null) {
+                    searchResult = onlineResult
+                } else {
+                    errorMessage = "Не удалось выполнить поиск"
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = e.message ?: e.toString()
                 AppLogger.e("SearchViewModel", "Ошибка поиска: ${e.message}")
             } finally {
                 isLoading = false
             }
+        }
+    }
+
+    private fun findMatchingLocalTracks(query: String): List<FullTrackInfo> {
+        val text = query.trim()
+        if (text.isBlank()) return emptyList()
+        val queryWords = text.lowercase().split(" ", "-", "_").filter { it.isNotBlank() }
+        return getCachedLocalTracks().filter { t ->
+            val title = t.title.lowercase()
+            val artists = t.artists.joinToString(" ") { it.name }.lowercase()
+            val albums = t.albums.joinToString(" ") { it.title }.lowercase()
+            val fileName = (t.realId?.substringAfterLast('/') ?: "").lowercase()
+
+            title.contains(text, ignoreCase = true) ||
+            artists.contains(text, ignoreCase = true) ||
+            albums.contains(text, ignoreCase = true) ||
+            fileName.contains(text, ignoreCase = true) ||
+            (queryWords.size > 1 && queryWords.all { w ->
+                title.contains(w) || artists.contains(w) || fileName.contains(w) || albums.contains(w)
+            })
         }
     }
 
@@ -843,32 +1162,122 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         searchQuery = ""
         searchResult = null
         errorMessage = null
-        currentOpenUserPlaylist = null
+        if (!trackListNavigation.isPreview) currentOpenUserPlaylist = null
     }
 
-    fun loadDownloadedTracksPlaylist(restoreTrackId: String? = null) =
-        trackListCoordinator.loadDownloadedTracksPlaylist(restoreTrackId)
+    fun loadDownloadedTracksPlaylist(restoreTrackId: String? = null) {
+        if (restoreTrackId == null) {
+            browseTrackList(LastPlaybackSession(type = LastPlaybackType.DOWNLOADED, title = "Загруженная музыка")) {
+                it.loadDownloadedTracksPlaylist(previewOnly = true)
+            }
+        } else {
+            playbackListForNavigation().loadDownloadedTracksPlaylist(restoreTrackId)
+        }
+    }
 
-    fun loadArtistTracks(artistId: String, artistName: String? = null, restoreTrackId: String? = null) =
-        trackListCoordinator.loadArtistTracks(artistId, artistName, restoreTrackId)
+    fun loadArtistTracks(artistId: String, artistName: String? = null, restoreTrackId: String? = null) {
+        queueScrollRequest = null
+        val origin = tracksListOrigin
+        if (restoreTrackId != null) {
+            playbackListForNavigation().loadArtistTracks(artistId, artistName, restoreTrackId)
+            return
+        }
+        closeTrackListPreview()
+        val coordinator = createTrackListCoordinator().apply { isBrowsingPreview = true }
+        trackListNavigation.browse(
+            coordinator,
+            LastPlaybackSession(
+                type = LastPlaybackType.ARTIST,
+                artistId = artistId,
+                artistName = artistName,
+                title = if (!artistName.isNullOrBlank()) "Треки: $artistName" else "Треки исполнителя"
+            )
+        )
+        coordinator.loadArtistTracks(artistId, artistName, recordPlaybackSession = false)
+        coordinator.tracksListOrigin = if (searchResult != null) TracksListOrigin.SEARCH else origin
+    }
 
-    fun loadPlaylist(playlist: PlaylistInfo, restoreTrackId: String? = null) =
-        trackListCoordinator.loadPlaylist(playlist, restoreTrackId)
+    fun playTrackFromDisplayedList(trackId: String, trackTitle: String, artistName: String) {
+        if (trackListNavigation.isPreview) {
+            val previousQueue = trackListNavigation.active
+            val session = trackListNavigation.selectTrack()
+            previousQueue.dispose()
+            if (session != null) playbackSessionManager.recordSession(session)
+            trackListCoordinator.isBrowsingPreview = false
+            playlistManager.currentOpenUserPlaylist = trackListCoordinator.viewedUserPlaylist
+            playTrack(trackId, trackTitle, artistName)
+        } else {
+            val waveIndex = if (isWaveMode) waveTracks.indexOfFirst { it.id == trackId } else -1
+            if (waveIndex >= 0) playWaveTrack(waveIndex)
+            else playTrack(trackId, trackTitle, artistName)
+        }
+    }
 
-    fun loadAlbumTracks(albumId: Long, albumTitle: String, restoreTrackId: String? = null) =
-        trackListCoordinator.loadAlbumTracks(albumId, albumTitle, restoreTrackId)
+    private var artistLookupJob: Job? = null
 
-    fun loadPlaylistTracks(uid: Long, kind: Long, playlistTitle: String? = null, restoreTrackId: String? = null) =
-        trackListCoordinator.loadPlaylistTracks(uid, kind, playlistTitle, restoreTrackId)
+    fun openCurrentTrackArtist(onOpened: () -> Unit = {}) {
+        val track = getCurrentPlayingTrackInfo() ?: return
+        val artistName = playerArtistName
+        artistLookupJob?.cancel()
+        artistLookupJob = launchSafe {
+            try {
+                val artist = withContext(DispatcherIO) {
+                    resolvePlayerArtist(
+                        track = track,
+                        fallbackName = artistName,
+                        getTrackDetails = { repository.getTracksDetails(listOf(it)).result.firstOrNull() },
+                        searchArtists = { name ->
+                            repository.searchInstant(name).result?.results?.mapNotNull { it.artist }.orEmpty()
+                        }
+                    )
+                }
+                if (artist == null) {
+                    errorMessage = "Не удалось найти исполнителя «$artistName» в каталоге Яндекс Музыки."
+                    return@launchSafe
+                }
+                loadArtistTracks(artist.id.toString(), artist.name)
+                tracksListOrigin = TracksListOrigin.MOBILE_PLAYER
+                onOpened()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorMessage = "Не удалось открыть треки исполнителя: ${e.message}"
+            }
+        }
+    }
 
-    fun loadPlaylistByUuid(uuid: String, playlistTitle: String? = null, restoreTrackId: String? = null) =
-        trackListCoordinator.loadPlaylistByUuid(uuid, playlistTitle, restoreTrackId)
+    private fun browseOrRestore(
+        session: LastPlaybackSession,
+        restoreTrackId: String?,
+        load: (TrackListCoordinator) -> Unit
+    ) {
+        if (restoreTrackId == null) browseTrackList(session, load) else load(playbackListForNavigation())
+    }
 
-    fun loadLikesPlaylist(restoreTrackId: String? = null) =
-        trackListCoordinator.loadLikesPlaylist(restoreTrackId)
+    fun loadPlaylist(playlist: PlaylistInfo, restoreTrackId: String? = null) = browseOrRestore(
+        LastPlaybackSession(type = LastPlaybackType.YANDEX_USER_PLAYLIST, uid = playlist.uid,
+            kind = playlist.kind, uuid = playlist.playlistUuid, title = playlist.title), restoreTrackId
+    ) { it.loadPlaylist(playlist, restoreTrackId) }
 
-    fun loadHistory(restoreTrackId: String? = null) =
-        trackListCoordinator.loadHistory(restoreTrackId)
+    fun loadAlbumTracks(albumId: Long, albumTitle: String, restoreTrackId: String? = null) = browseOrRestore(
+        LastPlaybackSession(type = LastPlaybackType.ALBUM, albumId = albumId, title = albumTitle), restoreTrackId
+    ) { it.loadAlbumTracks(albumId, albumTitle, restoreTrackId) }
+
+    fun loadPlaylistTracks(uid: Long, kind: Long, playlistTitle: String? = null, restoreTrackId: String? = null) = browseOrRestore(
+        LastPlaybackSession(type = LastPlaybackType.YANDEX_USER_PLAYLIST, uid = uid, kind = kind, title = playlistTitle), restoreTrackId
+    ) { it.loadPlaylistTracks(uid, kind, playlistTitle, restoreTrackId) }
+
+    fun loadPlaylistByUuid(uuid: String, playlistTitle: String? = null, restoreTrackId: String? = null) = browseOrRestore(
+        LastPlaybackSession(type = LastPlaybackType.YANDEX_UUID, uuid = uuid, title = playlistTitle), restoreTrackId
+    ) { it.loadPlaylistByUuid(uuid, playlistTitle, restoreTrackId) }
+
+    fun loadLikesPlaylist(restoreTrackId: String? = null) = browseOrRestore(
+        LastPlaybackSession(type = LastPlaybackType.YANDEX_LIKES, title = "Мне нравится"), restoreTrackId
+    ) { it.loadLikesPlaylist(restoreTrackId) }
+
+    fun loadHistory(restoreTrackId: String? = null) = browseOrRestore(
+        LastPlaybackSession(type = LastPlaybackType.YANDEX_HISTORY, title = "История прослушиваний"), restoreTrackId
+    ) { it.loadHistory(restoreTrackId) }
 
     /**
      * 🎵 Загрузка персональных плейлистов (Плейлист дня, Премьера, Дежавю и др.)
@@ -1029,13 +1438,21 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     }
 
     /**
-     * 📂 Открыть локальный плейлист для воспроизведения
+     * 📂 Открыть локальный плейлист для просмотра; явный запуск задаётся через autoPlayFirst.
      */
     fun openLocalPlaylist(
         playlist: LocalPlaylist,
         restoreTrackId: String? = null,
         autoPlayFirst: Boolean = false
-    ) = trackListCoordinator.openLocalPlaylist(playlist, restoreTrackId, autoPlayFirst)
+    ) {
+        if (!autoPlayFirst && restoreTrackId == null) {
+            browseTrackList(
+                LastPlaybackSession(type = LastPlaybackType.LOCAL_PLAYLIST, id = playlist.id, title = playlist.title)
+            ) { it.openLocalPlaylist(playlist, previewOnly = true) }
+        } else {
+            playbackListForNavigation().openLocalPlaylist(playlist, restoreTrackId, autoPlayFirst)
+        }
+    }
 
     // 📥 Активное состояние скачивания плейлиста в оффлайн
     val activePlaylistDownloadProgress: PlaylistDownloadProgress?
@@ -1079,8 +1496,15 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     /**
      * 📂 Открыть пользовательский источник (папку, отдельный аудиофайл или M3U-плейлист)
      */
-    fun openCustomSource(source: CustomMediaSource, restoreTrackId: String? = null) =
-        trackListCoordinator.openCustomSource(source, restoreTrackId)
+    fun openCustomSource(source: CustomMediaSource, restoreTrackId: String? = null) {
+        if (restoreTrackId == null) {
+            browseTrackList(LastPlaybackSession(
+                type = LastPlaybackType.CUSTOM_SOURCE, sourceId = source.id, path = source.path, title = source.name
+            )) { it.openCustomSource(source, previewOnly = true) }
+        } else {
+            playbackListForNavigation().openCustomSource(source, restoreTrackId)
+        }
+    }
 
     /**
      * 🔍 Получить листинг содержимого директории для проводника
@@ -1097,18 +1521,33 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         folderName: String,
         source: CustomMediaSource? = null,
         isRecursive: Boolean = true
-    ) = trackListCoordinator.playFolder(folderPath, folderName, source, isRecursive)
+    ) = playbackListForNavigation().playFolder(folderPath, folderName, source, isRecursive)
 
     /**
-     * 📁 Открыть плейлист папки без автоматического начала воспроизведения (для восстановления сессии)
+     * 📁 Просмотреть треки папки или восстановить её сессию по restoreTrackId.
      */
     fun openFolderPlaylist(
         folderPath: String,
         folderName: String,
         source: CustomMediaSource? = null,
         restoreTrackId: String? = null,
-        isRecursive: Boolean = true
-    ) = trackListCoordinator.openFolderPlaylist(folderPath, folderName, source, restoreTrackId, isRecursive)
+        isRecursive: Boolean = true,
+        origin: TracksListOrigin = if (source != null) TracksListOrigin.FOLDER_BROWSER else TracksListOrigin.HOME
+    ) {
+        if (restoreTrackId == null) {
+            browseTrackList(
+                LastPlaybackSession(
+                    type = LastPlaybackType.CUSTOM_FOLDER,
+                    sourceId = source?.id,
+                    path = folderPath,
+                    title = folderName,
+                    isRecursive = isRecursive
+                )
+            ) { it.openFolderPlaylist(folderPath, folderName, source, isRecursive = isRecursive, previewOnly = true, origin = origin) }
+        } else {
+            playbackListForNavigation().openFolderPlaylist(folderPath, folderName, source, restoreTrackId, isRecursive, origin = origin)
+        }
+    }
 
     /**
      * 🎵 Воспроизвести отдельный локальный трек и сформировать очередь из треков папки
@@ -1119,7 +1558,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
         folderName: String? = null,
         folderPath: String? = null,
         source: CustomMediaSource? = null
-    ) = trackListCoordinator.playSingleLocalTrack(track, folderTracks, folderName, folderPath, source)
+    ) = playbackListForNavigation().playSingleLocalTrack(track, folderTracks, folderName, folderPath, source)
 
     /**
      * Догружает следующую пачку треков (вызывается при скролле)
@@ -1206,16 +1645,25 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     private fun resetPagination() = trackListCoordinator.resetPagination()
 
     fun closeArtistTracks() {
-        isDownloadedTracksScreen = false
+        queueScrollRequest = null
+        val wasPreview = trackListNavigation.isPreview
+        closeTrackListPreview()
         isTracksListVisible = false
-        tracksListOrigin = TracksListOrigin.HOME
-        resetBrowsedFolder()
+        if (!wasPreview) {
+            isDownloadedTracksScreen = false
+            tracksListOrigin = TracksListOrigin.HOME
+            resetBrowsedFolder()
+        }
     }
 
     /**
      * 🎶 Переключить отображение экрана очереди воспроизведения
      */
     fun toggleQueueView() {
+        queueScrollRequest = null
+        val wasPreview = trackListNavigation.isPreview
+        closeTrackListPreview()
+        if (wasPreview) isTracksListVisible = false
         trackListCoordinator.toggleQueueView(
             isWaveMode = isWaveMode,
             waveTracks = waveTracks,
@@ -1223,18 +1671,22 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
             isTracksListVisible = isTracksListVisible,
             setTracksListVisible = { isTracksListVisible = it }
         )
+        if (isTracksListVisible) requestScrollToPlayingTrack()
     }
 
     /**
      * 🎶 Открыть экран очереди воспроизведения
      */
     fun openQueueView(origin: TracksListOrigin = TracksListOrigin.HOME) {
+        queueScrollRequest = null
+        closeTrackListPreview()
         trackListCoordinator.openQueueView(
             origin = origin,
             isWaveMode = isWaveMode,
             waveTracks = waveTracks,
             waveTitle = waveManager.currentWaveTitle
         )
+        if (isTracksListVisible) requestScrollToPlayingTrack()
     }
 
     // ==========================================
@@ -1291,7 +1743,7 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
 
     /** Запуск трека по внешнему ID (например, из Deep Link) */
     fun playTrackByExternalId(trackId: String) =
-        trackListCoordinator.playTrackByExternalId(trackId)
+        playbackListForNavigation().playTrackByExternalId(trackId)
 
     fun playTrackForceLQ(
         trackId: String,
@@ -1318,6 +1770,30 @@ class SearchViewModel(private val repository: MusicRepository = MusicRepository(
     fun stopPlayback() = playbackManager.stopPlayback()
 
     fun seekPlayer(positionMs: Long) = playbackManager.seekTo(positionMs)
+
+    val upNextState get() = playbackManager.upNextQueue.state
+    val upNextContinuationTitle get() = if (isWaveMode) currentWaveTitle ?: "Моя Волна"
+        else trackListNavigation.active.currentScreenTitle
+
+    fun addToUpNext(track: FullTrackInfo, first: Boolean = false) {
+        playbackManager.addToUpNext(track, first)
+        showMessage(if (first) "Трек будет играть следующим" else "Трек добавлен в очередь «Далее»")
+    }
+
+    fun removeFromUpNext(key: Long) {
+        playbackManager.upNextQueue.remove(key)
+        playbackManager.refreshUpNextPreload()
+    }
+
+    fun moveUpNext(key: Long, offset: Int) {
+        playbackManager.upNextQueue.move(key, offset)
+        playbackManager.refreshUpNextPreload()
+    }
+
+    fun clearUpNext() {
+        playbackManager.upNextQueue.clearPending()
+        playbackManager.refreshUpNextPreload()
+    }
 
     fun playNextTrack(currentId: String? = playerTrackId, source: TrackPlaySource = TrackPlaySource.NEXT) {
         try {
