@@ -1707,7 +1707,7 @@ class PlaybackManager(
         preloadJob?.cancel()
         val nextTrack = plannedNextTrack ?: return
         // Обложка следующего трека нужна сразу при переключении — загружаем её заранее
-        CoverImageLoader.prefetch(nextTrack.coverUri)
+        CoverImageLoader.preloadCover(nextTrack.coverUri)
         val targetTrackId = nextTrack.id
         val cleanTitle = nextTrack.title.trim()
         val cleanArtist = nextTrack.artists.joinToString { it.name }.trim()
