@@ -37,6 +37,7 @@ kotlin {
                 implementation(libs.compose.uiToolingPreview)
                 implementation(libs.androidx.lifecycle.viewmodelCompose)
                 implementation(libs.androidx.lifecycle.runtimeCompose)
+                implementation(libs.haze)
                 implementation(compose.materialIconsExtended)
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
                 implementation("io.ktor:ktor-client-core:3.0.0")
@@ -91,6 +92,7 @@ kotlin {
                 val media3Version = "1.5.0"
                 implementation("androidx.media3:media3-exoplayer:$media3Version")
                 implementation("androidx.media3:media3-common:$media3Version")
+                api("androidx.media3:media3-session:$media3Version")
             }
         }
     }

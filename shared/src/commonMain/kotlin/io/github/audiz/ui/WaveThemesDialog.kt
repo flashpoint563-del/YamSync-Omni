@@ -1,21 +1,27 @@
 package io.github.audiz.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
@@ -33,39 +39,74 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
     val recentSeeds = recent.map { it.seeds }.toSet()
     val catalog = viewModel.thematicWavePresets.filterNot { it.seeds in recentSeeds }
     val listState = rememberLazyListState()
+    val isDarkTheme = isAppThemeDark()
     BackHandler(onBack = onDismiss)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(12.dp),
+            contentAlignment = Alignment.Center
+        ) {
             val compact = maxWidth < 540.dp
-            Card(
-                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(max = 640.dp).fillMaxHeight(0.9f),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Column(Modifier.fillMaxSize().padding(if (compact) 10.dp else 12.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Темы волны", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp).pointerHoverIcon(PointerIcon.Hand)) {
-                            Icon(Icons.Filled.Close, "Закрыть")
-                        }
-                    }
-                    Text("Выберите тему, чтобы слушать волну", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(8.dp))
+            val dialogModifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .fillMaxHeight(0.9f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+            val bodyContent: @Composable () -> Unit = {
+                Column(Modifier.fillMaxSize().padding(if (compact) 14.dp else 18.dp)) {
+                    GlassDialogHeader(
+                        title = "Темы волны",
+                        subtitle = "Выберите тему, чтобы слушать волну",
+                        icon = Icons.Filled.Waves,
+                        onDismiss = onDismiss
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    GlassDivider()
+                    Spacer(Modifier.height(10.dp))
                     Box(Modifier.fillMaxWidth().weight(1f)) {
-                        LazyColumn(Modifier.fillMaxSize().padding(end = 8.dp), state = listState,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LazyColumn(
+                            Modifier.fillMaxSize().padding(end = 8.dp),
+                            state = listState,
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
                             item(key = "personal") {
-                                WaveThemeItem(title = "Персональная", subtitle = "Под ваш вкус", theme = null,
-                                    viewModel = viewModel, onDismiss = onDismiss)
+                                WaveThemeItem(
+                                    title = "Персональная",
+                                    subtitle = "Под ваш вкус",
+                                    theme = null,
+                                    viewModel = viewModel,
+                                    onDismiss = onDismiss
+                                )
                             }
                             if (recent.isNotEmpty()) {
-                                item(key = "recent_header") { WaveThemesHeading("Недавно слушали") }
+                                item(key = "recent_header") {
+                                    GlassSectionHeader(
+                                        title = "Недавно слушали",
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
                                 items(recent, key = { "recent_${it.seeds.joinToString()}" }) { theme ->
                                     WaveThemeItem(title = theme.title, theme = theme, viewModel = viewModel, onDismiss = onDismiss)
                                 }
                             }
-                            item(key = "catalog_header") { WaveThemesHeading("Все жанры") }
+                            item(key = "catalog_header") {
+                                GlassSectionHeader(
+                                    title = "Все жанры",
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
+                            }
                             items(catalog, key = { "genre_${it.seeds.joinToString()}" }) { theme ->
                                 WaveThemeItem(title = theme.title, theme = theme, viewModel = viewModel, onDismiss = onDismiss)
                             }
@@ -74,15 +115,19 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                     }
                 }
             }
+            LiquidGlassDarkThemeOverlay {
+                Box(
+                    modifier = dialogModifier.liquidGlassOpticalSurface(
+                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
+                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
+                ) {
+                    bodyContent()
+                }
+            }
         }
     }
-}
-
-@Composable
-private fun WaveThemesHeading(text: String) {
-    Text(text, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -95,21 +140,71 @@ private fun WaveThemeItem(
 ) {
     val selected = viewModel.isWaveMode && viewModel.currentWaveSeeds == theme?.seeds.orEmpty()
     val accent = MaterialTheme.colorScheme.primary
-    ListItem(
-        modifier = Modifier.clip(RoundedCornerShape(10.dp))
+    val itemShape = RoundedCornerShape(14.dp)
+    val containerColor = if (selected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.065f)
+    val borderColor = if (selected) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.13f)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(itemShape)
+            .background(containerColor, itemShape)
+            .border(BorderStroke(0.75.dp, borderColor), itemShape)
             .clickable(enabled = !viewModel.isWaveLoading, role = Role.Button) {
                 viewModel.selectWaveTheme(theme)
                 onDismiss()
-            }.pointerHoverIcon(PointerIcon.Hand),
-        colors = ListItemDefaults.colors(containerColor = if (selected) accent.copy(alpha = 0.12f)
-            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-        headlineContent = { Text(title, style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = subtitle?.let { { Text(it, style = MaterialTheme.typography.bodySmall,
-            maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        leadingContent = { Icon(Icons.Filled.Waves, null, tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant) },
-        trailingContent = { Icon(if (selected) Icons.Filled.Check else Icons.Filled.PlayArrow, null,
-            tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) }
-    )
+            }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(if (selected) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Waves,
+                contentDescription = null,
+                tint = if (selected) accent else Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.64f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(if (selected) accent else Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Filled.Check else Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.80f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
 }

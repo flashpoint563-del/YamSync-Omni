@@ -1,26 +1,34 @@
 package io.github.audiz.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.TrackOrigin
+import io.github.audiz.models.effectiveCoverUri
 
 /**
  * 📦 Состояние отображения трека в списке
@@ -30,10 +38,13 @@ data class TrackItemState(
     val isActive: Boolean = false,
     val isPlaying: Boolean = false,
     val isDownloaded: Boolean = false,
+    val trackOrigin: TrackOrigin = TrackOrigin.YANDEX_ONLINE,
     val isInPlaylist: Boolean = false,
     val playbackPositionMs: Long = 0L,
+    val playbackPositionProvider: (() -> Long)? = null,
     val playbackDurationMs: Long = 0L,
-    val isHighlighted: Boolean = false
+    val isHighlighted: Boolean = false,
+    val designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS
 )
 
 /**
@@ -47,6 +58,10 @@ data class TrackItemActions(
     val onDelete: (() -> Unit)? = null,
     val onAddToPlaylist: (() -> Unit)? = null,
     val onRemoveFromPlaylist: (() -> Unit)? = null,
+    val onPlayNext: (() -> Unit)? = null,
+    val onAddToQueue: (() -> Unit)? = null,
+    val onOpenArtist: (() -> Unit)? = null,
+    val onOpenAlbum: (() -> Unit)? = null,
 )
 
 /**
@@ -58,188 +73,402 @@ fun TrackItemCard(
     state: TrackItemState,
     actions: TrackItemActions,
     modifier: Modifier = Modifier,
-    showAlbum: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") showAlbum: Boolean = true,
 ) {
-    val artistsString = track.artists.joinToString { it.name }
+    LiquidGlassTrackItemRow(
+        track = track,
+        state = state,
+        actions = actions,
+        modifier = modifier
+    )
+}
 
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        border = if (state.isHighlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        colors = CardDefaults.cardColors(
-            containerColor = if (state.isActive) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-            } else if (state.isHighlighted) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+/**
+ * 🍏 Строка трека в чистом стиле Apple Music (Flat Inset List):
+ * - Квадратная обложка альбома слева (46х46) со скруглением 8 dp.
+ * - Чистый белый заголовок и серый артист без серых рамок.
+ * - Три вертикальные точки справа с контекстным меню всех действий.
+ * - Тонкий разделитель Inset Divider.
+ */
+private val FallbackCoverGradient = Brush.linearGradient(
+    listOf(
+        Color(0xFF9D4EDD).copy(alpha = 0.5f),
+        Color(0xFFFA2D48).copy(alpha = 0.5f)
+    )
+)
+
+@Composable
+private fun LiquidGlassTrackItemRow(
+    track: FullTrackInfo,
+    state: TrackItemState,
+    actions: TrackItemActions,
+    modifier: Modifier = Modifier
+) {
+    val coverBitmap = rememberCoverBitmap(track.effectiveCoverUri, 200)
+    val artistsString = remember(track.id, track.artists) { track.artists.joinToString { it.name } }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable {
+                if (state.isActive) {
+                    actions.onTogglePlayPause()
+                } else {
+                    actions.onPlay()
+                }
             }
-        )
+            .pointerHoverIcon(PointerIcon.Hand)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 🎵 Верхняя строка: Название трека слева + Время трека СПРАВА
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // 🎨 Обложка трека (46x46 dp, закругление 8 dp)
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(FallbackCoverGradient),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                // Индикатор воспроизведения прямо на обложке
+                if (state.isActive) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isPlaying) {
+                            NowPlayingIndicator(isPlaying = true, color = Color.White, maxHeight = 16.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Pause,
+                                contentDescription = "Пауза",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            val aiStatus = io.github.audiz.ai.rememberTrackAiStatus(track)
+
+            // 📝 Название и исполнитель
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
             ) {
                 Row(
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (state.isPlaying) {
-                        NowPlayingIndicator(isPlaying = true)
-                    } else {
-                        ContentTypeIcon(ContentType.TRACK, modifier = Modifier.size(18.dp))
-                    }
                     Text(
                         text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (state.isActive) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        ),
+                        color = if (state.isActive) LiquidGlassTokens.LiquidAccentPink else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (aiStatus.isAiTrack) {
+                        AiContentBadge(
+                            description = "Трек создан с помощью ИИ (Slopless)",
+                            compact = true
+                        )
+                    }
                 }
-
-                // ⏱ Длительность трека
-                if (track.durationMs > 0) {
-                    val min = (track.durationMs / 1000) / 60
-                    val sec = (track.durationMs / 1000) % 60
-                    Text(
-                        text = "${min}:${sec.toString().padStart(2, '0')}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    TrackOriginBadgeIcon(
+                        origin = state.trackOrigin,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        size = 13.dp
                     )
+                    Text(
+                        text = if (artistsString.isNotBlank()) {
+                            artistsString
+                        } else if (state.trackOrigin == TrackOrigin.LOCAL_FILE) {
+                            "Локальный файл"
+                        } else {
+                            "Яндекс Музыка"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (aiStatus.isAiArtist) {
+                        AiContentBadge(
+                            description = "ИИ-исполнитель (Slopless)",
+                            compact = true
+                        )
+                    }
                 }
             }
 
-            // 👤 Нижняя строка: Артист и Альбом слева + Кнопочки СПРАВА (под временем)
+            // 🔘 Индикатор загруженного трека + статус загрузки / кнопка «...» (More Menu в стиле Apple Music)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (track.artists.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            ContentTypeIcon(ContentType.ARTIST, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = artistsString,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    if (showAlbum && track.albums.isNotEmpty()) {
-                        val albumTitle = track.albums.firstOrNull()?.title ?: "Single"
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ContentTypeIcon(ContentType.ALBUM, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = "Альбом: $albumTitle",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                if (state.trackOrigin != TrackOrigin.LOCAL_FILE && state.isDownloaded && !state.isDownloading) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1D9E75)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Трек скачан",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
                     }
                 }
 
-                // 🔘 Кнопки управления под временем
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (state.isActive) {
-                        // ⏸ / ▶️ Кнопка паузы / возобновления
-                        FilledIconButton(
-                            icon = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (state.isPlaying) "Пауза" else "Воспроизвести",
-                            size = 36.dp,
-                            onClick = actions.onTogglePlayPause
-                        )
-                    } else {
-                        // ▶️ Кнопка воспроизведения
-                        OutlineIconButton(
-                            icon = Icons.Filled.PlayArrow,
-                            contentDescription = "Воспроизвести",
-                            size = 36.dp,
-                            onClick = actions.onPlay
-                        )
-                    }
+                if (state.isDownloading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp).padding(2.dp),
+                        strokeWidth = 2.dp,
+                        color = LiquidGlassTokens.LiquidAccentPink
+                    )
+                } else {
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "Действия с треком",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
 
-                    // ➕ Добавить в локальный / облачный плейлист
-                    if (actions.onAddToPlaylist != null) {
-                        OutlineIconButton(
-                            icon = if (state.isInPlaylist) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
-                            contentDescription = if (state.isInPlaylist) "В плейлисте" else "Добавить в плейлист",
-                            size = 36.dp,
-                            contentColor = if (state.isInPlaylist) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            borderColor = if (state.isInPlaylist) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline,
-                            onClick = actions.onAddToPlaylist
+                    // Контекстное меню действий Apple Music
+                    AppDropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (state.isActive && state.isPlaying) "Пауза" else "Слушать") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (state.isActive && state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                if (state.isActive) actions.onTogglePlayPause() else actions.onPlay()
+                            }
                         )
-                    }
 
-                    // ⬇️ Кнопка скачивания / Скачан
-                    if (state.isDownloading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(36.dp).padding(6.dp),
-                            strokeWidth = 2.5.dp
-                        )
-                    } else {
-                        DownloadStateButton(
-                            isDownloaded = state.isDownloaded,
-                            size = 36.dp,
-                            onClick = actions.onDownload
-                        )
-                        if (state.isDownloaded && actions.onDelete != null) {
-                            OutlineIconButton(
-                                icon = Icons.Filled.DeleteOutline,
-                                contentDescription = "Удалить с диска",
-                                size = 36.dp,
-                                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
-                                contentColor = MaterialTheme.colorScheme.error,
-                                onClick = actions.onDelete
+                        if (actions.onAddToPlaylist != null) {
+                            DropdownMenuItem(
+                                text = { Text(if (state.isInPlaylist) "В плейлисте" else "Добавить в плейлист") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (state.isInPlaylist) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
+                                        contentDescription = null,
+                                        tint = if (state.isInPlaylist) LiquidGlassTokens.LiquidAccentPink else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    actions.onAddToPlaylist.invoke()
+                                }
+                            )
+                        }
+
+                        if (state.trackOrigin != TrackOrigin.LOCAL_FILE) {
+                            DropdownMenuItem(
+                                text = { Text(if (state.isDownloaded) "Скачано на устройство" else "Скачать на диск") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (state.isDownloaded) Icons.Filled.Check else Icons.Filled.CloudDownload,
+                                        contentDescription = null,
+                                        tint = if (state.isDownloaded) LiquidGlassTokens.LiquidAccentPink else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    actions.onDownload()
+                                }
+                            )
+                        }
+
+                        if ((state.isDownloaded || state.trackOrigin == TrackOrigin.LOCAL_FILE) && actions.onDelete != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (state.trackOrigin == TrackOrigin.LOCAL_FILE) "Удалить с устройства" else "Удалить с диска",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    actions.onDelete.invoke()
+                                }
                             )
                         } else if (actions.onRemoveFromPlaylist != null) {
-                            OutlineIconButton(
-                                icon = Icons.Filled.DeleteOutline,
-                                contentDescription = "Убрать из плейлиста",
-                                size = 36.dp,
-                                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
-                                contentColor = MaterialTheme.colorScheme.error,
-                                onClick = actions.onRemoveFromPlaylist
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Убрать из плейлиста", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    actions.onRemoveFromPlaylist.invoke()
+                                }
                             )
+                        }
+
+                        if (actions.onOpenArtist != null || actions.onOpenAlbum != null) {
+                            HorizontalDivider()
+                            if (actions.onOpenArtist != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Перейти к исполнителю") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Person,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        actions.onOpenArtist.invoke()
+                                    }
+                                )
+                            }
+                            if (actions.onOpenAlbum != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Перейти к альбому") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Album,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        actions.onOpenAlbum.invoke()
+                                    }
+                                )
+                            }
+                        }
+
+                        if (actions.onPlayNext != null || actions.onAddToQueue != null) {
+                            HorizontalDivider()
+                            if (actions.onPlayNext != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Следующим") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.SkipNext,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        actions.onPlayNext.invoke()
+                                    }
+                                )
+                            }
+                            if (actions.onAddToQueue != null) {
+                                DropdownMenuItem(
+                                    text = { Text("В очередь") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        actions.onAddToQueue.invoke()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
-
-            // 📊 Тонкий прогресс-бар для активного трека
-            if (state.isActive) {
-                Spacer(modifier = Modifier.height(6.dp))
-                ThinTrackProgressBar(
-                    playbackPositionMs = state.playbackPositionMs,
-                    playbackDurationMs = state.playbackDurationMs,
-                    onSeek = actions.onSeek
-                )
             }
         }
+
+        // Тонкий Inset Divider снизу строки (отступ 62 dp слева под обложкой)
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 62.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+        )
     }
+}
+
+@Composable
+private fun TrackOriginBadgeIcon(
+    origin: TrackOrigin,
+    tint: Color,
+    size: androidx.compose.ui.unit.Dp = 14.dp
+) {
+    val (icon, description) = when (origin) {
+        TrackOrigin.LOCAL_FILE -> Icons.Filled.Folder to "Локальный файл"
+        TrackOrigin.YANDEX_DOWNLOADED -> Icons.Filled.Cloud to "Яндекс Музыка (скачан)"
+        TrackOrigin.YANDEX_ONLINE -> Icons.Filled.Cloud to "Яндекс Музыка (онлайн)"
+    }
+    Icon(
+        imageVector = icon,
+        contentDescription = description,
+        tint = tint,
+        modifier = Modifier.size(size)
+    )
 }

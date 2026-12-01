@@ -28,6 +28,10 @@ import io.github.audiz.models.YandexPlaylistDetails
 import io.github.audiz.saveLocalPlaylists
 import io.github.audiz.savePersonalPlaylistsCache
 import io.github.audiz.saveUserPlaylistsCache
+import io.github.audiz.saveLocalLikedPaths
+import io.github.audiz.loadLocalLikedPaths
+import io.github.audiz.saveDislikedTrackIdsCache
+import io.github.audiz.loadDislikedTrackIdsCache
 import io.github.audiz.deleteTrackFile
 import io.github.audiz.localFileExists
 import io.github.audiz.resolveLocalPath
@@ -139,11 +143,65 @@ class PlaylistManager(
     // ☁️ Кеш идентификаторов треков пользовательских плейлистов Яндекс (kind -> Set<trackId>)
     val userPlaylistsTrackIds = mutableStateMapOf<Long, Set<String>>()
 
-    // ❤️ Список ID лайкнутых треков ("Мне нравится")
+    // ❤️ Список ID лайкнутых треков Яндекса ("Мне нравится")
     val likedTrackIds = mutableStateSetOf<String>()
+
+    // ❤️ Локальные файлы, добавленные в "Мне нравится" (нормализованные пути)
+    val localLikedPaths = mutableStateSetOf<String>()
 
     // 💔 Список ID треков в дизлайках
     val dislikedTrackIds = mutableStateSetOf<String>()
+
+    private val likedCleanCache = HashSet<String>()
+    private var likedCacheSize = -1
+    private var likedCacheFirst: String? = null
+
+    private val dislikedCleanCache = HashSet<String>()
+    private var dislikedCacheSize = -1
+    private var dislikedCacheFirst: String? = null
+
+    private val localLikedBasenameCache = HashSet<String>()
+    private var localLikedCacheSize = -1
+    private var localLikedCacheFirst: String? = null
+
+    private fun ensureLikedCleanCache() {
+        val curSize = likedTrackIds.size
+        val curFirst = likedTrackIds.firstOrNull()
+        if (likedCacheSize == curSize && likedCacheFirst == curFirst) return
+        likedCleanCache.clear()
+        for (raw in likedTrackIds) {
+            likedCleanCache.add(raw.removePrefix("local:").substringBefore(":"))
+        }
+        likedCacheSize = curSize
+        likedCacheFirst = curFirst
+    }
+
+    private fun ensureDislikedCleanCache() {
+        val curSize = dislikedTrackIds.size
+        val curFirst = dislikedTrackIds.firstOrNull()
+        if (dislikedCacheSize == curSize && dislikedCacheFirst == curFirst) return
+        dislikedCleanCache.clear()
+        for (raw in dislikedTrackIds) {
+            dislikedCleanCache.add(raw.removePrefix("local:").substringBefore(":"))
+        }
+        dislikedCacheSize = curSize
+        dislikedCacheFirst = curFirst
+    }
+
+    private fun ensureLocalLikedBasenameCache() {
+        val curSize = localLikedPaths.size
+        val curFirst = localLikedPaths.firstOrNull()
+        if (localLikedCacheSize == curSize && localLikedCacheFirst == curFirst) return
+        localLikedBasenameCache.clear()
+        for (path in localLikedPaths) {
+            val name = path.substringAfterLast('/').lowercase()
+            if (name.isNotBlank()) localLikedBasenameCache.add(name)
+        }
+        localLikedCacheSize = curSize
+        localLikedCacheFirst = curFirst
+    }
+
+    var onLikeSyncRollback: ((trackId: String, isLiked: Boolean) -> Unit)? = null
 
     /**
      * 🎵 Загрузка персональных плейлистов (Плейлист дня, Премьера, Дежавю и др.)
@@ -152,9 +210,24 @@ class PlaylistManager(
         launchSafe {
             isPersonalPlaylistsLoading = true
             try {
-                var loadedFromNetwork = false
                 val token = getAccessToken()
                 val storagePath = getMusicStoragePath()
+                if (personalPlaylists.isEmpty()) {
+                    try {
+                        val cached = withContext(DispatcherIO) {
+                            loadPersonalPlaylistsCache(storagePath)
+                        }
+                        if (cached.isNotEmpty() && personalPlaylists.isEmpty()) {
+                            personalPlaylists.clear()
+                            personalPlaylists.addAll(cached)
+                            println("PlaylistManager: Быстро загружено персональных плейлистов из кеша: ${cached.size}")
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        println("PlaylistManager: Ошибка загрузки персональных плейлистов из кеша: ${e.message}")
+                    }
+                }
                 if (token.isNotBlank()) {
                     try {
                         val playlists = withContext(DispatcherIO) {
@@ -163,7 +236,6 @@ class PlaylistManager(
                         if (playlists.isNotEmpty()) {
                             personalPlaylists.clear()
                             personalPlaylists.addAll(playlists)
-                            loadedFromNetwork = true
                             println("PlaylistManager: Загружено персональных плейлистов: ${playlists.size}")
                             withContext(DispatcherIO) {
                                 savePersonalPlaylistsCache(storagePath, playlists)
@@ -173,22 +245,6 @@ class PlaylistManager(
                         throw e
                     } catch (e: Throwable) {
                         println("PlaylistManager: Ошибка загрузки персональных плейлистов: ${e.message}")
-                    }
-                }
-                if (!loadedFromNetwork && personalPlaylists.isEmpty()) {
-                    try {
-                        val cached = withContext(DispatcherIO) {
-                            loadPersonalPlaylistsCache(storagePath)
-                        }
-                        if (cached.isNotEmpty()) {
-                            personalPlaylists.clear()
-                            personalPlaylists.addAll(cached)
-                            println("PlaylistManager: Загружено персональных плейлистов из кеша: ${cached.size}")
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        println("PlaylistManager: Ошибка загрузки персональных плейлистов из кеша: ${e.message}")
                     }
                 }
             } finally {
@@ -203,9 +259,22 @@ class PlaylistManager(
     fun loadUserPlaylists() {
         launchSafe {
             isUserPlaylistsLoading = true
-            var loadedFromNetwork = false
             val token = getAccessToken()
             val storagePath = getMusicStoragePath()
+            if (userPlaylists.isEmpty()) {
+                try {
+                    val cached = withContext(DispatcherIO) {
+                        loadUserPlaylistsCache(storagePath)
+                    }
+                    if (cached.isNotEmpty() && userPlaylists.isEmpty()) {
+                        userPlaylists.clear()
+                        userPlaylists.addAll(cached)
+                        println("PlaylistManager: Быстро загружено пользовательских плейлистов из кеша: ${cached.size}")
+                    }
+                } catch (e: Throwable) {
+                    println("PlaylistManager: Ошибка загрузки пользовательских плейлистов из кеша: ${e.message}")
+                }
+            }
             if (token.isNotBlank()) {
                 try {
                     val playlists = withContext(DispatcherIO) {
@@ -214,7 +283,6 @@ class PlaylistManager(
                     if (playlists.isNotEmpty()) {
                         userPlaylists.clear()
                         userPlaylists.addAll(playlists)
-                        loadedFromNetwork = true
                         println("PlaylistManager: Загружено пользовательских плейлистов из Яндекса: ${playlists.size}")
                         withContext(DispatcherIO) {
                             saveUserPlaylistsCache(storagePath, playlists)
@@ -241,20 +309,6 @@ class PlaylistManager(
                     }
                 } catch (e: Throwable) {
                     println("PlaylistManager: Ошибка загрузки пользовательских плейлистов: ${e.message}")
-                }
-            }
-            if (!loadedFromNetwork && userPlaylists.isEmpty()) {
-                try {
-                    val cached = withContext(DispatcherIO) {
-                        loadUserPlaylistsCache(storagePath)
-                    }
-                    if (cached.isNotEmpty()) {
-                        userPlaylists.clear()
-                        userPlaylists.addAll(cached)
-                        println("PlaylistManager: Загружено пользовательских плейлистов из кеша: ${cached.size}")
-                    }
-                } catch (e: Throwable) {
-                    println("PlaylistManager: Ошибка загрузки пользовательских плейлистов из кеша: ${e.message}")
                 }
             }
             isUserPlaylistsLoading = false
@@ -770,7 +824,8 @@ class PlaylistManager(
     /**
      * 🔍 Проверить, содержится ли трек в локальном плейлисте
      */
-    fun isTrackInLocalPlaylist(playlist: LocalPlaylist, track: FullTrackInfo): Boolean {
+    fun isTrackInLocalPlaylist(playlist: LocalPlaylist, track: FullTrackInfo, resolvedDownloadedPath: String? = null): Boolean {
+        if (playlist.trackPaths.isEmpty()) return false
         val cleanPath = (track.realId ?: track.id).removePrefix("local:")
         val rawId = track.id.removePrefix("local:")
 
@@ -785,8 +840,10 @@ class PlaylistManager(
         }
 
         // 2. Только если по ID не совпало — проверяем совпадение со скачанным файлом
-        val artist = track.artists.firstOrNull()?.name ?: ""
-        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title)
+        val downloadedPath = resolvedDownloadedPath ?: run {
+            val artist = track.artists.firstOrNull()?.name ?: ""
+            downloadManager.getDownloadedTrackPath(artist, track.title)
+        }
         return downloadedPath != null && playlist.trackPaths.contains(downloadedPath)
     }
 
@@ -804,30 +861,52 @@ class PlaylistManager(
             return true
         }
 
-        // 2. Проверяем локальные оффлайн-плейлисты
-        return localPlaylists.any { isTrackInLocalPlaylist(it, track) }
+        // 2. Проверяем локальные оффлайн-плейлисты (вычисляем путь скачанного файла не более 1 раза)
+        if (localPlaylists.isEmpty()) return false
+        val cleanPath = (track.realId ?: track.id).removePrefix("local:")
+        val rawId = track.id.removePrefix("local:")
+        if (localPlaylists.any { pl ->
+                pl.trackPaths.any { path ->
+                    path == cleanPath || path == rawId || path == track.id ||
+                        (cleanPath.isNotBlank() && path.endsWith(cleanPath))
+                }
+            }) {
+            return true
+        }
+        val isLocal = isLocalTrackId(track.id) || (track.realId != null && isLocalTrackId(track.realId))
+        if (isLocal) return false
+        val artist = track.artists.firstOrNull()?.name ?: ""
+        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title) ?: return false
+        return localPlaylists.any { it.trackPaths.contains(downloadedPath) }
     }
 
     /**
      * 🔢 Подсчитать количество плейлистов, в которых содержится трек
      */
     fun getTrackPlaylistsCount(track: FullTrackInfo): Int {
-        val cleanPath = (track.realId ?: track.id).removePrefix("local:")
-        val rawId = track.id.removePrefix("local:")
-        val artist = track.artists.firstOrNull()?.name ?: ""
-        val downloadedPath = downloadManager.getDownloadedTrackPath(artist, track.title)
-
         var count = 0
-        for (playlist in localPlaylists) {
-            val matched = playlist.trackPaths.any { path ->
-                path == cleanPath ||
-                path == rawId ||
-                path == track.id ||
-                (downloadedPath != null && path == downloadedPath) ||
-                (cleanPath.isNotBlank() && path.endsWith(cleanPath))
+        if (localPlaylists.isNotEmpty()) {
+            val cleanPath = (track.realId ?: track.id).removePrefix("local:")
+            val rawId = track.id.removePrefix("local:")
+            val isLocal = isLocalTrackId(track.id) || (track.realId != null && isLocalTrackId(track.realId))
+            val downloadedPath = if (isLocal) {
+                null
+            } else {
+                val artist = track.artists.firstOrNull()?.name ?: ""
+                downloadManager.getDownloadedTrackPath(artist, track.title)
             }
-            if (matched) {
-                count++
+
+            for (playlist in localPlaylists) {
+                val matched = playlist.trackPaths.any { path ->
+                    path == cleanPath ||
+                        path == rawId ||
+                        path == track.id ||
+                        (downloadedPath != null && path == downloadedPath) ||
+                        (cleanPath.isNotBlank() && path.endsWith(cleanPath))
+                }
+                if (matched) {
+                    count++
+                }
             }
         }
 
@@ -1026,30 +1105,150 @@ class PlaylistManager(
         return path
     }
 
+    private fun normalizeLocalPathKey(path: String): String =
+        path.trim().removePrefix("local:").removePrefix("file://").removePrefix("file:").replace('\\', '/')
+
+    fun loadLocalLikedPathsFromDisk() {
+        val storagePath = getMusicStoragePath()
+        if (storagePath.isBlank()) return
+        launchSafe {
+            val loaded = withContext(DispatcherIO) { loadLocalLikedPaths(storagePath) }
+            localLikedPaths.clear()
+            localLikedPaths.addAll(loaded)
+            notifyPlaylistsChanged()
+        }
+    }
+
+    fun isLocalTrackLiked(pathOrId: String?): Boolean {
+        if (pathOrId.isNullOrBlank() || localLikedPaths.isEmpty()) return false
+        val norm = normalizeLocalPathKey(pathOrId)
+        if (norm.isBlank()) return false
+        if (localLikedPaths.contains(norm)) return true
+        val targetName = norm.substringAfterLast('/').lowercase()
+        if (targetName.isBlank()) return false
+        ensureLocalLikedBasenameCache()
+        if (!localLikedBasenameCache.contains(targetName)) return false
+        val resolvedNorm = normalizeLocalPathKey(resolveLocalPath(norm))
+        return resolvedNorm.isNotBlank() && localLikedPaths.contains(resolvedNorm)
+    }
+
+    fun setLocalTrackLiked(pathOrId: String, liked: Boolean) {
+        val norm = normalizeLocalPathKey(pathOrId)
+        if (norm.isBlank()) return
+        val resolvedNorm = normalizeLocalPathKey(resolveLocalPath(norm))
+        val target = resolvedNorm.ifBlank { norm }
+        val existing = localLikedPaths.filterNot {
+            it == norm || (resolvedNorm.isNotBlank() && it == resolvedNorm)
+        }
+        localLikedPaths.clear()
+        if (liked) {
+            localLikedPaths.add(target)
+        }
+        localLikedPaths.addAll(existing)
+        notifyPlaylistsChanged()
+        val storagePath = getMusicStoragePath()
+        if (storagePath.isNotBlank()) {
+            val snapshot = localLikedPaths.toList()
+            scope.launch(DispatcherIO) {
+                saveLocalLikedPaths(storagePath, snapshot)
+            }
+        }
+    }
+
+    fun removeLocalLikeForDeletedFile(pathOrId: String) {
+        val norm = normalizeLocalPathKey(pathOrId)
+        if (norm.isBlank()) return
+        val resolvedNorm = normalizeLocalPathKey(resolveLocalPath(norm))
+        val targetName = norm.substringAfterLast('/').lowercase()
+        val removed = localLikedPaths.removeAll { existing ->
+            existing == norm ||
+                (resolvedNorm.isNotBlank() && existing == resolvedNorm) ||
+                (targetName.isNotBlank() && existing.substringAfterLast('/').lowercase() == targetName)
+        }
+        if (removed) {
+            notifyPlaylistsChanged()
+            val storagePath = getMusicStoragePath()
+            if (storagePath.isNotBlank()) {
+                val snapshot = localLikedPaths.toList()
+                scope.launch(DispatcherIO) {
+                    saveLocalLikedPaths(storagePath, snapshot)
+                }
+            }
+        }
+    }
+
+    private fun persistDislikesCache() {
+        val storagePath = getMusicStoragePath()
+        if (storagePath.isBlank()) return
+        val snapshot = dislikedTrackIds.map { it.removePrefix("local:").substringBefore(":") }
+            .filter { it.isNotBlank() }
+            .distinct()
+        scope.launch(DispatcherIO) {
+            saveDislikedTrackIdsCache(storagePath, snapshot)
+        }
+    }
+
+    fun loadDislikedTrackIdsFromCache() {
+        val storagePath = getMusicStoragePath()
+        if (storagePath.isBlank()) return
+        launchSafe {
+            val cached = withContext(DispatcherIO) { loadDislikedTrackIdsCache(storagePath) }
+            if (cached.isNotEmpty()) {
+                dislikedTrackIds.addAll(cached)
+            }
+        }
+    }
+
+    fun syncDislikedTrackIds() {
+        val storagePath = getMusicStoragePath()
+        if (getAccessToken().isBlank()) {
+            loadDislikedTrackIdsFromCache()
+            return
+        }
+        launchSafe {
+            try {
+                if (storagePath.isNotBlank() && dislikedTrackIds.isEmpty()) {
+                    val cached = withContext(DispatcherIO) { loadDislikedTrackIdsCache(storagePath) }
+                    if (cached.isNotEmpty()) dislikedTrackIds.addAll(cached)
+                }
+                val ids = withContext(DispatcherIO) { repository.getDislikedTrackIds() }
+                if (ids.isNotEmpty()) {
+                    dislikedTrackIds.clear()
+                    dislikedTrackIds.addAll(ids.map { it.removePrefix("local:").substringBefore(":") })
+                    if (storagePath.isNotBlank()) {
+                        withContext(DispatcherIO) {
+                            saveDislikedTrackIdsCache(storagePath, dislikedTrackIds.toList())
+                        }
+                    }
+                    println("PlaylistManager: Синхронизировано ${dislikedTrackIds.size} дизлайкнутых треков")
+                }
+            } catch (e: Throwable) {
+                println("PlaylistManager: Ошибка синхронизации дизлайков: ${e.message}")
+            }
+        }
+    }
+
     /** Проверяет, лайкнут ли трек (с учетом нормализации ID и суффиксов альбомов) */
     fun isTrackLiked(trackId: String?): Boolean {
         if (trackId.isNullOrBlank()) return false
-        val clean = trackId.removePrefix("local:").substringBefore(":")
+        val stripped = trackId.trim().removePrefix("local:").trim()
+        if (isLocalTrackId(stripped)) return isLocalTrackLiked(trackId)
+        if (likedTrackIds.isEmpty()) return false
+        val clean = stripped.substringBefore(":")
         if (likedTrackIds.contains(clean) || likedTrackIds.contains(trackId)) return true
-        val matched = likedTrackIds.firstOrNull { it.removePrefix("local:").substringBefore(":") == clean }
-        if (matched != null) {
-            likedTrackIds.add(clean)
-            return true
-        }
-        return false
+        ensureLikedCleanCache()
+        return likedCleanCache.contains(clean)
     }
 
     /** Проверяет, дизлайкнут ли трек (с учетом нормализации ID и суффиксов альбомов) */
     fun isTrackDisliked(trackId: String?): Boolean {
-        if (trackId.isNullOrBlank()) return false
-        val clean = trackId.removePrefix("local:").substringBefore(":")
+        if (trackId.isNullOrBlank() || dislikedTrackIds.isEmpty()) return false
+        val stripped = trackId.trim().removePrefix("local:").trim()
+        if (isLocalTrackId(stripped)) return false
+        val clean = stripped.substringBefore(":")
         if (dislikedTrackIds.contains(clean) || dislikedTrackIds.contains(trackId)) return true
-        val matched = dislikedTrackIds.firstOrNull { it.removePrefix("local:").substringBefore(":") == clean }
-        if (matched != null) {
-            dislikedTrackIds.add(clean)
-            return true
-        }
-        return false
+        ensureDislikedCleanCache()
+        return dislikedCleanCache.contains(clean)
     }
 
     /**
@@ -1072,10 +1271,129 @@ class PlaylistManager(
         }
     }
 
+    fun setYandexTrackLiked(
+        trackId: String,
+        albumId: Long? = null,
+        liked: Boolean,
+        onServerResult: ((Boolean) -> Unit)? = null
+    ) {
+        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        if (cleanTrackId.isBlank() || isLocalTrackId(cleanTrackId)) {
+            onServerResult?.invoke(false)
+            return
+        }
+        val parsedAlbumId = trackId.removePrefix("local:").substringAfter(":", "").toLongOrNull()
+        val finalAlbumId = albumId ?: parsedAlbumId
+        val trackKey = if (finalAlbumId != null && finalAlbumId > 0) "$cleanTrackId:$finalAlbumId" else cleanTrackId
+
+        val wasLiked = isTrackLiked(cleanTrackId)
+        val wasDisliked = isTrackDisliked(cleanTrackId)
+
+        if (liked) {
+            likedTrackIds.add(cleanTrackId)
+            if (wasDisliked) {
+                val legacyDislikes = dislikedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                dislikedTrackIds.removeAll(legacyDislikes)
+                persistDislikesCache()
+            }
+        } else {
+            val legacy = likedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+            likedTrackIds.removeAll(legacy)
+        }
+
+        if (getAccessToken().isBlank()) {
+            onServerResult?.invoke(true)
+            return
+        }
+
+        launchSafe {
+            val success = if (liked) {
+                if (wasDisliked) repository.undislikeTrack(trackKey)
+                repository.likeTrack(trackKey)
+            } else {
+                repository.unlikeTrack(trackKey)
+            }
+            if (!success) {
+                if (wasLiked) likedTrackIds.add(cleanTrackId) else likedTrackIds.remove(cleanTrackId)
+                if (wasDisliked) {
+                    dislikedTrackIds.add(cleanTrackId)
+                    persistDislikesCache()
+                }
+                onLikeSyncRollback?.invoke(cleanTrackId, wasLiked)
+                println("PlaylistManager: ❌ Ошибка синхронизации лайка на сервере для $trackKey, состояние откатано")
+            } else {
+                println("PlaylistManager: ✅ Статус лайка ($liked) для $trackKey успешно обновлен на сервере")
+            }
+            onServerResult?.invoke(success)
+        }
+    }
+
+    fun setYandexTrackDisliked(
+        trackId: String,
+        albumId: Long? = null,
+        disliked: Boolean,
+        alsoUnlike: Boolean = true,
+        onServerResult: ((Boolean) -> Unit)? = null
+    ) {
+        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        if (cleanTrackId.isBlank() || isLocalTrackId(cleanTrackId)) {
+            onServerResult?.invoke(false)
+            return
+        }
+        val parsedAlbumId = trackId.removePrefix("local:").substringAfter(":", "").toLongOrNull()
+        val finalAlbumId = albumId ?: parsedAlbumId
+        val trackKey = if (finalAlbumId != null && finalAlbumId > 0) "$cleanTrackId:$finalAlbumId" else cleanTrackId
+
+        val wasDisliked = isTrackDisliked(cleanTrackId)
+        val wasLiked = isTrackLiked(cleanTrackId)
+
+        if (disliked) {
+            dislikedTrackIds.add(cleanTrackId)
+            if (wasLiked && alsoUnlike) {
+                val legacyLikes = likedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+                likedTrackIds.removeAll(legacyLikes)
+            }
+        } else {
+            val legacy = dislikedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
+            dislikedTrackIds.removeAll(legacy)
+        }
+        persistDislikesCache()
+
+        if (getAccessToken().isBlank()) {
+            onServerResult?.invoke(true)
+            return
+        }
+
+        launchSafe {
+            val success = if (disliked) {
+                if (wasLiked && alsoUnlike) repository.unlikeTrack(trackKey)
+                repository.dislikeTrack(trackKey)
+            } else {
+                repository.undislikeTrack(trackKey)
+            }
+            if (!success) {
+                if (wasDisliked) dislikedTrackIds.add(cleanTrackId) else dislikedTrackIds.remove(cleanTrackId)
+                if (wasLiked && alsoUnlike) {
+                    likedTrackIds.add(cleanTrackId)
+                    onLikeSyncRollback?.invoke(cleanTrackId, true)
+                }
+                persistDislikesCache()
+                println("PlaylistManager: ❌ Ошибка синхронизации дизлайка на сервере для $trackKey, состояние откатано")
+            } else {
+                println("PlaylistManager: ✅ Статус дизлайка ($disliked) для $trackKey успешно обновлен на сервере")
+            }
+            onServerResult?.invoke(success)
+        }
+    }
+
     /**
      * Переключить лайк для трека (оптимистичное обновление + запрос на сервер)
      */
     fun toggleLike(trackId: String, albumId: Long? = null) {
+        if (isLocalTrackId(trackId)) {
+            setLocalTrackLiked(trackId, !isLocalTrackLiked(trackId))
+            return
+        }
         val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
         val parsedAlbumId = trackId.removePrefix("local:").substringAfter(":", "").toLongOrNull()
         val finalAlbumId = albumId ?: parsedAlbumId
@@ -1098,6 +1416,7 @@ class PlaylistManager(
                 dislikedTrackIds.remove(trackId)
                 val legacyDislikes = dislikedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
                 dislikedTrackIds.removeAll(legacyDislikes)
+                persistDislikesCache()
                 println("PlaylistManager: Трек $cleanTrackId удален из дизлайков из-за лайка")
             }
         }
@@ -1109,6 +1428,7 @@ class PlaylistManager(
                 val success = repository.unlikeTrack(trackKey)
                 if (!success) {
                     likedTrackIds.add(cleanTrackId)
+                    onLikeSyncRollback?.invoke(cleanTrackId, true)
                     println("PlaylistManager: ❌ Ошибка изменения статуса лайка на сервере для $trackKey, состояние откатано")
                 } else {
                     println("PlaylistManager: ✅ Статус лайка для $trackKey успешно обновлен на сервере")
@@ -1125,7 +1445,9 @@ class PlaylistManager(
                     likedTrackIds.removeAll(legacy)
                     if (wasDisliked) {
                         dislikedTrackIds.add(cleanTrackId)
+                        persistDislikesCache()
                     }
+                    onLikeSyncRollback?.invoke(cleanTrackId, false)
                     println("PlaylistManager: ❌ Ошибка изменения статуса лайка на сервере для $trackKey, состояние откатано")
                 } else {
                     println("PlaylistManager: ✅ Статус лайка для $trackKey успешно обновлен на сервере")
@@ -1163,6 +1485,7 @@ class PlaylistManager(
                 println("PlaylistManager: Трек $cleanTrackId удален из лайков из-за дизлайка")
             }
         }
+        persistDislikesCache()
 
         if (!isLocalTrackId(trackId) && getAccessToken().isNotBlank()) {
             launchSafe {
@@ -1170,6 +1493,7 @@ class PlaylistManager(
                     val success = repository.undislikeTrack(trackKey)
                     if (!success) {
                         dislikedTrackIds.add(cleanTrackId)
+                        persistDislikesCache()
                         println("PlaylistManager: ❌ Ошибка снятия дизлайка на сервере для $trackKey, состояние откатано")
                     } else {
                         println("PlaylistManager: ✅ Статус дизлайка для $trackKey успешно обновлен на сервере (снят)")
@@ -1186,7 +1510,9 @@ class PlaylistManager(
                         dislikedTrackIds.removeAll(legacy)
                         if (wasLiked) {
                             likedTrackIds.add(cleanTrackId)
+                            onLikeSyncRollback?.invoke(cleanTrackId, true)
                         }
+                        persistDislikesCache()
                         println("PlaylistManager: ❌ Ошибка добавления дизлайка на сервере для $trackKey, состояние откатано")
                     } else {
                         println("PlaylistManager: ✅ Дизлайк для $trackKey успешно отправлен на сервер")
@@ -1220,6 +1546,7 @@ class PlaylistManager(
                 val legacyLikes = likedTrackIds.filter { it.removePrefix("local:").substringBefore(":") == cleanTrackId }
                 likedTrackIds.removeAll(legacyLikes)
             }
+            persistDislikesCache()
 
             if (!isLocalTrackId(trackId) && getAccessToken().isNotBlank()) {
                 launchSafe {
@@ -1234,7 +1561,9 @@ class PlaylistManager(
                         dislikedTrackIds.removeAll(legacy)
                         if (wasLiked) {
                             likedTrackIds.add(cleanTrackId)
+                            onLikeSyncRollback?.invoke(cleanTrackId, true)
                         }
+                        persistDislikesCache()
                         println("PlaylistManager: ❌ Ошибка добавления дизлайка на сервере для $trackKey, состояние откатано")
                     } else {
                         println("PlaylistManager: ✅ Дизлайк для $trackKey успешно отправлен на сервер")

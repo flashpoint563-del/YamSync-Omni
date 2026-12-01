@@ -30,3 +30,7 @@ actual fun saveMusicStoragePath(path: String) {
 actual fun loadMusicStoragePath(): String? {
     return AppContextHolder.loadStoragePath()
 }
+
+internal actual fun getAppPrivateCacheDir(): String? = runCatching {
+    AppContextHolder.appContext.filesDir.absolutePath
+}.getOrNull()

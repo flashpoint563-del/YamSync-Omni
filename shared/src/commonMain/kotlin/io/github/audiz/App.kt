@@ -1,13 +1,21 @@
 package io.github.audiz
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,24 +25,36 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.HeartBroken
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Waves
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
+import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.TrackOrigin
+import io.github.audiz.models.resolvedYandexTrackId
 import io.github.audiz.ui.SearchInputField
 import io.github.audiz.ui.SearchResultsList
 import io.github.audiz.ui.ArtistTracksList
@@ -49,11 +69,31 @@ import io.github.audiz.ui.SettingsDialog
 import io.github.audiz.ui.SettingsState
 import io.github.audiz.ui.SettingsActions
 import io.github.audiz.ui.AppAccentColor
+import io.github.audiz.ui.LocalBackdropObscured
 import io.github.audiz.ui.buildAppColorScheme
 import io.github.audiz.ui.EqualizerDialog
-import io.github.audiz.ui.MobileFullPlayerSheet
+import io.github.audiz.ui.LiquidGlassFullPlayerSheet
+import io.github.audiz.ui.LiquidGlassTokens
+import io.github.audiz.ui.AppDesignStyle
+import io.github.audiz.ui.AppAlertDialog
+import io.github.audiz.ui.GlassDangerButton
+import io.github.audiz.ui.GlassPrimaryButton
+import io.github.audiz.ui.GlassSecondaryButton
+import io.github.audiz.ui.ArtistTracksListHeader
 import io.github.audiz.ui.BackHandler
+import io.github.audiz.ui.LyricsDialog
+import io.github.audiz.ui.SleepTimerDialog
+import io.github.audiz.ui.PredictiveBackGestureState
+import io.github.audiz.ui.PredictiveBackHandler
+import io.github.audiz.ui.WaveThemesDialog
+import io.github.audiz.ui.LocalAppDesignStyle
+import io.github.audiz.ui.LocalHazeState
+import io.github.audiz.ui.GlassBox
+import io.github.audiz.ui.GlassStyle
 import io.github.audiz.dsp.EqualizerEngine
+import androidx.compose.ui.layout.onSizeChanged
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 
 private data class TrackDeleteConfirmInfo(
     val trackId: String,
@@ -61,10 +101,51 @@ private data class TrackDeleteConfirmInfo(
     val artist: String
 )
 
+private sealed interface PlayerConfirmDialogState {
+    data class UnlikeDownloadedTrack(
+        val trackId: String,
+        val albumId: Long?,
+        val title: String,
+        val artist: String
+    ) : PlayerConfirmDialogState
+
+    data class DislikeUnlikedTrack(
+        val trackId: String,
+        val albumId: Long?,
+        val title: String,
+        val artist: String
+    ) : PlayerConfirmDialogState
+
+    data class DislikeLikedTrack(
+        val trackId: String,
+        val albumId: Long?,
+        val title: String,
+        val artist: String,
+        val isDownloaded: Boolean
+    ) : PlayerConfirmDialogState
+
+    data class UndislikeTrack(
+        val trackId: String,
+        val albumId: Long?,
+        val title: String
+    ) : PlayerConfirmDialogState
+
+    data class PermanentDeleteLocalFile(
+        val track: FullTrackInfo
+    ) : PlayerConfirmDialogState
+}
+
+internal fun shouldShowTracksScreen(
+    isTracksListVisible: Boolean,
+    hasLoadedTracks: Boolean,
+    isLoading: Boolean,
+    isDownloadedTracksScreen: Boolean
+): Boolean = isTracksListVisible && (hasLoadedTracks || isLoading || isDownloadedTracksScreen)
+
 @Composable
 fun App() {
-    // Инициализируем вьюмодель реактивного состояния приложения
-    val searchViewModel: SearchViewModel = viewModel { SearchViewModel() }
+    // Инициализируем вьюмодель реактивного состояния приложения (на Android — общий headless-синглтон для Android Auto)
+    val searchViewModel: SearchViewModel = viewModel { obtainSharedSearchViewModel() ?: SearchViewModel() }
 
     // 🔄 Фоновая проверка новой версии (ошибки сети игнорируются)
     val updateManager = remember { io.github.audiz.update.UpdateManager() }
@@ -80,9 +161,9 @@ fun App() {
         }
     }
     
-    val isDarkTheme = when (searchViewModel.appTheme) {
-        "Light" -> false
-        "Dark" -> true
+    val isDarkTheme = when (searchViewModel.appTheme.trim().lowercase()) {
+        "light" -> false
+        "dark" -> true
         else -> androidx.compose.foundation.isSystemInDarkTheme() // fallback to system
     }
     
@@ -98,26 +179,63 @@ fun App() {
     io.github.audiz.ui.SetStatusBarDarkContent(darkContent = !isDarkTheme)
 
     MaterialTheme(colorScheme = colors) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+        val hazeState = remember { HazeState() }
+        CompositionLocalProvider(
+            LocalHazeState provides hazeState,
+            LocalAppDesignStyle provides searchViewModel.appDesignStyle,
+            io.github.audiz.ai.LocalAiLabelingManager provides searchViewModel.aiLabelingManager
         ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
 
 
-            // Навигация: если список загруженных треков активен и не пуст — переключаемся на Экран Б
-            val showTracksScreen = searchViewModel.isTracksListVisible && (searchViewModel.loadedTracks.isNotEmpty() || searchViewModel.isLoading)
+            // Навигация: если список загруженных треков активен и (не пуст, грузится или открыт экран скачанных треков) — переключаемся на Экран Б
+            val showTracksScreen = shouldShowTracksScreen(
+                isTracksListVisible = searchViewModel.isTracksListVisible,
+                hasLoadedTracks = searchViewModel.loadedTracks.isNotEmpty(),
+                isLoading = searchViewModel.isLoading,
+                isDownloadedTracksScreen = searchViewModel.isDownloadedTracksScreen
+            )
             var settingsExpanded by remember { mutableStateOf(false) }
             var isMobilePlayerExpanded by remember {
                 mutableStateOf(loadAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED) == "true")
             }
-            var totalDragOffsetPx by remember { mutableStateOf(0f) }
-            var directionalDragPx by remember { mutableStateOf(0f) }
+            var isDraggingSheet by remember { mutableStateOf(false) }
+            var totalDragOffsetPx by remember { mutableFloatStateOf(0f) }
+            var directionalDragPx by remember { mutableFloatStateOf(0f) }
+            var pendingInitialVelocityY by remember { mutableFloatStateOf(0f) }
+            var dragAnimationSeq by remember { mutableIntStateOf(0) }
+            var hasReachedExpandedTop by remember { mutableStateOf(isMobilePlayerExpanded) }
+            var currentCollapsedY by remember { mutableFloatStateOf(0f) }
+            var currentScreenHeightPx by remember { mutableFloatStateOf(0f) }
+            var snapSheetHandler by remember { mutableStateOf<((Float) -> Unit)?>(null) }
 
             fun updateMobilePlayerExpanded(expanded: Boolean) {
                 isMobilePlayerExpanded = expanded
+                isDraggingSheet = false
                 totalDragOffsetPx = 0f
                 directionalDragPx = 0f
+                dragAnimationSeq++
                 saveAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED, expanded.toString())
+            }
+
+            fun finishDragExpand(velocityY: Float) {
+                val expandThresholdPx = (currentCollapsedY * 0.16f).coerceAtLeast(180f)
+                val collapseThresholdPx = (currentCollapsedY * 0.20f).coerceAtLeast(200f)
+                val clampedVel = velocityY.coerceIn(-9000f, 9000f)
+                pendingInitialVelocityY = clampedVel
+                isDraggingSheet = false
+                if (!isMobilePlayerExpanded && (clampedVel <= -550f || directionalDragPx <= -90f || totalDragOffsetPx <= -expandThresholdPx)) {
+                    updateMobilePlayerExpanded(true)
+                } else if (isMobilePlayerExpanded && (clampedVel >= 550f || directionalDragPx >= 90f || totalDragOffsetPx >= collapseThresholdPx)) {
+                    updateMobilePlayerExpanded(false)
+                } else {
+                    totalDragOffsetPx = 0f
+                    directionalDragPx = 0f
+                    dragAnimationSeq++
+                }
             }
 
             var showEqualizerDialog by remember { mutableStateOf(false) }
@@ -127,6 +245,8 @@ fun App() {
                 showPlaylistsDialog = show
             }
             var showYamSyncDialog by remember { mutableStateOf(false) }
+            var showWaveThemesDialog by remember { mutableStateOf(false) }
+            var showSleepTimerDialog by remember { mutableStateOf(false) }
 
             // 🔗 Обработка глубоких ссылок синхронизации YamSync (сканирование QR-кода камерой)
             LaunchedEffect(Unit) {
@@ -141,6 +261,19 @@ fun App() {
             var trackForPlaylistDialog by remember { mutableStateOf<FullTrackInfo?>(null) }
             var showLogsDialog by remember { mutableStateOf(false) }
             var trackToDelete by remember { mutableStateOf<TrackDeleteConfirmInfo?>(null) }
+            var playerConfirmDialog by remember { mutableStateOf<PlayerConfirmDialogState?>(null) }
+            var statusToastMessage by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(Unit) {
+                searchViewModel.messages.collect { msg ->
+                    statusToastMessage = msg
+                }
+            }
+            LaunchedEffect(statusToastMessage) {
+                if (statusToastMessage != null) {
+                    delay(2500.milliseconds)
+                    statusToastMessage = null
+                }
+            }
             val eqState by EqualizerEngine.state.collectAsState()
             val isMobileUi = searchViewModel.isMobileUi
 
@@ -161,11 +294,34 @@ fun App() {
                 else -> ""
             }
 
-            val isCurrentTrackDownloaded = remember(displayArtist, displayTitle, searchViewModel.isCurrentTrackSavedToDisk) {
-                searchViewModel.isCurrentTrackSavedToDisk ||
-                    (displayTitle.isNotBlank() && searchViewModel.isTrackDownloaded(displayArtist, displayTitle))
+            val currentOrigin by remember(searchViewModel) {
+                derivedStateOf { searchViewModel.currentTrackOrigin }
             }
-            val isCurrentTrackDownloadedOrLocal = searchViewModel.isCurrentTrackLocal || isCurrentTrackDownloaded
+            val isLocalFile = currentOrigin == TrackOrigin.LOCAL_FILE
+            val isCurrentTrackDownloaded = remember(
+                currentOrigin,
+                displayArtist,
+                displayTitle,
+                searchViewModel.isCurrentTrackSavedToDisk,
+                searchViewModel.downloadVersion
+            ) {
+                currentOrigin == TrackOrigin.YANDEX_DOWNLOADED ||
+                    searchViewModel.isCurrentTrackSavedToDisk ||
+                    (currentOrigin != TrackOrigin.LOCAL_FILE && displayTitle.isNotBlank() && searchViewModel.isTrackDownloaded(displayArtist, displayTitle))
+            }
+            val isCurrentTrackDownloadedOrLocal = isLocalFile || isCurrentTrackDownloaded
+
+            val isCurrentTrackLiked by remember(searchViewModel) {
+                derivedStateOf { searchViewModel.isCurrentTrackLiked }
+            }
+            val isCurrentTrackDisliked by remember(searchViewModel) {
+                derivedStateOf { if (currentOrigin == TrackOrigin.LOCAL_FILE) false else searchViewModel.isCurrentTrackDisliked }
+            }
+            val resolvedCoverUri by remember(searchViewModel, isWaveActiveOrPreloaded, currentWave?.coverUri) {
+                derivedStateOf {
+                    searchViewModel.playerCoverUri ?: if (isWaveActiveOrPreloaded) currentWave?.coverUri else null
+                }
+            }
 
             val currentTrackKey = searchViewModel.playerTrackId ?: currentWave?.id ?: "$displayArtist::$displayTitle"
             val playlistsVersion = searchViewModel.playlistsVersion
@@ -176,24 +332,39 @@ fun App() {
                 searchViewModel.currentTrackPlaylistsCount
             }
 
+            val currentTrackInfo = searchViewModel.getCurrentPlayingTrackInfo() ?: currentWave
+            val activeTrackIdForAi = currentTrackInfo?.resolvedYandexTrackId()
+                ?: searchViewModel.playerTrackId
+                ?: currentWave?.id
+            val activeArtistIdsForAi = remember(currentTrackInfo, currentWave) {
+                (currentTrackInfo?.artists?.map { it.id }?.takeIf { it.any { id -> id > 0L } }
+                    ?: currentWave?.artists?.map { it.id }
+                    ?: emptyList())
+            }
+
             val playerBarState = PlayerBarState(
                 trackTitle = displayTitle,
                 artistName = displayArtist,
+                trackId = activeTrackIdForAi,
+                artistIds = activeArtistIdsForAi,
                 isPlaying = searchViewModel.playerIsPlaying,
                 isPaused = searchViewModel.playerIsPaused,
-                currentPositionMs = searchViewModel.playerPositionMs,
+                currentPositionMs = if (isMobileUi) 0L else searchViewModel.playerPositionMs,
                 durationMs = searchViewModel.playerDurationMs,
                 bitrate = searchViewModel.playerBitrate,
+                audioFormat = searchViewModel.playerAudioFormat,
                 volume = searchViewModel.playerVolume,
                 isShuffle = searchViewModel.isShuffleEnabled,
+                repeatMode = searchViewModel.playerRepeatMode,
+                trackOrigin = currentOrigin,
                 isNextLoading = searchViewModel.isNextTrackLoading,
                 isPrevLoading = searchViewModel.isPrevTrackLoading,
                 isPlayLoading = searchViewModel.isPlayTrackLoading,
-                isRecordToDisk = if (searchViewModel.isCurrentTrackLocal) false else searchViewModel.isCurrentTrackSavedToDisk,
-                isSavingToDisk = if (searchViewModel.isCurrentTrackLocal) false else searchViewModel.isCurrentTrackSavingToDisk,
+                isRecordToDisk = if (isLocalFile) true else searchViewModel.isCurrentTrackSavedToDisk,
+                isSavingToDisk = if (isLocalFile) false else searchViewModel.isCurrentTrackSavingToDisk,
                 isSharing = searchViewModel.isSharingTrack,
-                isFavorite = if (searchViewModel.isCurrentTrackLocal) false else searchViewModel.isCurrentTrackLiked,
-                isDisliked = if (searchViewModel.isCurrentTrackLocal) false else searchViewModel.isCurrentTrackDisliked,
+                isFavorite = isCurrentTrackLiked,
+                isDisliked = isCurrentTrackDisliked,
                 isInPlaylist = isCurrentTrackInPlaylist,
                 playlistCount = currentTrackPlaylistsCount,
                 isConfigActive = settingsExpanded,
@@ -203,10 +374,20 @@ fun App() {
                 waveTitle = if (isWaveActiveOrPreloaded) {
                     searchViewModel.currentWaveTitle?.takeIf { it.isNotBlank() && !it.equals("Моя Волна", ignoreCase = true) }
                 } else null,
-                coverUri = searchViewModel.playerCoverUri ?: if (isWaveActiveOrPreloaded) currentWave?.coverUri else null,
+                playlistTitle = if (!isWaveActiveOrPreloaded) searchViewModel.activePlaylistTitle else null,
+                coverUri = resolvedCoverUri,
                 isMobile = isMobileUi,
                 isQueueOpen = showTracksScreen,
-                isDownloadedOrLocal = isCurrentTrackDownloadedOrLocal
+                isDownloadedOrLocal = isCurrentTrackDownloadedOrLocal,
+                designStyle = searchViewModel.appDesignStyle,
+                playerBackgroundStyle = searchViewModel.playerBackgroundStyle,
+                isLyricsVisible = searchViewModel.isLyricsVisible,
+                lyrics = searchViewModel.currentLyrics,
+                isLyricsLoading = searchViewModel.isLyricsLoading,
+                lyricsError = searchViewModel.lyricsError,
+                isSleepTimerActive = searchViewModel.sleepTimerState.isActive,
+                sleepTimerRemainingSeconds = searchViewModel.sleepTimerState.remainingSeconds,
+                sleepTimerWaitingForTrackEnd = searchViewModel.sleepTimerState.waitingForTrackEnd
             )
 
             val playerBarActions = PlayerBarActions(
@@ -215,25 +396,28 @@ fun App() {
                 onStop = { searchViewModel.stopPlayback() },
                 onSeek = { searchViewModel.seekPlayer(it) },
                 onToggleShuffle = { searchViewModel.toggleShuffle() },
+                onToggleRepeat = { searchViewModel.toggleRepeatMode() },
                 onNext = { searchViewModel.playNextTrack() },
                 onPrev = { searchViewModel.playPrevTrack() },
+                onSwipePrev = { searchViewModel.playPrevTrack(allowRestartCurrent = false) },
                 onConfigClick = { settingsExpanded = !settingsExpanded },
-                onToggleRecordToDisk = if (searchViewModel.isCurrentTrackLocal) null else {
-                    {
-                        if (searchViewModel.isCurrentTrackSavedToDisk) {
-                            val trackId = searchViewModel.playerTrackId ?: currentWave?.id
-                            val title = searchViewModel.playerTrackTitle.ifBlank { currentWave?.title ?: "" }
-                            val artist = searchViewModel.playerArtistName.ifBlank { currentWave?.artists?.joinToString { it.name } ?: "" }
-                            if (trackId != null) {
-                                trackToDelete = TrackDeleteConfirmInfo(
-                                    trackId = trackId,
-                                    title = title,
-                                    artist = artist
-                                )
-                            }
-                        } else {
-                            searchViewModel.toggleCurrentTrackSaveOrDelete()
+                onToggleRecordToDisk = {
+                    if (!hasTrackCandidate) return@PlayerBarActions
+                    val activeTrack = searchViewModel.getCurrentPlayingTrackInfo() ?: currentWave
+                    if (isLocalFile) {
+                        val targetTrack = activeTrack ?: searchViewModel.currentPlayingFilePath?.let { path ->
+                            FullTrackInfo(
+                                id = "local:$path",
+                                realId = "local:$path",
+                                title = displayTitle,
+                                artists = if (displayArtist.isNotBlank()) listOf(FullArtistInfo(id = 0L, name = displayArtist)) else emptyList()
+                            )
                         }
+                        if (targetTrack != null) {
+                            playerConfirmDialog = PlayerConfirmDialogState.PermanentDeleteLocalFile(targetTrack)
+                        }
+                    } else {
+                        searchViewModel.toggleCurrentTrackSaveOrDelete()
                     }
                 },
                 onShareTrack = { searchViewModel.shareCurrentTrack() },
@@ -245,21 +429,80 @@ fun App() {
                         trackForPlaylistDialog = track
                     }
                 },
-                onToggleFavorite = if (searchViewModel.isCurrentTrackLocal) null else { { searchViewModel.toggleLikeCurrentTrack() } },
-                onToggleDislike = {
-                    if (isCurrentTrackDownloadedOrLocal) {
-                        val trackId = searchViewModel.playerTrackId ?: searchViewModel.currentPlayingFilePath ?: currentWave?.id
-                        val title = searchViewModel.playerTrackTitle.ifBlank { currentWave?.title ?: "" }
-                        val artist = searchViewModel.playerArtistName.ifBlank { currentWave?.artists?.joinToString { it.name } ?: "" }
-                        if (trackId != null) {
-                            trackToDelete = TrackDeleteConfirmInfo(
-                                trackId = trackId,
-                                title = title,
-                                artist = artist
-                            )
+                onToggleFavorite = {
+                    if (!hasTrackCandidate) return@PlayerBarActions
+                    val activeTrack = searchViewModel.getCurrentPlayingTrackInfo() ?: currentWave
+                    if (isLocalFile) {
+                        if (activeTrack != null) {
+                            searchViewModel.toggleLocalFileLike(activeTrack)
                         }
                     } else {
-                        searchViewModel.toggleDislikeCurrentTrack()
+                        val yandexId = activeTrack?.resolvedYandexTrackId() ?: searchViewModel.playerTrackId ?: currentWave?.id
+                        if (yandexId != null) {
+                            val albumId = searchViewModel.playerAlbumId
+                                ?: activeTrack?.albums?.firstOrNull()?.id
+                                ?: currentWave?.albums?.firstOrNull()?.id
+                            if (searchViewModel.isCurrentTrackLiked) {
+                                if (isCurrentTrackDownloaded) {
+                                    playerConfirmDialog = PlayerConfirmDialogState.UnlikeDownloadedTrack(
+                                        trackId = yandexId,
+                                        albumId = albumId,
+                                        title = displayTitle,
+                                        artist = displayArtist
+                                    )
+                                } else {
+                                    searchViewModel.unlikeYandexTrack(
+                                        trackId = yandexId,
+                                        albumId = albumId,
+                                        title = displayTitle,
+                                        artist = displayArtist,
+                                        deleteDownloadedFile = false
+                                    )
+                                }
+                            } else {
+                                searchViewModel.likeYandexTrack(
+                                    trackId = yandexId,
+                                    albumId = albumId,
+                                    title = displayTitle,
+                                    artist = displayArtist,
+                                    coverUri = playerBarState.coverUri
+                                )
+                            }
+                        }
+                    }
+                },
+                onToggleDislike = if (isLocalFile) null else {
+                    {
+                        if (!hasTrackCandidate) return@PlayerBarActions
+                        val activeTrack = searchViewModel.getCurrentPlayingTrackInfo() ?: currentWave
+                        val yandexId = activeTrack?.resolvedYandexTrackId() ?: searchViewModel.playerTrackId ?: currentWave?.id
+                        if (yandexId != null) {
+                            val albumId = searchViewModel.playerAlbumId
+                                ?: activeTrack?.albums?.firstOrNull()?.id
+                                ?: currentWave?.albums?.firstOrNull()?.id
+                            if (searchViewModel.isCurrentTrackDisliked) {
+                                playerConfirmDialog = PlayerConfirmDialogState.UndislikeTrack(
+                                    trackId = yandexId,
+                                    albumId = albumId,
+                                    title = displayTitle
+                                )
+                            } else if (searchViewModel.isCurrentTrackLiked) {
+                                playerConfirmDialog = PlayerConfirmDialogState.DislikeLikedTrack(
+                                    trackId = yandexId,
+                                    albumId = albumId,
+                                    title = displayTitle,
+                                    artist = displayArtist,
+                                    isDownloaded = isCurrentTrackDownloaded
+                                )
+                            } else {
+                                playerConfirmDialog = PlayerConfirmDialogState.DislikeUnlikedTrack(
+                                    trackId = yandexId,
+                                    albumId = albumId,
+                                    title = displayTitle,
+                                    artist = displayArtist
+                                )
+                            }
+                        }
                     }
                 },
                 onOpenEqualizer = {
@@ -276,33 +519,49 @@ fun App() {
                         }
                     }
                 } else null,
-                onExpandMobilePlayer = { updateMobilePlayerExpanded(true) },
+                onExpandMobilePlayer = {
+                    pendingInitialVelocityY = 0f
+                    updateMobilePlayerExpanded(true)
+                },
                 onDragExpandMobilePlayer = { deltaY ->
-                    if (deltaY < 0f) {
-                        if (directionalDragPx > 0f) directionalDragPx = 0f
-                        directionalDragPx += deltaY
-                    } else if (deltaY > 0f) {
-                        if (directionalDragPx < 0f) directionalDragPx = 0f
-                        directionalDragPx += deltaY
-                    }
-                    totalDragOffsetPx += deltaY
+                    hasReachedExpandedTop = false
+                    snapSheetHandler?.invoke(deltaY)
                 },
-                onDragExpandEnd = {
-                    if (directionalDragPx <= -90f) {
-                        updateMobilePlayerExpanded(true)
-                    } else if (directionalDragPx >= 90f) {
-                        updateMobilePlayerExpanded(false)
-                    } else {
-                        totalDragOffsetPx = 0f
-                        directionalDragPx = 0f
+                onDragExpandEnd = { finishDragExpand(0f) },
+                onDragExpandEndWithVelocity = { velocityY -> finishDragExpand(velocityY) },
+                onResetWave = { searchViewModel.resetToDefaultWave() },
+                onOpenWaveThemes = { showWaveThemesDialog = true },
+                onOpenArtist = {
+                    if (hasTrackCandidate) {
+                        searchViewModel.openCurrentTrackArtist(
+                            origin = if (isMobileUi) TracksListOrigin.MOBILE_PLAYER else TracksListOrigin.HOME,
+                            onOpened = {
+                                if (isMobileUi) updateMobilePlayerExpanded(false)
+                            }
+                        )
                     }
                 },
-                onResetWave = { searchViewModel.resetToDefaultWave() }
+                onOpenAlbum = {
+                    if (hasTrackCandidate) {
+                        searchViewModel.openCurrentTrackAlbum(
+                            origin = if (isMobileUi) TracksListOrigin.MOBILE_PLAYER else TracksListOrigin.HOME,
+                            onOpened = {
+                                if (isMobileUi) updateMobilePlayerExpanded(false)
+                            }
+                        )
+                    }
+                },
+                onToggleLyrics = { searchViewModel.toggleLyrics() },
+                onRetryLyrics = { searchViewModel.retryLoadLyrics() },
+                onOpenSleepTimer = { showSleepTimerDialog = true },
+                livePositionProvider = { searchViewModel.getLivePlaybackPositionMs() },
+                positionStateProvider = { searchViewModel.playerPositionMs }
             )
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val screenHeightPx = constraints.maxHeight.toFloat()
+                currentScreenHeightPx = screenHeightPx
 
                 // 📐 Адаптивные процентные отступы от высоты экрана (1.0% сверху и снизу для изоляции от статус-бара и закруглений экрана)
                 val topPercentDp = with(density) { (screenHeightPx * 0.010f).toDp() }
@@ -314,155 +573,437 @@ fun App() {
                 val totalTopMargin = systemStatusTopDp + topPercentDp + 8.dp
                 val totalBottomMargin = if (isMobileUi) systemNavBottomDp + bottomPercentDp + 8.dp else 16.dp
 
-                val miniPlayerAreaHeightDp = 68.dp + totalBottomMargin
+                val miniIslandHeightDp = 68.5.dp
+                val miniIslandBottomMarginDp = totalBottomMargin + 8.dp
+                val miniPlayerAreaHeightDp = if (isMobileUi) {
+                    miniIslandHeightDp + miniIslandBottomMarginDp
+                } else {
+                    68.dp + totalBottomMargin
+                }
                 val miniPlayerHeightPx = with(density) { miniPlayerAreaHeightDp.toPx() }
                 val collapsedY = (screenHeightPx - miniPlayerHeightPx).coerceAtLeast(0f)
+                currentCollapsedY = collapsedY
 
-                val sheetAnimatableY = remember { androidx.compose.animation.core.Animatable(screenHeightPx) }
-                val isDraggingSheet = totalDragOffsetPx != 0f
-
-                // Базовая позиция для отсчета сдвига пальцем
-                val baseY = if (isMobilePlayerExpanded) 0f else collapsedY
-                
-                val targetY = when {
-                    isMobilePlayerExpanded && !isDraggingSheet -> 0f
-                    !isMobilePlayerExpanded && !isDraggingSheet -> collapsedY
-                    else -> (baseY + totalDragOffsetPx).coerceIn(0f, screenHeightPx)
+                val sheetAnimatableY = remember {
+                    androidx.compose.animation.core.Animatable(if (isMobilePlayerExpanded) 0f else collapsedY)
                 }
-
-                LaunchedEffect(targetY, isDraggingSheet) {
-                    if (isDraggingSheet) {
-                        sheetAnimatableY.snapTo(targetY)
-                    } else {
-                        sheetAnimatableY.animateTo(
-                            targetValue = targetY,
-                            animationSpec = androidx.compose.animation.core.spring(
-                                dampingRatio = 0.75f,
-                                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
-                            )
-                        )
+                val sheetDragScope = rememberCoroutineScope()
+                DisposableEffect(sheetAnimatableY) {
+                    snapSheetHandler = { deltaY ->
+                        val base = if (isMobilePlayerExpanded) 0f else currentCollapsedY
+                        if (!isDraggingSheet) {
+                            totalDragOffsetPx = (sheetAnimatableY.value - base) + deltaY
+                            directionalDragPx = deltaY
+                            isDraggingSheet = true
+                        } else {
+                            totalDragOffsetPx += deltaY
+                            if (deltaY < 0f) {
+                                if (directionalDragPx > 0f) directionalDragPx = 0f
+                                directionalDragPx += deltaY
+                            } else if (deltaY > 0f) {
+                                if (directionalDragPx < 0f) directionalDragPx = 0f
+                                directionalDragPx += deltaY
+                            }
+                        }
+                        val maxY = currentCollapsedY.coerceAtLeast(0f)
+                        val nextY = (base + totalDragOffsetPx).coerceIn(0f, maxY)
+                        totalDragOffsetPx = nextY - base
+                        sheetDragScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            sheetAnimatableY.snapTo(nextY)
+                        }
+                    }
+                    onDispose {
+                        snapSheetHandler = null
                     }
                 }
 
-                // Мини-плеер отпружинивает, когда полноэкранный плеер пробивает collapsedY
-                val miniPlayerBounceY = (sheetAnimatableY.value - collapsedY).coerceAtLeast(0f)
+                LaunchedEffect(isDraggingSheet, isMobilePlayerExpanded, dragAnimationSeq, collapsedY) {
+                    if (!isDraggingSheet) {
+                        val targetY = if (isMobilePlayerExpanded) 0f else collapsedY
+                        if (!isMobilePlayerExpanded) {
+                            hasReachedExpandedTop = false
+                        }
+                        val launchVelocity = pendingInitialVelocityY
+                        pendingInitialVelocityY = 0f
 
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                bottomBar = {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        // 🍷 Размытие в стиле жидкого стекла под мини-плеером (от низа экрана до середины высоты мини-плеера)
-                        val glassHeightDp = totalBottomMargin + 70.dp
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(glassHeightDp)
-                                .align(Alignment.BottomCenter)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { /* Некликабельная область для защиты от случайных нажатий по списку */ }
+                        if (kotlin.math.abs(sheetAnimatableY.value - targetY) < 0.5f && kotlin.math.abs(launchVelocity) < 10f) {
+                            sheetAnimatableY.snapTo(targetY)
+                        } else {
+                            sheetAnimatableY.animateTo(
+                                targetValue = targetY,
+                                initialVelocity = launchVelocity,
+                                animationSpec = androidx.compose.animation.core.spring(
+                                    dampingRatio = if (isMobilePlayerExpanded) 0.76f else 0.88f,
+                                    stiffness = if (isMobilePlayerExpanded) 440f else 560f
                                 )
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-                                        )
-                                    )
-                                )
-                        )
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer { translationY = miniPlayerBounceY }
-                                .padding(horizontal = if (isMobileUi) 10.dp else 16.dp)
-                                .padding(bottom = totalBottomMargin)
-                        ) {
-                            // 🌊 Надпись над плеером: Моя Волна (на десктопе сохраняем прежнее поведение, на мобильных название уже внутри мини-плеера)
-                            if (!isMobileUi && (searchViewModel.isWaveMode || (isFirstPage && searchViewModel.playerTrackId == null))) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Waves,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    val thematicWaveTitle = searchViewModel.currentWaveTitle?.takeIf {
-                                        it.isNotBlank() && !it.equals("Моя Волна", ignoreCase = true)
-                                    }
-                                    Text(
-                                        text = if (thematicWaveTitle != null) {
-                                            "Моя Волна • $thematicWaveTitle"
-                                        } else {
-                                            "Моя Волна"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (thematicWaveTitle != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = { searchViewModel.resetToDefaultWave() }
-                                                )
-                                                .pointerHoverIcon(PointerIcon.Hand),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Close,
-                                                contentDescription = "Сбросить к персональной Волне",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                        }
-                                    }
+                            ) {
+                                if (isMobilePlayerExpanded && !hasReachedExpandedTop && value <= 0.5f) {
+                                    hasReachedExpandedTop = true
                                 }
                             }
-
-                            PlayerBar(
-                                state = playerBarState,
-                                actions = playerBarActions
-                            )
+                        }
+                        if (isMobilePlayerExpanded) {
+                            hasReachedExpandedTop = true
                         }
                     }
                 }
-            ) { _ ->
+
+                val isSheetActive by remember(isMobileUi) {
+                    derivedStateOf {
+                        isMobileUi && (isMobilePlayerExpanded || isDraggingSheet || sheetAnimatableY.value < currentCollapsedY - 1f)
+                    }
+                }
+                val liquidMorphProgressProvider = remember(isMobileUi) {
+                    {
+                        if (isMobileUi && isSheetActive) {
+                            if (hasReachedExpandedTop && isMobilePlayerExpanded && !isDraggingSheet) {
+                                1f
+                            } else {
+                                val cy = currentCollapsedY.coerceAtLeast(1f)
+                                ((cy - sheetAnimatableY.value) / cy).coerceIn(0f, 1f)
+                            }
+                        } else 0f
+                    }
+                }
+                val liquidExpandBounceRatioProvider = remember(isMobileUi) {
+                    {
+                        if (isMobileUi && hasReachedExpandedTop && isMobilePlayerExpanded && !isDraggingSheet) {
+                            val cy = currentCollapsedY.coerceAtLeast(1f)
+                            (sheetAnimatableY.value / cy).coerceIn(-0.22f, 0.08f)
+                        } else 0f
+                    }
+                }
+
+            val homeHazeState = remember { HazeState() }
+            val tracksHazeState = remember { HazeState() }
+            val fullPlayerHazeState = remember { HazeState() }
+            var homeHeaderHeightPx by remember { mutableIntStateOf(0) }
+            var tracksHeaderHeightPx by remember { mutableIntStateOf(0) }
+            var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+            val homeMeasuredHeaderDp = if (homeHeaderHeightPx > 0) {
+                with(density) { homeHeaderHeightPx.toDp() }
+            } else 46.dp
+            val tracksMeasuredHeaderDp = if (tracksHeaderHeightPx > 0) {
+                with(density) { tracksHeaderHeightPx.toDp() }
+            } else 58.dp
+            val fallbackBottomOverlayDp = miniPlayerAreaHeightDp + (if (searchViewModel.isWaveMode) 36.dp else 0.dp)
+            val measuredBottomOverlayDp = if (bottomOverlayHeightPx > 0) {
+                with(density) { bottomOverlayHeightPx.toDp() }
+            } else fallbackBottomOverlayDp
+            val homeFloatingTopPadding = totalTopMargin + homeMeasuredHeaderDp + 10.dp
+            val tracksFloatingTopPadding = totalTopMargin + tracksMeasuredHeaderDp + 10.dp
+            val floatingBottomContentPadding = measuredBottomOverlayDp + 14.dp
+
+            val hasParentTrackList = searchViewModel.hasParentTrackList
+            val isBackGoingToFolderBrowser = !hasParentTrackList && searchViewModel.tracksListOrigin == TracksListOrigin.FOLDER_BROWSER && searchViewModel.activeBrowsedFolderSource != null
+            val isBackGoingToMobilePlayer = !hasParentTrackList && isMobileUi && searchViewModel.tracksListOrigin == TracksListOrigin.MOBILE_PLAYER
+
+            val tracksHomeClick: (() -> Unit)? = if (hasParentTrackList || isBackGoingToFolderBrowser || isBackGoingToMobilePlayer || searchViewModel.tracksListOrigin == TracksListOrigin.SEARCH) {
+                {
+                    searchViewModel.clearSearch()
+                    searchViewModel.closeArtistTracks(forceCloseToRoot = true)
+                }
+            } else null
+
+            val tracksBackClick: () -> Unit = {
+                if (isBackGoingToFolderBrowser) {
+                    val targetSource = searchViewModel.activeBrowsedFolderSource
+                    val targetPath = searchViewModel.activeBrowsedFolderPath
+                    searchViewModel.closeArtistTracks()
+                    searchViewModel.activeBrowsedFolderSource = targetSource
+                    searchViewModel.activeBrowsedFolderPath = targetPath
+                    updateShowPlaylistsDialog(true)
+                } else if (isBackGoingToMobilePlayer) {
+                    searchViewModel.isTracksListVisible = false
+                    searchViewModel.tracksListOrigin = TracksListOrigin.HOME
+                    updateMobilePlayerExpanded(true)
+                } else {
+                    searchViewModel.closeArtistTracks()
+                }
+            }
+
+            val tracksRefreshClick: (() -> Unit)? = if (searchViewModel.isDownloadedTracksScreen) {
+                {
+                    val currentLocal = searchViewModel.localPlaylists.firstOrNull { it.title == searchViewModel.currentScreenTitle }
+                    if (currentLocal != null) {
+                        searchViewModel.openLocalPlaylist(currentLocal)
+                    } else if (searchViewModel.activeQueueFolderPath != null) {
+                        val session = searchViewModel.playbackSessionManager.currentSession
+                        val isRec = session?.isRecursive ?: true
+                        searchViewModel.openFolderPlaylist(
+                            folderPath = searchViewModel.activeQueueFolderPath!!,
+                            folderName = searchViewModel.activeQueueFolderName ?: searchViewModel.currentScreenTitle,
+                            source = searchViewModel.activeQueueSource,
+                            isRecursive = isRec,
+                            forceRefresh = true
+                        )
+                    } else {
+                        searchViewModel.loadDownloadedTracksPlaylist(forceRefresh = true)
+                    }
+                }
+            } else null
+
+            var isBackGestureActive by remember { mutableStateOf(false) }
+            var rawBackProgress by remember { mutableStateOf(0f) }
+            var gestureFromLeft by remember { mutableStateOf(true) }
+            var isBackExiting by remember { mutableStateOf(false) }
+            val backExitProgress = remember { Animatable(0f) }
+            val backExitScope = rememberCoroutineScope()
+
+            LaunchedEffect(showTracksScreen) {
+                if (!showTracksScreen) {
+                    isBackGestureActive = false
+                    isBackExiting = false
+                    rawBackProgress = 0f
+                    backExitProgress.snapTo(0f)
+                }
+            }
+
+            val animatedBackProgress by animateFloatAsState(
+                targetValue = if (isBackGestureActive || isBackExiting) rawBackProgress else 0f,
+                animationSpec = if (isBackGestureActive || isBackExiting) {
+                    snap()
+                } else {
+                    spring(
+                        dampingRatio = 0.85f,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                }
+            )
+            val activeBackProgress = if (showTracksScreen) animatedBackProgress else 0f
+            val exitSlideProgress = if (showTracksScreen && isBackExiting) backExitProgress.value else 0f
+            val revealProgress = (activeBackProgress + (1f - activeBackProgress) * exitSlideProgress).coerceIn(0f, 1f)
+            val isShowingPreviousScreen = showTracksScreen && (isBackGestureActive || isBackExiting || activeBackProgress > 0.005f)
+            val isFullPlayerCovering by remember(isMobileUi) {
+                derivedStateOf {
+                    isMobileUi &&
+                        isSheetActive &&
+                        hasReachedExpandedTop &&
+                        isMobilePlayerExpanded &&
+                        !isDraggingSheet &&
+                        sheetAnimatableY.value <= 1f
+                }
+            }
+
+            CompositionLocalProvider(LocalBackdropObscured provides isFullPlayerCovering) {
+            Box(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                // 1. 📜 ОСНОВНОЙ КОНТЕНТ (Многослойный контейнер для поддержки Predictive Back)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = totalTopMargin)
-                        .padding(horizontal = 16.dp)
+                        .hazeSource(state = hazeState)
+                        .background(MaterialTheme.colorScheme.background)
                 ) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        if (!showTracksScreen) {
-                            BackHandler(enabled = searchViewModel.searchResult != null) {
-                                searchViewModel.clearSearch()
-                            }
-                            // ==================================================
-                            // 👤 ЭКРАН А: ПОИСК И ВЫДАЧА
-                            // ==================================================
-                            Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    BackHandler(enabled = !showTracksScreen && searchViewModel.searchResult != null) {
+                        searchViewModel.clearSearch()
+                    }
 
+                    // ==================================================
+                    // 👤 ЭКРАН А: ГЛАВНАЯ / ПОИСК (Сохраняется под плейлистом для предпросмотра при свайпе Назад)
+                    // ==================================================
+                    val screenAModifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (isShowingPreviousScreen) {
+                                val s = 0.96f + 0.04f * revealProgress
+                                scaleX = s
+                                scaleY = s
+                            }
+                        }
+                        .background(MaterialTheme.colorScheme.background)
+                        .then(
+                            if (showTracksScreen && !isShowingPreviousScreen) {
+                                Modifier.clearAndSetSemantics { }
+                            } else {
+                                Modifier
+                            }
+                        )
+
+                    Box(modifier = screenAModifier) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = homeHazeState)
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                val hasErrorBanner = searchViewModel.errorMessage != null
+
+                                // Вывод лога ошибки на экран в случае сбоя сети (всегда ПОД строкой поиска, не сдвигая HomeHub на y=0)
+                                searchViewModel.errorMessage?.let { error ->
+                                    val displayText = if (error.startsWith("⚠️")) error else "⚠️ Ошибка: $error"
+                                    val isMissingFilesError = error.contains("YamSync", ignoreCase = true) ||
+                                        error.contains("не найдены на устройстве", ignoreCase = true) ||
+                                        error.contains("не скачаны", ignoreCase = true)
+                                    val errorBody: @Composable () -> Unit = {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Text(
+                                                    text = displayText,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    modifier = Modifier.weight(1f).clickable { showLogsDialog = true }
+                                                )
+                                                IconButton(
+                                                    onClick = { searchViewModel.errorMessage = null },
+                                                    modifier = Modifier.size(24.dp).padding(start = 4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Close,
+                                                        contentDescription = "Закрыть",
+                                                        modifier = Modifier.size(16.dp),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "📋 Нажмите на текст, чтобы открыть логи",
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.clickable { showLogsDialog = true }
+                                                )
+                                                if (isMissingFilesError) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            searchViewModel.errorMessage = null
+                                                            showYamSyncDialog = true
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                        modifier = Modifier.height(28.dp)
+                                                    ) {
+                                                        Text("🔄 Открыть YamSync", fontSize = 11.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    GlassBox(
+                                        shape = RoundedCornerShape(16.dp),
+                                        style = GlassStyle.ULTRA_THIN,
+                                        tintColor = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = homeFloatingTopPadding)
+                                    ) {
+                                        errorBody()
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+
+                                // 🏠 МУЗЫКАЛЬНЫЙ ХАБ (Скрывается при активном поиске)
+                                AnimatedVisibility(
+                                    visible = searchViewModel.searchResult == null && !searchViewModel.isLoading,
+                                    enter = expandVertically() + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut()
+                                ) {
+                                    val availableUpdate = updateManager.availableUpdate
+                                    if (availableUpdate != null) {
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            io.github.audiz.ui.UpdateBanner(
+                                                update = availableUpdate,
+                                                onDismiss = { updateManager.dismiss() },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = if (!hasErrorBanner) homeFloatingTopPadding else 0.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            HomeHub(
+                                                viewModel = searchViewModel,
+                                                onOpenMediaLibrary = {
+                                                    searchViewModel.resetBrowsedFolder()
+                                                    updateShowPlaylistsDialog(true)
+                                                },
+                                                onOpenDevices = { showYamSyncDialog = true },
+                                                topPadding = 0.dp,
+                                                bottomPadding = floatingBottomContentPadding,
+                                                modifier = Modifier.fillMaxWidth().weight(1f)
+                                            )
+                                        }
+                                    } else {
+                                        HomeHub(
+                                            viewModel = searchViewModel,
+                                            onOpenMediaLibrary = {
+                                                searchViewModel.resetBrowsedFolder()
+                                                updateShowPlaylistsDialog(true)
+                                            },
+                                            onOpenDevices = { showYamSyncDialog = true },
+                                            topPadding = if (!hasErrorBanner) homeFloatingTopPadding else 0.dp,
+                                            bottomPadding = floatingBottomContentPadding,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+
+                                // Сетка результатов поиска
+                                searchViewModel.searchResult?.let { response ->
+                                    SearchResultsList(
+                                        result = response,
+                                        onArtistClick = { artistId ->
+                                            val artistName = response.result?.results?.firstOrNull { it.artist?.id == artistId }?.artist?.name
+                                            searchViewModel.loadArtistTracks(artistId, artistName)
+                                        },
+                                        onPlaylistClick = { playlist ->
+                                            searchViewModel.loadPlaylist(playlist)
+                                        },
+                                        onAlbumClick = { albumId, albumTitle ->
+                                            searchViewModel.loadAlbumTracks(albumId, albumTitle)
+                                        },
+                                        isTrackDownloading = searchViewModel.isTrackDownloading,
+                                        downloadingTrackId = searchViewModel.downloadingTrackId,
+                                        onDownloadTrack = { trackId, trackTitle, artistName ->
+                                            searchViewModel.downloadTrack(trackId, trackTitle, artistName)
+                                        },
+                                        onPlayTrack = { trackId, trackTitle, artistName ->
+                                            searchViewModel.playTrackFromSearch(trackId, trackTitle, artistName)
+                                        },
+                                        onWaveClick = { wave ->
+                                            searchViewModel.startThematicWave(wave.title, wave.seeds)
+                                        },
+                                        playingTrackId = searchViewModel.playerTrackId,
+                                        isPlaying = searchViewModel.playerIsPlaying,
+                                        isPaused = searchViewModel.playerIsPaused,
+                                        playbackPositionMs = 0L,
+                                        playbackPositionProvider = { searchViewModel.playerPositionMs },
+                                        playbackDurationMs = searchViewModel.playerDurationMs,
+                                        onTogglePlayPause = { searchViewModel.togglePlayPause() },
+                                        onStopPlayback = { searchViewModel.stopPlayback() },
+                                        onSeek = { searchViewModel.seekPlayer(it) },
+                                        isTrackDownloaded = { artist, title -> searchViewModel.isTrackDownloaded(artist, title) },
+                                        isTrackInPlaylist = { searchViewModel.isTrackInAnyPlaylist(it) },
+                                        onDeleteTrack = { trackId, trackTitle, artistName ->
+                                            trackToDelete = TrackDeleteConfirmInfo(trackId, trackTitle, artistName)
+                                        },
+                                        onAddToPlaylist = { track -> trackForPlaylistDialog = track },
+                                        designStyle = searchViewModel.appDesignStyle,
+                                        bottomPadding = floatingBottomContentPadding,
+                                        topPadding = if (!hasErrorBanner) homeFloatingTopPadding else 0.dp
+                                    )
+                                }
+                            }
+                        }
+
+                        // Плавающая шапка Экрана А (внутри Экрана А, чтобы при свайпе Назад оставаться позади плейлиста)
+                        CompositionLocalProvider(LocalHazeState provides homeHazeState) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
+                                    .onSizeChanged { homeHeaderHeightPx = it.height }
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -480,7 +1021,8 @@ fun App() {
                                             onSearchClick = { searchViewModel.performSearch() },
                                             onClear = { searchViewModel.clearSearch() },
                                             isLoading = searchViewModel.isLoading,
-                                            onSettingsClick = { settingsExpanded = true }
+                                            onSettingsClick = { settingsExpanded = true },
+                                            designStyle = searchViewModel.appDesignStyle
                                         )
                                     }
 
@@ -490,312 +1032,429 @@ fun App() {
                                         onOpenSyncDialog = { showYamSyncDialog = true }
                                     )
                                 }
-
-                            // ==================================================
-                            // 🏠 МУЗЫКАЛЬНЫЙ ХАБ (Скрывается при активном поиске)
-                            // ==================================================
-                            AnimatedVisibility(
-                                visible = searchViewModel.searchResult == null && !searchViewModel.isLoading,
-                                enter = expandVertically() + fadeIn(),
-                                exit = shrinkVertically() + fadeOut()
-                            ) {
-                                Column {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    updateManager.availableUpdate?.let { update ->
-                                        io.github.audiz.ui.UpdateBanner(
-                                            update = update,
-                                            onDismiss = { updateManager.dismiss() },
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                    }
-                                    HomeHub(
-                                        viewModel = searchViewModel,
-                                        onOpenMediaLibrary = {
-                                            searchViewModel.resetBrowsedFolder()
-                                            updateShowPlaylistsDialog(true)
-                                        },
-                                        onOpenDevices = { showYamSyncDialog = true },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
                             }
+                        }
+                    }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                    // Если очередь открыта из полноэкранного плеера — при свайпе назад показываем под ней полноэкранный плеер
+                    if (isShowingPreviousScreen && isBackGoingToMobilePlayer) {
+                        val previewModifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val s = 0.96f + 0.04f * revealProgress
+                                scaleX = s
+                                scaleY = s
+                            }
+                        LiquidGlassFullPlayerSheet(
+                            state = playerBarState,
+                            actions = playerBarActions,
+                            onDismiss = {},
+                            enableBackHandler = false,
+                            modifier = previewModifier
+                        )
+                    }
 
-                            // Вывод лога ошибки на экран в случае сбоя сети
-                            searchViewModel.errorMessage?.let { error ->
-                                val displayText = if (error.startsWith("⚠️")) error else "⚠️ Ошибка: $error"
-                                val isMissingFilesError = error.contains("YamSync", ignoreCase = true) ||
-                                    error.contains("не найдены на устройстве", ignoreCase = true) ||
-                                    error.contains("не скачаны", ignoreCase = true)
-                                Card(
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-                                    ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Text(
-                                                text = displayText,
-                                                color = MaterialTheme.colorScheme.error,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.weight(1f).clickable { showLogsDialog = true }
-                                            )
-                                            IconButton(
-                                                onClick = { searchViewModel.errorMessage = null },
-                                                modifier = Modifier.size(24.dp).padding(start = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Close,
-                                                    contentDescription = "Закрыть",
-                                                    modifier = Modifier.size(16.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    // Затемняющая подложка между предыдущим экраном и сдвигаемым плейлистом
+                    if (isShowingPreviousScreen) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = (1f - revealProgress) * 0.22f))
+                        )
+                    }
+
+                    // ==================================================
+                    // 🎵 ЭКРАН Б: ПЛЕЙЛИСТ / СПИСОК ТРЕКОВ (с Predictive Back жестом)
+                    // ==================================================
+                    if (showTracksScreen) {
+                        val tracksSaveableStateHolder = rememberSaveableStateHolder()
+                        BackHandler(enabled = showTracksScreen && hasParentTrackList && !isBackExiting) {
+                            tracksBackClick()
+                        }
+                        PredictiveBackHandler(
+                            enabled = showTracksScreen && !hasParentTrackList && !isBackExiting,
+                            onProgressChange = { state ->
+                                if (!isBackExiting) {
+                                    isBackGestureActive = state.inProgress
+                                    rawBackProgress = state.progress
+                                    if (state.inProgress) {
+                                        gestureFromLeft = state.isFromLeftEdge
+                                    }
+                                }
+                            },
+                            onBack = {
+                                if (!isBackExiting) {
+                                    isBackGestureActive = false
+                                    isBackExiting = true
+                                    val returningToMobilePlayer = isBackGoingToMobilePlayer
+                                    backExitScope.launch {
+                                        try {
+                                            backExitProgress.snapTo(0f)
+                                            backExitProgress.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = tween(
+                                                    durationMillis = 220,
+                                                    easing = CubicBezierEasing(0.18f, 0.85f, 0.35f, 1f)
                                                 )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "📋 Нажмите на текст, чтобы открыть логи",
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.clickable { showLogsDialog = true }
                                             )
-                                            if (isMissingFilesError) {
-                                                TextButton(
-                                                    onClick = {
-                                                        searchViewModel.errorMessage = null
-                                                        showYamSyncDialog = true
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                    modifier = Modifier.height(28.dp)
-                                                ) {
-                                                    Text("🔄 Открыть YamSync", fontSize = 11.sp)
-                                                }
+                                            if (returningToMobilePlayer) {
+                                                sheetAnimatableY.snapTo(0f)
+                                                hasReachedExpandedTop = true
                                             }
+                                            tracksBackClick()
+                                        } finally {
+                                            isBackExiting = false
+                                            rawBackProgress = 0f
+                                            backExitProgress.snapTo(0f)
                                         }
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
                             }
+                        )
 
-                            // Сетка результатов поиска
-                            searchViewModel.searchResult?.let { response ->
-                                SearchResultsList(
-                                    result = response,
-                                    onArtistClick = { artistId ->
-                                        val artistName = response.result?.results?.firstOrNull { it.artist?.id == artistId }?.artist?.name
-                                        searchViewModel.loadArtistTracks(artistId, artistName)
-                                    },
-                                    onPlaylistClick = { playlist ->
-                                        searchViewModel.loadPlaylist(playlist)
-                                    },
-                                    onAlbumClick = { albumId, albumTitle ->
-                                        searchViewModel.loadAlbumTracks(albumId, albumTitle)
-                                    },
+                        val tracksCardShape = if (activeBackProgress > 0.005f || isBackExiting) {
+                            val cornerFraction = (activeBackProgress + (1f - activeBackProgress) * exitSlideProgress * 0.35f).coerceIn(0f, 1f)
+                            RoundedCornerShape((cornerFraction * 28f).coerceAtLeast(12f).dp)
+                        } else {
+                            RectangleShape
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (activeBackProgress > 0.005f || isBackExiting) {
+                                        val baseScale = 1f - 0.14f * activeBackProgress
+                                        val s = baseScale * (1f - 0.04f * exitSlideProgress)
+                                        scaleX = s
+                                        scaleY = s
+                                        val baseShiftPx = size.width * 0.16f * activeBackProgress
+                                        val targetOffscreenPx = size.width * 1.06f
+                                        val shiftPx = baseShiftPx + (targetOffscreenPx - baseShiftPx) * exitSlideProgress
+                                        translationX = if (gestureFromLeft) shiftPx else -shiftPx
+                                        shadowElevation = 18.dp.toPx() * (activeBackProgress * (1f - exitSlideProgress * 0.4f))
+                                        shape = tracksCardShape
+                                        clip = true
+                                    }
+                                }
+                                .background(MaterialTheme.colorScheme.background)
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent()
+                                        }
+                                    }
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .hazeSource(state = tracksHazeState)
+                                    .padding(horizontal = 16.dp)
+                            ) {
+                                val isViewingWaveQueue = searchViewModel.isWaveMode &&
+                                    !searchViewModel.isPreviewingTrackList &&
+                                    (searchViewModel.currentScreenTitle == "Очередь Моей Волны" ||
+                                        searchViewModel.currentScreenTitle.startsWith("Моя Волна"))
+                                val tracksOnLoadMore = remember(searchViewModel) { { searchViewModel.loadNextPage() } }
+                                val tracksOnDownloadTrack = remember(searchViewModel) {
+                                    { trackId: String, trackTitle: String, artistName: String ->
+                                        searchViewModel.downloadTrack(trackId, trackTitle, artistName)
+                                    }
+                                }
+                                val tracksOnPlayTrack = remember(searchViewModel) {
+                                    { trackId: String, trackTitle: String, artistName: String ->
+                                        searchViewModel.playTrackFromDisplayedList(trackId, trackTitle, artistName)
+                                    }
+                                }
+                                val tracksOnTogglePlayPause = remember(searchViewModel) { { searchViewModel.togglePlayPause() } }
+                                val tracksOnStopPlayback = remember(searchViewModel) { { searchViewModel.stopPlayback() } }
+                                val tracksOnSeek = remember(searchViewModel) { { pos: Long -> searchViewModel.seekPlayer(pos) } }
+                                val tracksOnLoadAllClick = remember(searchViewModel) { { searchViewModel.loadAllRemainingPages() } }
+                                val tracksIsTrackDownloaded = remember(searchViewModel) {
+                                    { artist: String, title: String -> searchViewModel.isTrackDownloaded(artist, title) }
+                                }
+                                val tracksOriginResolver = remember(searchViewModel) {
+                                    { track: FullTrackInfo -> searchViewModel.resolveTrackOrigin(track) }
+                                }
+                                val tracksOnShufflePlayClick = remember(searchViewModel) {
+                                    { searchViewModel.startPlaylistShuffle() }
+                                }
+                                val tracksIsInPlaylist = remember(searchViewModel) {
+                                    { track: FullTrackInfo -> searchViewModel.isTrackInAnyPlaylist(track) }
+                                }
+                                val tracksOnPlayNext = remember(searchViewModel) {
+                                    { track: FullTrackInfo -> searchViewModel.addToUpNext(track, first = true) }
+                                }
+                                val tracksOnAddToQueue = remember(searchViewModel) {
+                                    { track: FullTrackInfo -> searchViewModel.addToUpNext(track) }
+                                }
+                                val tracksOnOpenTrackArtist = remember(searchViewModel) {
+                                    { track: FullTrackInfo -> searchViewModel.openTrackArtist(track) }
+                                }
+                                val tracksOnOpenTrackAlbum = remember(searchViewModel) {
+                                    { track: FullTrackInfo -> searchViewModel.openTrackAlbum(track) }
+                                }
+                                val tracksOnArtistClick = remember(searchViewModel) {
+                                    { artistId: String, artistName: String ->
+                                        searchViewModel.loadArtistTracks(artistId, artistName, addToBackStack = true)
+                                    }
+                                }
+                                tracksSaveableStateHolder.SaveableStateProvider(searchViewModel.currentTrackListKey) {
+                                ArtistTracksList(
+                                    tracks = searchViewModel.loadedTracks,
+                                    canLoadMore = searchViewModel.canLoadMore,
+                                    onLoadMore = tracksOnLoadMore,
+                                    onHomeClick = tracksHomeClick,
+                                    onBackClick = tracksBackClick,
                                     isTrackDownloading = searchViewModel.isTrackDownloading,
                                     downloadingTrackId = searchViewModel.downloadingTrackId,
-                                    onDownloadTrack = { trackId, trackTitle, artistName ->
-                                        searchViewModel.downloadTrack(trackId, trackTitle, artistName)
-                                    },
-                                    onPlayTrack = { trackId, trackTitle, artistName ->
-                                        searchViewModel.playTrack(trackId, trackTitle, artistName)
-                                    },
-                                    onWaveClick = { wave ->
-                                        searchViewModel.startThematicWave(wave.title, wave.seeds)
-                                    },
+                                    onDownloadTrack = tracksOnDownloadTrack,
+                                    onPlayTrack = tracksOnPlayTrack,
                                     playingTrackId = searchViewModel.playerTrackId,
                                     isPlaying = searchViewModel.playerIsPlaying,
                                     isPaused = searchViewModel.playerIsPaused,
-                                    playbackPositionMs = searchViewModel.playerPositionMs,
+                                    playbackPositionMs = 0L,
                                     playbackDurationMs = searchViewModel.playerDurationMs,
-                                    onTogglePlayPause = { searchViewModel.togglePlayPause() },
-                                    onStopPlayback = { searchViewModel.stopPlayback() },
-                                    onSeek = { searchViewModel.seekPlayer(it) },
-                                    isTrackDownloaded = { artist, title -> searchViewModel.isTrackDownloaded(artist, title) },
-                                    isTrackInPlaylist = { searchViewModel.isTrackInAnyPlaylist(it) },
+                                    onTogglePlayPause = tracksOnTogglePlayPause,
+                                    onStopPlayback = tracksOnStopPlayback,
+                                    onSeek = tracksOnSeek,
+                                    totalTracksCount = searchViewModel.totalTracksCount,
+                                    isLoading = searchViewModel.isLoading,
+                                    isLoadingAllPages = searchViewModel.isLoadingAllPages,
+                                    onLoadAllClick = tracksOnLoadAllClick,
+                                    isTrackDownloaded = tracksIsTrackDownloaded,
+                                    trackOriginResolver = tracksOriginResolver,
+                                    onShufflePlayClick = if (!isViewingWaveQueue) tracksOnShufflePlayClick else null,
+                                    isTrackInPlaylist = tracksIsInPlaylist,
+                                    title = searchViewModel.currentScreenTitle,
+                                    onRefresh = tracksRefreshClick,
                                     onDeleteTrack = { trackId, trackTitle, artistName ->
-                                        trackToDelete = TrackDeleteConfirmInfo(trackId, trackTitle, artistName)
+                                        val matched = searchViewModel.loadedTracks.firstOrNull {
+                                            it.realId == trackId || it.id == trackId
+                                        }
+                                        if (matched != null && searchViewModel.resolveTrackOrigin(matched) == TrackOrigin.LOCAL_FILE) {
+                                            playerConfirmDialog = PlayerConfirmDialogState.PermanentDeleteLocalFile(matched)
+                                        } else {
+                                            trackToDelete = TrackDeleteConfirmInfo(trackId, trackTitle, artistName)
+                                        }
                                     },
                                     onAddToPlaylist = { track -> trackForPlaylistDialog = track },
-                                    bottomPadding = miniPlayerAreaHeightDp + 12.dp
+                                    onPlayNext = tracksOnPlayNext,
+                                    onAddToQueue = tracksOnAddToQueue,
+                                    onOpenTrackArtist = tracksOnOpenTrackArtist,
+                                    onOpenTrackAlbum = tracksOnOpenTrackAlbum,
+                                    onRemoveFromPlaylist = if (searchViewModel.isDownloadedTracksScreen) {
+                                        val currentLocal = searchViewModel.localPlaylists.firstOrNull { it.title == searchViewModel.currentScreenTitle }
+                                        if (currentLocal != null) {
+                                            { track ->
+                                                searchViewModel.removeTrackFromLocalPlaylist(currentLocal.id, track.realId ?: track.id)
+                                            }
+                                        } else null
+                                    } else if (searchViewModel.currentOpenUserPlaylist != null) {
+                                        val currentYandex = searchViewModel.currentOpenUserPlaylist
+                                        if (currentYandex != null) {
+                                            { track ->
+                                                searchViewModel.removeTrackFromYandexPlaylist(currentYandex, track)
+                                            }
+                                        } else null
+                                    } else null,
+                                    onArtistClick = tracksOnArtistClick,
+                                    designStyle = searchViewModel.appDesignStyle,
+                                    bottomPadding = floatingBottomContentPadding,
+                                    topPadding = tracksFloatingTopPadding,
+                                    showHeader = false,
+                                    emptyText = if (searchViewModel.isDownloadedTracksScreen && searchViewModel.currentScreenTitle == "Загруженная музыка") {
+                                        "Пока нет скачанных треков\n${searchViewModel.musicStoragePath}"
+                                    } else {
+                                        "Треков не найдено"
+                                    }
                                 )
-                            }
-                        }
-                    } else {
-                        val isBackGoingToFolderBrowser = searchViewModel.tracksListOrigin == TracksListOrigin.FOLDER_BROWSER && searchViewModel.activeBrowsedFolderSource != null
-                        val isBackGoingToMobilePlayer = isMobileUi && searchViewModel.tracksListOrigin == TracksListOrigin.MOBILE_PLAYER
-
-                        BackHandler(enabled = showTracksScreen) {
-                            if (isBackGoingToFolderBrowser) {
-                                val targetSource = searchViewModel.activeBrowsedFolderSource
-                                val targetPath = searchViewModel.activeBrowsedFolderPath
-                                searchViewModel.closeArtistTracks()
-                                searchViewModel.activeBrowsedFolderSource = targetSource
-                                searchViewModel.activeBrowsedFolderPath = targetPath
-                                updateShowPlaylistsDialog(true)
-                            } else if (isBackGoingToMobilePlayer) {
-                                searchViewModel.isTracksListVisible = false
-                                searchViewModel.tracksListOrigin = TracksListOrigin.HOME
-                                updateMobilePlayerExpanded(true)
-                            } else {
-                                searchViewModel.closeArtistTracks()
-                            }
-                        }
-
-                        // ==================================================
-                        // 🎵 ЭКРАН Б: БЕСКОНЕЧНЫЙ СПИСОК ТРЕКОВ ИСПОЛНИТЕЛЯ
-                        // ==================================================
-                        ArtistTracksList(
-                            tracks = searchViewModel.loadedTracks,
-                            canLoadMore = searchViewModel.canLoadMore,
-                            onLoadMore = { searchViewModel.loadNextPage() },
-                            onHomeClick = if (isBackGoingToFolderBrowser || isBackGoingToMobilePlayer || searchViewModel.tracksListOrigin == TracksListOrigin.SEARCH) {
-                                {
-                                    searchViewModel.clearSearch()
-                                    searchViewModel.closeArtistTracks()
                                 }
-                            } else null,
-                            onBackClick = {
-                                if (isBackGoingToFolderBrowser) {
-                                    val targetSource = searchViewModel.activeBrowsedFolderSource
-                                    val targetPath = searchViewModel.activeBrowsedFolderPath
-                                    searchViewModel.closeArtistTracks()
-                                    searchViewModel.activeBrowsedFolderSource = targetSource
-                                    searchViewModel.activeBrowsedFolderPath = targetPath
-                                    updateShowPlaylistsDialog(true)
-                                } else if (isBackGoingToMobilePlayer) {
-                                    searchViewModel.isTracksListVisible = false
-                                    searchViewModel.tracksListOrigin = TracksListOrigin.HOME
-                                    updateMobilePlayerExpanded(true)
-                                } else {
-                                    searchViewModel.closeArtistTracks()
-                                }
-                            },
-                            isTrackDownloading = searchViewModel.isTrackDownloading,
-                            downloadingTrackId = searchViewModel.downloadingTrackId,
-                            onDownloadTrack = { trackId, trackTitle, artistName ->
-                                searchViewModel.downloadTrack(trackId, trackTitle, artistName)
-                            },
-                            onPlayTrack = { trackId, trackTitle, artistName ->
-                                if (searchViewModel.isWaveMode) {
-                                    val waveIdx = searchViewModel.waveTracks.indexOfFirst { it.id == trackId }
-                                    if (waveIdx >= 0) {
-                                        searchViewModel.playWaveTrack(waveIdx)
-                                    } else {
-                                        searchViewModel.playTrack(trackId, trackTitle, artistName)
+                            }
+
+                            // Плавающая шапка Экрана Б (двигается и сжимается вместе с карточкой плейлиста)
+                            CompositionLocalProvider(LocalHazeState provides tracksHazeState) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
+                                        .onSizeChanged { tracksHeaderHeightPx = it.height }
+                                ) {
+                                    val tracks = searchViewModel.loadedTracks
+                                    val title = searchViewModel.currentScreenTitle
+                                    val commonArtist = remember(tracks, title) {
+                                        if (tracks.isNotEmpty() && !title.startsWith("Треки:")) {
+                                            val firstArtist = tracks.firstOrNull()?.artists?.firstOrNull()
+                                            if (firstArtist != null && tracks.all { t -> t.artists.any { it.name.equals(firstArtist.name, ignoreCase = true) } }) {
+                                                firstArtist
+                                            } else null
+                                        } else null
                                     }
-                                } else {
-                                    searchViewModel.playTrack(trackId, trackTitle, artistName)
+                                    val viewedArtistId = searchViewModel.trackListCoordinator.currentArtistId
+                                    ArtistTracksListHeader(
+                                        title = title,
+                                        tracksCount = tracks.size,
+                                        totalTracksCount = searchViewModel.totalTracksCount,
+                                        isLoading = searchViewModel.isLoading,
+                                        canLoadMore = searchViewModel.canLoadMore,
+                                        isLoadingAllPages = searchViewModel.isLoadingAllPages,
+                                        commonArtistId = commonArtist?.id?.toString(),
+                                        commonArtistName = commonArtist?.name,
+                                        artistId = viewedArtistId ?: commonArtist?.id?.toString(),
+                                        onBackClick = tracksBackClick,
+                                        onHomeClick = tracksHomeClick,
+                                        onArtistClick = { artistId, artistName ->
+                                            searchViewModel.loadArtistTracks(artistId, artistName)
+                                        },
+                                        onRefresh = tracksRefreshClick,
+                                        onLoadAllClick = { searchViewModel.loadAllRemainingPages() },
+                                        designStyle = searchViewModel.appDesignStyle
+                                    )
                                 }
-                            },
-                            playingTrackId = searchViewModel.playerTrackId,
-                            isPlaying = searchViewModel.playerIsPlaying,
-                            isPaused = searchViewModel.playerIsPaused,
-                            playbackPositionMs = searchViewModel.playerPositionMs,
-                            playbackDurationMs = searchViewModel.playerDurationMs,
-                            onTogglePlayPause = { searchViewModel.togglePlayPause() },
-                            onStopPlayback = { searchViewModel.stopPlayback() },
-                            onSeek = { searchViewModel.seekPlayer(it) },
-                            totalTracksCount = searchViewModel.totalTracksCount,
-                            isLoading = searchViewModel.isLoading,
-                            isLoadingAllPages = searchViewModel.isLoadingAllPages,
-                            onLoadAllClick = { searchViewModel.loadAllRemainingPages() },
-                            isTrackDownloaded = { artist, title -> searchViewModel.isTrackDownloaded(artist, title) },
-                            isTrackInPlaylist = { searchViewModel.isTrackInAnyPlaylist(it) },
-                            title = searchViewModel.currentScreenTitle,
-                            onRefresh = if (searchViewModel.isDownloadedTracksScreen) {
-                                {
-                                    val currentLocal = searchViewModel.localPlaylists.firstOrNull { it.title == searchViewModel.currentScreenTitle }
-                                    if (currentLocal != null) {
-                                        searchViewModel.openLocalPlaylist(currentLocal)
-                                    } else if (searchViewModel.activeQueueFolderPath != null) {
-                                        val session = searchViewModel.playbackSessionManager.currentSession
-                                        val isRec = session?.isRecursive ?: true
-                                        searchViewModel.openFolderPlaylist(
-                                            folderPath = searchViewModel.activeQueueFolderPath!!,
-                                            folderName = searchViewModel.activeQueueFolderName ?: searchViewModel.currentScreenTitle,
-                                            source = searchViewModel.activeQueueSource,
-                                            isRecursive = isRec
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { bottomOverlayHeightPx = it.height }
+                        .graphicsLayer {
+                            translationY = (sheetAnimatableY.value - currentCollapsedY).coerceAtLeast(0f)
+                        }
+                            .padding(horizontal = if (isMobileUi) 14.dp else 16.dp)
+                            .padding(bottom = totalBottomMargin + (if (isMobileUi) 8.dp else 0.dp))
+                    ) {
+                        // 🌊 Надпись над плеером: Моя Волна (на десктопе сохраняем прежнее поведение, на мобильных название уже внутри мини-плеера)
+                        if (!isMobileUi && (searchViewModel.isWaveMode || (isFirstPage && searchViewModel.playerTrackId == null))) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Waves,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                val thematicWaveTitle = searchViewModel.currentWaveTitle?.takeIf {
+                                    it.isNotBlank() && !it.equals("Моя Волна", ignoreCase = true)
+                                }
+                                Text(
+                                    text = if (thematicWaveTitle != null) {
+                                        "Моя Волна • $thematicWaveTitle"
+                                    } else {
+                                        "Моя Волна"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (thematicWaveTitle != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { searchViewModel.resetToDefaultWave() }
+                                            )
+                                            .pointerHoverIcon(PointerIcon.Hand),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Сбросить к персональной Волне",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(12.dp)
                                         )
-                                    } else {
-                                        searchViewModel.loadDownloadedTracksPlaylist()
                                     }
                                 }
-                            } else null,
-                            onDeleteTrack = { trackId, trackTitle, artistName ->
-                                trackToDelete = TrackDeleteConfirmInfo(trackId, trackTitle, artistName)
-                            },
-                            onAddToPlaylist = { track -> trackForPlaylistDialog = track },
-                            onRemoveFromPlaylist = if (searchViewModel.isDownloadedTracksScreen) {
-                                val currentLocal = searchViewModel.localPlaylists.firstOrNull { it.title == searchViewModel.currentScreenTitle }
-                                if (currentLocal != null) {
-                                    { track ->
-                                        searchViewModel.removeTrackFromLocalPlaylist(currentLocal.id, track.realId ?: track.id)
-                                    }
-                                } else null
-                            } else if (searchViewModel.currentOpenUserPlaylist != null) {
-                                val currentYandex = searchViewModel.currentOpenUserPlaylist
-                                if (currentYandex != null) {
-                                    { track ->
-                                        searchViewModel.removeTrackFromYandexPlaylist(currentYandex, track)
-                                    }
-                                } else null
-                            } else null,
-                            onArtistClick = { artistId, artistName ->
-                                searchViewModel.loadArtistTracks(artistId, artistName)
-                            },
-                            bottomPadding = miniPlayerAreaHeightDp + 12.dp
+                            }
+                        }
+
+                        PlayerBar(
+                            state = playerBarState,
+                            actions = playerBarActions,
+                            morphProgressProvider = liquidMorphProgressProvider,
+                            collapsedTravelPx = collapsedY
                         )
                     }
-                    } // closes outer Column
                 }
+            } // closes CompositionLocalProvider(LocalBackdropObscured)
+
+            val isAnyDialogOverlayOpen = settingsExpanded ||
+                showEqualizerDialog ||
+                showPlaylistsDialog ||
+                showYamSyncDialog ||
+                showWaveThemesDialog ||
+                showLogsDialog ||
+                trackForPlaylistDialog != null ||
+                showSleepTimerDialog ||
+                statusToastMessage != null ||
+                playerConfirmDialog != null ||
+                trackToDelete != null ||
+                (!isMobileUi && searchViewModel.isLyricsVisible)
+
+            val activeDialogHazeState = if (isMobileUi && isSheetActive) {
+                fullPlayerHazeState
+            } else {
+                hazeState
             }
+
             // ==================================================
             // 📲 ПОЛНОЭКРАННЫЙ ПЛЕЕР ДЛЯ МОБИЛЬНЫХ (iOS / Android)
             // ==================================================
-            if (isMobileUi) {
-                // Полноэкранный плеер монтируется только когда он раскрыт, перетаскивается или анимируется
-                val isSheetActive = isMobilePlayerExpanded || totalDragOffsetPx != 0f || sheetAnimatableY.value < collapsedY - 1f
-
-                if (isSheetActive) {
-                    // Плавное нелинейное затухание (Ease-Out) для бесшовного перехода в мини-плеер
-                    val progress = ((collapsedY - sheetAnimatableY.value) / 140f).coerceIn(0f, 1f)
-                    val sheetAlpha = 1f - (1f - progress) * (1f - progress)
-                    
-                    MobileFullPlayerSheet(
+            if (isMobileUi && isSheetActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isAnyDialogOverlayOpen) Modifier.hazeSource(state = fullPlayerHazeState)
+                            else Modifier
+                        )
+                ) {
+                    LiquidGlassFullPlayerSheet(
                         state = playerBarState,
                         actions = playerBarActions,
-                        onDismiss = { updateMobilePlayerExpanded(false) },
-                        modifier = Modifier.graphicsLayer {
-                            translationY = sheetAnimatableY.value.coerceAtMost(collapsedY)
-                            alpha = sheetAlpha
-                        }
+                        onDismiss = {
+                            pendingInitialVelocityY = 0f
+                            updateMobilePlayerExpanded(false)
+                        },
+                        morphProgressProvider = liquidMorphProgressProvider,
+                        expandBounceRatioProvider = liquidExpandBounceRatioProvider,
+                        collapsedBottomMarginPx = with(density) { miniIslandBottomMarginDp.toPx() },
+                        collapsedHorizontalInsetPx = with(density) { 14.dp.toPx() },
+                        collapsedHeightPx = with(density) { miniIslandHeightDp.toPx() },
+                        dialogHazeState = fullPlayerHazeState
                     )
                 }
             }
 
             // ==================================================
-            // ⚙️ НАСТРОЙКИ (Оверлей поверх Scaffold и плеера)
+            // ⚙️ НАСТРОЙКИ И ДИАЛОГИ (Оверлей поверх Scaffold и полноэкранного плеера)
             // ==================================================
+            CompositionLocalProvider(LocalHazeState provides activeDialogHazeState) {
             SettingsDialog(
                 visible = settingsExpanded,
                 state = SettingsState(
                     isRecordToDiskActive = searchViewModel.isRecordToDiskActive,
                     selectedQuality = searchViewModel.selectedQuality,
                     appTheme = searchViewModel.appTheme,
+                    appDesignStyle = searchViewModel.appDesignStyle,
+                    playerBackgroundStyle = searchViewModel.playerBackgroundStyle,
                     accentColor = searchViewModel.accentColor,
                     musicStoragePath = searchViewModel.musicStoragePath,
                     currentAccessToken = searchViewModel.currentAccessToken,
@@ -809,12 +1468,15 @@ fun App() {
                     crossfadeSeconds = searchViewModel.playerCrossfadeSeconds,
                     isUiWatchdogActive = searchViewModel.isUiWatchdogActive,
                     hasPlusSubscription = searchViewModel.hasPlusSubscription,
+                    showAiLabels = searchViewModel.showAiLabels,
                 ),
                 actions = SettingsActions(
                     onClose = { settingsExpanded = false },
                     onToggleRecordToDisk = { searchViewModel.toggleRecordToDisk(it) },
                     onSaveQuality = { searchViewModel.saveQuality(it) },
                     onSaveTheme = { searchViewModel.saveTheme(it) },
+                    onSaveDesignStyle = { searchViewModel.saveDesignStyle(it) },
+                    onSavePlayerBackgroundStyle = { searchViewModel.savePlayerBackgroundStyle(it) },
                     onSaveAccentColor = { searchViewModel.saveAccentColor(it) },
                     onSaveMusicPath = { searchViewModel.saveMusicPath(it) },
                     onSaveToken = { token, onComplete -> searchViewModel.saveNewToken(token, onComplete) },
@@ -834,13 +1496,15 @@ fun App() {
                     onSaveUiMode = { searchViewModel.saveUiMode(it) },
                     onSaveCrossfade = { searchViewModel.changeCrossfade(it) },
                     onToggleUiWatchdog = { searchViewModel.toggleUiWatchdog(it) },
-                    onRefreshPlusSubscription = { searchViewModel.refreshPlusSubscription() }
+                    onRefreshPlusSubscription = { searchViewModel.refreshPlusSubscription() },
+                    onSaveShowAiLabels = { searchViewModel.saveShowAiLabels(it) }
                 )
             )
 
             if (showEqualizerDialog) {
                 EqualizerDialog(
                     initialTab = equalizerInitialTab,
+                    designStyle = searchViewModel.appDesignStyle,
                     onDismissRequest = { showEqualizerDialog = false }
                 )
             }
@@ -859,7 +1523,15 @@ fun App() {
             if (showYamSyncDialog) {
                 io.github.audiz.ui.sync.YamSyncDialog(
                     syncManager = searchViewModel.yamSyncManager,
+                    designStyle = searchViewModel.appDesignStyle,
                     onDismiss = { showYamSyncDialog = false }
+                )
+            }
+
+            if (showWaveThemesDialog) {
+                WaveThemesDialog(
+                    viewModel = searchViewModel,
+                    onDismiss = { showWaveThemesDialog = false }
                 )
             }
 
@@ -869,12 +1541,316 @@ fun App() {
                 )
             }
 
+            if (!isMobileUi && searchViewModel.isLyricsVisible) {
+                LyricsDialog(
+                    viewModel = searchViewModel,
+                    onDismiss = { searchViewModel.toggleLyrics() }
+                )
+            }
+
             trackForPlaylistDialog?.let { track ->
                 AddToPlaylistDialog(
                     track = track,
                     viewModel = searchViewModel,
                     onDismiss = { trackForPlaylistDialog = null }
                 )
+            }
+
+            if (showSleepTimerDialog) {
+                SleepTimerDialog(
+                    state = searchViewModel.sleepTimerState,
+                    onStartTimer = { minutes, finishAtEnd ->
+                        searchViewModel.startSleepTimer(minutes, finishAtEnd)
+                    },
+                    onCancelTimer = {
+                        searchViewModel.cancelSleepTimer()
+                    },
+                    onDismiss = { showSleepTimerDialog = false }
+                )
+            }
+
+            // ==================================================
+            // 🔔 ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ О СТАТУСЕ (без ошибки)
+            // ==================================================
+            AnimatedVisibility(
+                visible = statusToastMessage != null,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = totalTopMargin + if (isMobileUi && isSheetActive) 60.dp else 6.dp,
+                        start = 20.dp,
+                        end = 20.dp
+                    )
+            ) {
+                val msg = statusToastMessage.orEmpty()
+                GlassBox(
+                    shape = LiquidGlassTokens.PillShape,
+                    style = GlassStyle.REGULAR,
+                    useHaze = true,
+                    customHazeState = activeDialogHazeState,
+                    onClick = { statusToastMessage = null }
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // ==================================================
+            // 💔 / 🗑️ ПОДТВЕРЖДЕНИЕ ЛАЙКА / ДИЗЛАЙКА / УДАЛЕНИЯ ИЗ ПЛЕЕРА
+            // ==================================================
+            playerConfirmDialog?.let { dialog ->
+                when (dialog) {
+                    is PlayerConfirmDialogState.UnlikeDownloadedTrack -> {
+                        AppAlertDialog(
+                            onDismissRequest = { playerConfirmDialog = null },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            title = {
+                                Text(
+                                    text = "Удалить из «Мне нравится»?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Трек будет удален с устройства",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            confirmButton = {
+                                GlassDangerButton(
+                                    solid = true,
+                                    onClick = {
+                                        val target = dialog
+                                        playerConfirmDialog = null
+                                        searchViewModel.unlikeYandexTrack(
+                                            trackId = target.trackId,
+                                            albumId = target.albumId,
+                                            title = target.title,
+                                            artist = target.artist,
+                                            deleteDownloadedFile = true
+                                        )
+                                    }
+                                ) {
+                                    Text("Удалить")
+                                }
+                            },
+                            dismissButton = {
+                                GlassSecondaryButton(onClick = { playerConfirmDialog = null }) {
+                                    Text("Отмена")
+                                }
+                            }
+                        )
+                    }
+                    is PlayerConfirmDialogState.DislikeUnlikedTrack -> {
+                        AppAlertDialog(
+                            onDismissRequest = { playerConfirmDialog = null },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.HeartBroken,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            title = {
+                                Text(
+                                    text = "Поставить дизлайк?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Трек не будет больше попадаться в рекомендациях",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            confirmButton = {
+                                GlassDangerButton(
+                                    solid = true,
+                                    onClick = {
+                                        val target = dialog
+                                        playerConfirmDialog = null
+                                        searchViewModel.dislikeYandexTrack(
+                                            trackId = target.trackId,
+                                            albumId = target.albumId,
+                                            title = target.title,
+                                            artist = target.artist,
+                                            deleteIfDownloaded = false
+                                        )
+                                    }
+                                ) {
+                                    Text("Дизлайк")
+                                }
+                            },
+                            dismissButton = {
+                                GlassSecondaryButton(onClick = { playerConfirmDialog = null }) {
+                                    Text("Отмена")
+                                }
+                            }
+                        )
+                    }
+                    is PlayerConfirmDialogState.DislikeLikedTrack -> {
+                        AppAlertDialog(
+                            onDismissRequest = { playerConfirmDialog = null },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.HeartBroken,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            title = {
+                                Text(
+                                    text = "Поставить дизлайк?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Трек будет удален и не будет больше попадаться в рекомендациях",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            confirmButton = {
+                                GlassDangerButton(
+                                    solid = true,
+                                    onClick = {
+                                        val target = dialog
+                                        playerConfirmDialog = null
+                                        searchViewModel.dislikeYandexTrack(
+                                            trackId = target.trackId,
+                                            albumId = target.albumId,
+                                            title = target.title,
+                                            artist = target.artist,
+                                            deleteIfDownloaded = target.isDownloaded
+                                        )
+                                    }
+                                ) {
+                                    Text("Удалить")
+                                }
+                            },
+                            dismissButton = {
+                                GlassSecondaryButton(onClick = { playerConfirmDialog = null }) {
+                                    Text("Отмена")
+                                }
+                            }
+                        )
+                    }
+                    is PlayerConfirmDialogState.UndislikeTrack -> {
+                        AppAlertDialog(
+                            onDismissRequest = { playerConfirmDialog = null },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.HeartBroken,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            title = {
+                                Text(
+                                    text = "Убрать дизлайк?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Трек «${dialog.title.ifBlank { "Без названия" }}» снова сможет попадаться в рекомендациях.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            confirmButton = {
+                                GlassPrimaryButton(
+                                    onClick = {
+                                        val target = dialog
+                                        playerConfirmDialog = null
+                                        searchViewModel.undislikeYandexTrack(
+                                            trackId = target.trackId,
+                                            albumId = target.albumId
+                                        )
+                                    }
+                                ) {
+                                    Text("Убрать")
+                                }
+                            },
+                            dismissButton = {
+                                GlassSecondaryButton(onClick = { playerConfirmDialog = null }) {
+                                    Text("Отмена")
+                                }
+                            }
+                        )
+                    }
+                    is PlayerConfirmDialogState.PermanentDeleteLocalFile -> {
+                        AppAlertDialog(
+                            onDismissRequest = { playerConfirmDialog = null },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            title = {
+                                Text(
+                                    text = "Удаление файла",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = buildAnnotatedString {
+                                        append("Трек будет ")
+                                        withStyle(
+                                            SpanStyle(
+                                                color = MaterialTheme.colorScheme.error,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        ) {
+                                            append("безвозвратно")
+                                        }
+                                        append(" удален с устройства")
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            confirmButton = {
+                                GlassDangerButton(
+                                    solid = true,
+                                    onClick = {
+                                        val target = dialog
+                                        playerConfirmDialog = null
+                                        searchViewModel.deleteLocalTrackPermanently(target.track)
+                                    }
+                                ) {
+                                    Text("Удалить")
+                                }
+                            },
+                            dismissButton = {
+                                GlassSecondaryButton(onClick = { playerConfirmDialog = null }) {
+                                    Text("Отмена")
+                                }
+                            }
+                        )
+                    }
+                }
             }
 
             // ==================================================
@@ -887,7 +1863,7 @@ fun App() {
                         append(" (${target.artist})")
                     }
                 }
-                AlertDialog(
+                AppAlertDialog(
                     onDismissRequest = { trackToDelete = null },
                     icon = {
                         Icon(
@@ -910,7 +1886,8 @@ fun App() {
                         )
                     },
                     confirmButton = {
-                        Button(
+                        GlassDangerButton(
+                            solid = true,
                             onClick = {
                                 val toDelete = target
                                 trackToDelete = null
@@ -919,17 +1896,13 @@ fun App() {
                                     trackTitle = toDelete.title,
                                     artistName = toDelete.artist
                                 )
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
-                            )
+                            }
                         ) {
                             Text("Удалить")
                         }
                     },
                     dismissButton = {
-                        OutlinedButton(
+                        GlassSecondaryButton(
                             onClick = { trackToDelete = null }
                         ) {
                             Text("Отмена")
@@ -937,8 +1910,9 @@ fun App() {
                     }
                 )
             }
-            } // closes outer Box
-        }
-    }
-}
-
+            } // closes CompositionLocalProvider(LocalHazeState provides activeDialogHazeState)
+            } // closes BoxWithConstraints
+        } // closes Surface
+    } // closes CompositionLocalProvider
+} // closes MaterialTheme
+} // closes App

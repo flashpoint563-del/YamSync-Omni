@@ -1,5 +1,6 @@
 package io.github.audiz.ui.playlists
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -95,11 +96,11 @@ internal fun LocalPlaylistsTab(
                         )
                     }
                 }
-                Button(
+                io.github.audiz.ui.GlassPrimaryButton(
                     onClick = onAddSourceClick,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.wrapContentWidth().pointerHoverIcon(PointerIcon.Hand)
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = 32.dp)
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -110,22 +111,19 @@ internal fun LocalPlaylistsTab(
 
         if (viewModel.customMediaSources.isEmpty()) {
             item(key = "custom_sources_empty") {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                io.github.audiz.ui.GlassSectionCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(12.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CreateNewFolder,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                             modifier = Modifier.size(32.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -160,10 +158,7 @@ internal fun LocalPlaylistsTab(
         // ==========================================
         item(key = "local_playlists_header") {
             Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                thickness = 1.dp
-            )
+            io.github.audiz.ui.GlassDivider()
             Spacer(modifier = Modifier.height(6.dp))
 
             Row(
@@ -203,11 +198,11 @@ internal fun LocalPlaylistsTab(
                         )
                     }
                 }
-                Button(
+                io.github.audiz.ui.GlassPrimaryButton(
                     onClick = onCreateClick,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp).pointerHoverIcon(PointerIcon.Hand)
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(min = 30.dp)
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(3.dp))
@@ -218,22 +213,19 @@ internal fun LocalPlaylistsTab(
 
         if (viewModel.localPlaylists.isEmpty()) {
             item(key = "local_playlists_empty") {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                io.github.audiz.ui.GlassSectionCard(
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(12.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                             modifier = Modifier.size(32.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -364,10 +356,8 @@ internal fun LocalPlaylistsTab(
 
                         // 📜 Разворачивающийся список треков с возможностью удаления
                         if (expandedPlaylistId == playlist.id) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                                thickness = 1.dp
+                            io.github.audiz.ui.GlassDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp)
                             )
                             Spacer(modifier = Modifier.height(6.dp))
 
@@ -403,7 +393,8 @@ internal fun LocalPlaylistsTab(
 
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isFileAvailable) 0.55f else 0.3f),
+                                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = if (isFileAvailable) 0.08f else 0.04f),
+                                            border = BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f)),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable {

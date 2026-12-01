@@ -45,3 +45,13 @@ data class BatchTrackDownloadInfo(
 data class BatchDownloadResponse(
     val downloadInfos: List<BatchTrackDownloadInfo> = emptyList()
 )
+
+/**
+ * Метаданные результата потоковой загрузки аудио на диск (без удержания всего файла в RAM).
+ */
+data class DownloadedTrackStreamInfo(
+    val type: String,
+    val bitrate: Int? = null,
+    val totalBytesWritten: Long = 0L,
+    val abortedByCaller: Boolean = false
+)

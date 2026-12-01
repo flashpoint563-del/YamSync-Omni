@@ -10,6 +10,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -26,12 +30,15 @@ fun ThinSlider(
     modifier: Modifier = Modifier,
     barHeight: Dp = 2.5.dp,
     touchTargetHeight: Dp = 16.dp,
+    valueProvider: (() -> Float)? = null,
     onValueChangeFinished: ((Float) -> Unit)? = null
 ) {
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val activeColor = MaterialTheme.colorScheme.primary
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .height(touchTargetHeight)
             .pointerHoverIcon(PointerIcon.Hand)
@@ -69,21 +76,25 @@ fun ThinSlider(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        // Фоновая полоска (неактивная часть)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(barHeight)
                 .clip(RoundedCornerShape(barHeight / 2))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        )
-        // Заполненная полоска (активная часть)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(value.coerceIn(0f, 1f))
-                .height(barHeight)
-                .clip(RoundedCornerShape(barHeight / 2))
-                .background(MaterialTheme.colorScheme.primary)
+                .background(trackColor)
+                .drawBehind {
+                    val fraction = (valueProvider?.invoke() ?: value).coerceIn(0f, 1f)
+                    val fillW = size.width * fraction
+                    if (fillW > 0.5f) {
+                        val cr = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                        drawRoundRect(
+                            color = activeColor,
+                            topLeft = Offset.Zero,
+                            size = Size(fillW, size.height),
+                            cornerRadius = cr
+                        )
+                    }
+                }
         )
     }
 }
@@ -96,19 +107,28 @@ fun ThinTrackProgressBar(
     playbackPositionMs: Long,
     playbackDurationMs: Long,
     onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playbackPositionProvider: (() -> Long)? = null
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableStateOf(0f) }
 
-    val progress = if (isDragging) {
+    val staticProgress = if (isDragging) {
         dragProgress
-    } else if (playbackDurationMs > 0) {
+    } else if (playbackPositionProvider == null && playbackDurationMs > 0) {
         (playbackPositionMs.toFloat() / playbackDurationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
     ThinSlider(
-        value = progress,
+        value = staticProgress,
+        valueProvider = {
+            if (isDragging) {
+                dragProgress
+            } else if (playbackDurationMs > 0) {
+                val pos = playbackPositionProvider?.invoke() ?: playbackPositionMs
+                (pos.toFloat() / playbackDurationMs.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+        },
         onValueChange = {
             isDragging = true
             dragProgress = it

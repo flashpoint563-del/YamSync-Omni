@@ -6,11 +6,13 @@ import io.github.audiz.playlist.PlaylistManager
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.isLocal
 import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.models.resolvedYandexTrackId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PlaylistManagerLikeTest {
@@ -211,5 +213,92 @@ class PlaylistManagerLikeTest {
         }
         assertTrue(secondCallbackCalled, "onDisliked callback must be invoked again")
         assertTrue(manager.isTrackDisliked(trackId), "Track must remain disliked")
+    }
+
+    @Test
+    fun testResolvedYandexTrackIdSeparatesOrigin() {
+        val online = FullTrackInfo(id = "4485064:6177488", title = "Online")
+        assertEquals("4485064", online.resolvedYandexTrackId())
+
+        val downloaded = FullTrackInfo(
+            id = "local:/music/song.mp3",
+            realId = "/music/song.mp3",
+            title = "Downloaded",
+            yandexTrackId = "4485064"
+        )
+        assertTrue(downloaded.isLocal)
+        assertEquals("4485064", downloaded.resolvedYandexTrackId())
+
+        val thirdPartyLocal = FullTrackInfo(
+            id = "local:/music/other.mp3",
+            realId = "/music/other.mp3",
+            title = "Other",
+            yandexTrackId = null
+        )
+        assertTrue(thirdPartyLocal.isLocal)
+        assertNull(thirdPartyLocal.resolvedYandexTrackId())
+    }
+
+    @Test
+    fun testLocalTrackLikesAndDeleteCleanup() {
+        val manager = createPlaylistManager()
+        val path = "/music/my_local_track.mp3"
+
+        assertFalse(manager.isLocalTrackLiked(path))
+        manager.setLocalTrackLiked(path, liked = true)
+        assertTrue(manager.isLocalTrackLiked(path))
+        assertTrue(manager.isLocalTrackLiked("local:$path"))
+
+        manager.removeLocalLikeForDeletedFile(path)
+        assertFalse(manager.isLocalTrackLiked(path))
+    }
+
+    @Test
+    fun testLocalTrackLikesPrependsNewestFirst() {
+        val manager = createPlaylistManager()
+        val first = "/music/first.mp3"
+        val second = "/music/second.mp3"
+        val third = "/music/third.mp3"
+
+        manager.setLocalTrackLiked(first, liked = true)
+        manager.setLocalTrackLiked(second, liked = true)
+        manager.setLocalTrackLiked(third, liked = true)
+
+        assertEquals(
+            listOf("third.mp3", "second.mp3", "first.mp3"),
+            manager.localLikedPaths.map { it.substringAfterLast('/') },
+            "Newest liked local track must appear first at the top of Мне нравится"
+        )
+
+        // Re-liking an existing track moves it back to the top without duplicates
+        manager.setLocalTrackLiked(first, liked = true)
+        assertEquals(
+            listOf("first.mp3", "third.mp3", "second.mp3"),
+            manager.localLikedPaths.map { it.substringAfterLast('/') }
+        )
+
+        // Unliking removes only that track while preserving relative order
+        manager.setLocalTrackLiked(third, liked = false)
+        assertEquals(
+            listOf("first.mp3", "second.mp3"),
+            manager.localLikedPaths.map { it.substringAfterLast('/') }
+        )
+    }
+
+    @Test
+    fun testSetYandexTrackDislikedAndUndisliked() {
+        val manager = createPlaylistManager()
+        val trackId = "777888"
+
+        manager.setYandexTrackLiked(trackId, 111L, liked = true)
+        assertTrue(manager.isTrackLiked(trackId))
+
+        manager.setYandexTrackDisliked(trackId, 111L, disliked = true, alsoUnlike = true)
+        assertTrue(manager.isTrackDisliked(trackId))
+        assertFalse(manager.isTrackLiked(trackId))
+
+        manager.setYandexTrackDisliked(trackId, 111L, disliked = false, alsoUnlike = false)
+        assertFalse(manager.isTrackDisliked(trackId))
+        assertFalse(manager.isTrackLiked(trackId))
     }
 }

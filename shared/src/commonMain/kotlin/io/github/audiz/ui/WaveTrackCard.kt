@@ -149,22 +149,47 @@ fun WaveTrackCard(
                         }
                     }
 
+                    val aiStatus = io.github.audiz.ai.rememberTrackAiStatus(currentTrack)
                     // Название трека и артист
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = currentTrack.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = artistsString,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = currentTrack.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (aiStatus.isAiTrack) {
+                                AiContentBadge(
+                                    description = "Трек создан с помощью ИИ (Slopless)",
+                                    compact = true
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = artistsString,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (aiStatus.isAiArtist) {
+                                AiContentBadge(
+                                    description = "ИИ-исполнитель (Slopless)",
+                                    compact = true
+                                )
+                            }
+                        }
                         if (!albumTitle.isNullOrBlank()) {
                             Text(
                                 text = "💿 $albumTitle",

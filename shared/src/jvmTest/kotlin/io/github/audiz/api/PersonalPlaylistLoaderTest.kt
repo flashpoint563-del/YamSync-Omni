@@ -122,4 +122,16 @@ class PersonalPlaylistLoaderTest {
         }
         Unit
     }
+
+    @Test fun localizesEnglishPersonalPlaylistTitlesAndDescriptionsToRussian() {
+        val raw = """{"items":[
+            {"type":"personal-playlist","data":{"playlistType":"playlistOfTheDay","description":"Made just for you","playlist":{"playlistUuid":"daily","title":"Playlist of the Day"}}},
+            {"type":"personal-playlist","data":{"playlistType":"recentTracks","description":"New releases picked for you","playlist":{"playlistUuid":"prem","title":"Premiere"}}},
+            {"type":"personal-playlist","data":{"playlistType":"neverHeard","description":"Tracks you haven't heard","playlist":{"playlistUuid":"deja","title":"Deja Vu"}}},
+            {"type":"personal-playlist","data":{"playlistType":"missedLikes","description":"Forgotten favorites","playlist":{"playlistUuid":"stash","title":"Missed Likes"}}}
+        ]}"""
+        val items = PersonalPlaylistCatalog.parseLanding(raw)
+        assertEquals(listOf("Плейлист дня", "Премьера", "Дежавю", "Тайник"), items.map { it.displayTitle })
+        assertTrue(items.all { it.displayDescription.any { ch -> ch in '\u0400'..'\u04FF' } })
+    }
 }

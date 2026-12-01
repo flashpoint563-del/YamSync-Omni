@@ -30,6 +30,7 @@ class LocalTrackResolver(
             synchronized(versionLock) {
                 globalCacheVersion++
             }
+            io.github.audiz.ui.CoverImageLoader.invalidateLocalCoverCache()
         }
     }
 
@@ -104,9 +105,13 @@ class LocalTrackResolver(
         }
     }
 
+    fun warmUp() {
+        ensureIndexLoaded()
+    }
+
     /**
      * Поиск существующего пути файла трека на диске.
-     * Проверяет явный путь `local:/...`, затем папки качества HQ/LQ в указанном хранилище.
+     * Проверет явный путь `local:/...`, затем папки качества HQ/LQ в указанном хранилище.
      */
     fun findLocalTrackFile(
         trackId: String,
@@ -122,7 +127,10 @@ class LocalTrackResolver(
             }
         }
 
-        return getDownloadedTrackPath(artist, title)
+        val candidate = getDownloadedTrackPath(artist, title) ?: return null
+        if (localFileExists(candidate)) return candidate
+        invalidateCache()
+        return null
     }
 
     /**
@@ -147,25 +155,19 @@ class LocalTrackResolver(
                 ensureIndexLoaded()
             }
             downloadedPathCache[cacheKey]?.let { cached ->
-                return if (cached.isEmpty()) null else cached
+                return cached.ifEmpty { null }
             }
 
             val lowerArtist = cleanArtist.lowercase()
             val lowerTitle = cleanTitle.lowercase()
 
             val found = downloadedIndex["$lowerArtist::$lowerTitle"]
-                ?: downloadedIndex[lowerTitle]
                 ?: downloadedIndex["$lowerArtist — $lowerTitle"]
                 ?: downloadedIndex["$lowerArtist - $lowerTitle"]
+                ?: if (lowerArtist.isBlank()) downloadedIndex[lowerTitle] else null
 
-            val result = if (found != null && localFileExists(found)) {
-                found
-            } else {
-                null
-            }
-
-            downloadedPathCache[cacheKey] = result ?: ""
-            return result
+            downloadedPathCache[cacheKey] = found ?: ""
+            return found
         }
     }
 }

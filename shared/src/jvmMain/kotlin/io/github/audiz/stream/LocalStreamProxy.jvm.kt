@@ -36,6 +36,8 @@ actual object LocalStreamProxy {
     @Volatile private var getMusicStoragePathFunc: (() -> String)? = null
     @Volatile private var isRecordToDiskFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
+    @Volatile private var onStreamMetaCallback: ((trackId: String, codec: String, bitrate: Int?, totalSizeBytes: Long) -> Unit)? = null
+    @Volatile private var prepareTaggedAudioFunc: (suspend (trackId: String, title: String, artist: String, extension: String, rawAudioBytes: ByteArray) -> ByteArray)? = null
 
     private val threadPool = Executors.newCachedThreadPool { runnable ->
         Thread(runnable).apply {
@@ -161,7 +163,10 @@ actual object LocalStreamProxy {
         repository: MusicRepository,
         getMusicStoragePath: () -> String,
         isRecordToDisk: () -> Boolean,
-        onTrackSaved: ((trackId: String, filePath: String) -> Unit)?
+        onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
+        onStreamMeta: ((trackId: String, codec: String, bitrate: Int?, totalSizeBytes: Long) -> Unit)?,
+        prepareTaggedAudio: (suspend (trackId: String, title: String, artist: String, extension: String, rawAudioBytes: ByteArray) -> ByteArray)?,
+        prepareTagMetadata: (suspend (trackId: String) -> AudioTagMetadata?)?
     ) {
         synchronized(stateLock) {
             if (serverSocket?.isClosed == false) return
@@ -170,6 +175,8 @@ actual object LocalStreamProxy {
             this.getMusicStoragePathFunc = getMusicStoragePath
             this.isRecordToDiskFunc = isRecordToDisk
             this.onTrackSavedCallback = onTrackSaved
+            this.onStreamMetaCallback = onStreamMeta
+            this.prepareTaggedAudioFunc = prepareTaggedAudio
 
             try {
                 val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -358,6 +365,12 @@ actual object LocalStreamProxy {
                 send500(socket, "Failed to initialize track session")
                 return
             }
+            onStreamMetaCallback?.invoke(
+                trackId,
+                session.meta.codec,
+                session.meta.bitrate,
+                session.meta.totalSizeBytes
+            )
 
             if (title.isNotBlank() && title != "Track") session.title = title
             if (artist.isNotBlank() && artist != "Artist") session.artist = artist
@@ -482,7 +495,7 @@ actual object LocalStreamProxy {
         }
     }
 
-    private fun saveSessionToDisk(session: TrackStreamSession) {
+    private suspend fun saveSessionToDisk(session: TrackStreamSession) {
         val storagePath = getMusicStoragePathFunc?.invoke() ?: return
         if (storagePath.isBlank()) return
         val meta = session.meta
@@ -526,9 +539,17 @@ actual object LocalStreamProxy {
             bos.write(chunk)
         }
 
-        val trackBytes = bos.toByteArray()
-        if (trackBytes.size.toLong() == totalSize) {
-            saveTrackFile(basePath, cleanArtist, fullFileName, trackBytes)
+        val rawBytes = bos.toByteArray()
+        if (rawBytes.size.toLong() == totalSize) {
+            val taggedBytes = try {
+                prepareTaggedAudioFunc?.invoke(session.trackId, cleanTitle, cleanArtist, ext, rawBytes) ?: rawBytes
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                println("💾 [StreamProxy] Ошибка встраивания тегов/обложки: ${e.message}")
+                rawBytes
+            }
+            saveTrackFile(basePath, cleanArtist, fullFileName, taggedBytes)
             println("💾 [StreamProxy] Трек успешно сохранен на диск из кэша стриминга: $finalPath")
             onTrackSavedCallback?.invoke(session.trackId, finalPath)
         }

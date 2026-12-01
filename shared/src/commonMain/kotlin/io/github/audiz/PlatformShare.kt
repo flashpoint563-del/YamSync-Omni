@@ -19,10 +19,10 @@ internal fun buildTrackShareCaption(
 ): String = buildString {
     append("🎵 ").append(if (artist.isNotBlank()) "$artist — $title" else title).append("\n")
     if (includeLocalLink) {
-        append("▶️ Открыть в YamSync: http://127.0.0.1:48293/track/$trackId\n")
+        append("▶️ Открыть в YamSync Omni: http://127.0.0.1:48293/track/$trackId\n")
     }
-    append("🔗 Открыть в YamSync: yamsync://track/$trackId\n")
+    append("🔗 Открыть в YamSync Omni: yamsync://track/$trackId\n")
     append("🌐 Яндекс Музыка: https://music.yandex.ru/track/$trackId\n\n")
-    append("Слушайте вместе с YamSync 🎧\n")
+    append("Слушайте вместе с YamSync Omni 🎧\n")
     append("Скачать приложение: https://github.com/yamsync/YamSync/releases/latest")
 }

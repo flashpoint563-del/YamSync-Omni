@@ -1,12 +1,8 @@
 package io.github.audiz.ui.sync
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -14,11 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,6 +19,11 @@ import io.github.audiz.models.YamSyncTransferProgress
 import io.github.audiz.sync.YamSyncManager
 import io.github.audiz.sync.YamSyncPlaylistTrackEntry
 import io.github.audiz.ui.BackHandler
+import io.github.audiz.ui.GlassChip
+import io.github.audiz.ui.GlassDivider
+import io.github.audiz.ui.GlassIconAction
+import io.github.audiz.ui.GlassPrimaryButton
+import io.github.audiz.ui.GlassTextField
 
 private enum class TrackFilter { MISSING, LOCAL, ALL }
 
@@ -50,6 +47,7 @@ private fun rowState(
 /**
  * 📃 Экран плейлиста: полный список треков с поиском, фильтром и скачиванием по одному
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun YamSyncPlaylistTracksScreen(
     syncManager: YamSyncManager,
@@ -88,69 +86,53 @@ internal fun YamSyncPlaylistTracksScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад к плейлистам")
-            }
+            GlassIconAction(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Назад к плейлистам",
+                size = 32.dp,
+                onClick = onBack
+            )
             Text(
                 text = diff.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // Компактная строка поиска в стиле поиска на главной
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .height(40.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                .padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text(
-                        "Поиск в плейлисте",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+        GlassTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "Поиск в плейлисте",
+            singleLine = true,
+            leadingIcon = {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    GlassIconAction(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Очистить",
+                        size = 24.dp,
+                        onClick = { query = "" }
                     )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (query.isNotEmpty()) {
-                IconButton(
-                    onClick = { query = "" },
-                    modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Очистить", modifier = Modifier.size(16.dp))
-                }
-            }
-        }
+            } else null,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
 
-        // Фильтры — компактные капсулы, помещаются в одну строку на узком экране
+        // Фильтры — стеклянные чипы
         FlowRow(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -161,25 +143,15 @@ internal fun YamSyncPlaylistTracksScreen(
                 TrackFilter.LOCAL to "Есть · $localCount",
                 TrackFilter.ALL to "Все · ${rows.size}"
             ).forEach { (f, label) ->
-                val selected = activeFilter == f
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        )
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { filter = f }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                GlassChip(
+                    label = label,
+                    selected = activeFilter == f,
+                    onClick = { filter = f }
                 )
             }
         }
+
+        GlassDivider()
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -187,7 +159,7 @@ internal fun YamSyncPlaylistTracksScreen(
                 visible.isEmpty() -> Text(
                     text = if (query.isNotBlank()) "Ничего не найдено" else "Здесь пусто",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color.White.copy(alpha = 0.65f),
                     modifier = Modifier.align(Alignment.Center)
                 )
                 else -> LazyColumn(
@@ -203,24 +175,23 @@ internal fun YamSyncPlaylistTracksScreen(
                             onDownload = { syncManager.downloadPlaylistTracks(diff.playlistId, listOf(entry.track)) },
                             onCancel = { syncManager.cancelTrackDownload(entry.track.matchKey) }
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        GlassDivider()
                     }
                 }
             }
         }
 
         if (downloadable.isNotEmpty()) {
-            Button(
+            GlassDivider()
+            GlassPrimaryButton(
                 onClick = { syncManager.downloadPlaylistTracks(diff.playlistId, downloadable) },
-                shape = RoundedCornerShape(22.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .height(44.dp)
-                    .pointerHoverIcon(PointerIcon.Hand)
+                    .heightIn(min = 42.dp)
             ) {
                 val size = if (downloadableBytes > 0) " · ${formatMb(downloadableBytes)}" else ""
-                Text("Скачать все ${downloadable.size}$size", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("Скачать все ${downloadable.size}$size", maxLines = 1)
             }
         }
     }
@@ -245,6 +216,7 @@ private fun TrackRow(
                 text = listOf(track.artist, track.title).filter { it.isNotBlank() }.joinToString(" — "),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -262,7 +234,7 @@ private fun TrackRow(
                 color = when (state) {
                     TrackRowState.FAILED -> MaterialTheme.colorScheme.error
                     TrackRowState.DOWNLOADING, TrackRowState.QUEUED -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> Color.White.copy(alpha = 0.62f)
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -282,23 +254,22 @@ private fun TrackRow(
                     strokeWidth = 2.5.dp,
                     modifier = Modifier.size(24.dp)
                 )
-                TrackRowState.QUEUED -> IconButton(onClick = onCancel, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                    Icon(Icons.Default.Close, contentDescription = "Убрать из очереди", modifier = Modifier.size(18.dp))
-                }
-                TrackRowState.DOWNLOADABLE, TrackRowState.FAILED -> OutlinedIconButton(
-                    onClick = onDownload,
-                    modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
-                ) {
-                    Icon(
-                        imageVector = if (state == TrackRowState.FAILED) Icons.Default.Refresh else Icons.Default.Download,
-                        contentDescription = if (state == TrackRowState.FAILED) "Повторить" else "Скачать",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                TrackRowState.QUEUED -> GlassIconAction(
+                    icon = Icons.Default.Close,
+                    contentDescription = "Убрать из очереди",
+                    size = 30.dp,
+                    onClick = onCancel
+                )
+                TrackRowState.DOWNLOADABLE, TrackRowState.FAILED -> GlassIconAction(
+                    icon = if (state == TrackRowState.FAILED) Icons.Default.Refresh else Icons.Default.Download,
+                    contentDescription = if (state == TrackRowState.FAILED) "Повторить" else "Скачать",
+                    size = 32.dp,
+                    onClick = onDownload
+                )
                 TrackRowState.UNAVAILABLE -> Icon(
                     Icons.Default.CloudOff,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    tint = Color.White.copy(alpha = 0.42f),
                     modifier = Modifier.size(18.dp)
                 )
             }

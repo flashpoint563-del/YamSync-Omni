@@ -6,3 +6,12 @@ import androidx.compose.runtime.Composable
 actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
     // В iOS нет системной кнопки Назад для закрытия оверлеев
 }
+
+@Composable
+actual fun PredictiveBackHandler(
+    enabled: Boolean,
+    onProgressChange: (PredictiveBackGestureState) -> Unit,
+    onBack: () -> Unit
+) {
+    // Заглушка для iOS
+}

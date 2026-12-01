@@ -1,6 +1,7 @@
 package io.github.audiz.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -41,12 +42,13 @@ internal fun SearchSuggestionsMenu(
     onDismiss: () -> Unit,
     onSelect: (SearchSuggestion) -> Unit
 ) {
-    DropdownMenu(
+    AppDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         modifier = Modifier.width(width).heightIn(max = 320.dp),
         offset = DpOffset(0.dp, 6.dp),
         shape = RoundedCornerShape(12.dp),
+        cornerRadius = 16.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         properties = PopupProperties(focusable = false)
     ) {
@@ -107,16 +109,22 @@ internal fun SearchSuggestionsMenu(
                             )
                         }
                     }
+                    val badgeShape = RoundedCornerShape(6.dp)
+                    val badgeBg = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) {
+                        Color(0xFF10B981).copy(alpha = 0.16f)
+                    } else {
+                        Color.White.copy(alpha = 0.10f)
+                    }
                     Text(
                         text = suggestion.type.label,
-                        modifier = Modifier.background(
-                            if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) {
-                                Color(0xFF10B981).copy(alpha = 0.15f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            RoundedCornerShape(5.dp)
-                        ).padding(horizontal = 6.dp, vertical = 3.dp),
+                        modifier = Modifier
+                            .background(badgeBg, badgeShape)
+                            .then(
+                                if (suggestion.type != SearchSuggestionType.LOCAL_TRACK) {
+                                    Modifier.border(0.6.dp, Color.White.copy(alpha = 0.18f), badgeShape)
+                                } else Modifier
+                            )
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
                         color = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,

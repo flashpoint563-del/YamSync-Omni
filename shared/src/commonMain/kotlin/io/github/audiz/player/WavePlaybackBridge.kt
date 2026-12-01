@@ -24,7 +24,7 @@ interface WavePlaybackBridge {
     fun playNextWaveTrack(crossfadeMs: Long = 0L)
 
     /** Переход к предыдущему треку в Моей Волне */
-    fun playPrevWaveTrack()
+    fun playPrevWaveTrack(allowRestart: Boolean = true)
 
     /** Обработка завершения трека Волны (с учетом плавного сведения/кроссфейда) */
     fun onWaveTrackFinished(crossfadeMs: Long = 0L)

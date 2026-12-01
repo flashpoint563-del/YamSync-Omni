@@ -18,11 +18,13 @@ class PlaybackManagerPreloadTest {
     @BeforeTest
     fun setUp() {
         saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, "false")
+        saveAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE, io.github.audiz.player.RepeatMode3.OFF.name)
     }
 
     @AfterTest
     fun tearDown() {
         saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, "false")
+        saveAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE, io.github.audiz.player.RepeatMode3.OFF.name)
     }
 
     private fun createDummyTrack(id: String, title: String): FullTrackInfo {

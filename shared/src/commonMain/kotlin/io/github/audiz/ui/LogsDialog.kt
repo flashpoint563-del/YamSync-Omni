@@ -1,13 +1,14 @@
 package io.github.audiz.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
@@ -41,84 +42,41 @@ fun LogsDialog(
         }
     }
 
+    val isDarkTheme = isAppThemeDark()
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            elevation = CardDefaults.cardElevation(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 12.dp)
-                .fillMaxHeight(0.92f)
-        ) {
+        val bodyContent: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(14.dp)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Description,
-                            contentDescription = "Логи",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column {
-                            Text(
-                                text = "Журнал логов",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Файл: ${getLogFilePath()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                GlassDialogHeader(
+                    title = "Журнал логов",
+                    subtitle = "Файл: ${getLogFilePath()}",
+                    icon = Icons.Filled.Description,
+                    onDismiss = onDismiss
+                )
 
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Закрыть",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Actions: Copy all, Clear
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilledTonalButton(
+                    GlassPrimaryButton(
                         onClick = {
                             val text = AppLogger.getLogsText()
                             clipboardManager.setText(AnnotatedString(text))
                             copiedText = "Скопировано!"
                         },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.ContentCopy,
+                            imageVector = if (copiedText != null) Icons.Filled.Check else Icons.Filled.ContentCopy,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -126,9 +84,9 @@ fun LogsDialog(
                         Text(copiedText ?: "Скопировать всё", fontSize = 12.sp)
                     }
 
-                    OutlinedButton(
+                    GlassDangerButton(
                         onClick = { AppLogger.clear() },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.DeleteOutline,
@@ -140,24 +98,23 @@ fun LogsDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Log entries
+                val logShape = RoundedCornerShape(16.dp)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .background(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(8.dp)
+                            color = Color.Black.copy(alpha = 0.28f),
+                            shape = logShape
                         )
-                        .padding(8.dp)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.13f), logShape)
+                        .padding(10.dp)
                 ) {
                     if (logs.isEmpty()) {
                         Text(
                             text = "Логов пока нет",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Color.White.copy(alpha = 0.60f),
                             modifier = Modifier.align(Alignment.Center)
                         )
                     } else {
@@ -170,7 +127,7 @@ fun LogsDialog(
                                     logLine.startsWith("[ERROR]") -> MaterialTheme.colorScheme.error
                                     logLine.startsWith("[WARN]") -> Color(0xFFFFA000)
                                     logLine.startsWith("[INFO]") -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurface
+                                    else -> Color.White.copy(alpha = 0.90f)
                                 }
                                 Text(
                                     text = logLine,
@@ -183,6 +140,22 @@ fun LogsDialog(
                         }
                     }
                 }
+            }
+        }
+
+        LiquidGlassDarkThemeOverlay {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                    .fillMaxHeight(0.92f)
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
+                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
+            ) {
+                bodyContent()
             }
         }
     }

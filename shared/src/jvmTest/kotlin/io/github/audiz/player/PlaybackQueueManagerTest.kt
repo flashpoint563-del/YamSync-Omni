@@ -15,6 +15,7 @@ class PlaybackQueueManagerTest {
     @AfterTest
     fun tearDown() {
         saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, "false")
+        saveAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE, RepeatMode3.OFF.name)
     }
 
     private fun createDummyTrack(id: String, title: String = "Track $id"): FullTrackInfo {
@@ -206,5 +207,98 @@ class PlaybackQueueManagerTest {
         } finally {
             io.github.audiz.saveAppConfig(io.github.audiz.AppConfigKeys.PLAYER_SHUFFLE, original ?: "")
         }
+    }
+
+    @Test
+    fun testRepeatMode3CycleAndPersistence() {
+        val original = io.github.audiz.loadAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE)
+        try {
+            saveAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE, RepeatMode3.OFF.name)
+            val qm1 = PlaybackQueueManager()
+            assertEquals(RepeatMode3.OFF, qm1.repeatMode)
+
+            assertEquals(RepeatMode3.ALL, qm1.toggleRepeatMode())
+            assertEquals(RepeatMode3.ALL, PlaybackQueueManager().repeatMode)
+
+            assertEquals(RepeatMode3.ONE, qm1.toggleRepeatMode())
+            assertEquals(RepeatMode3.ONE, PlaybackQueueManager().repeatMode)
+
+            assertEquals(RepeatMode3.OFF, qm1.toggleRepeatMode())
+            assertEquals(RepeatMode3.OFF, PlaybackQueueManager().repeatMode)
+        } finally {
+            saveAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE, original ?: "")
+        }
+    }
+
+    @Test
+    fun testDislikedTracksSkippedInSequentialAndShuffle() {
+        val queueManager = PlaybackQueueManager()
+        val tracks = (1..4).map { createDummyTrack(it.toString()) }
+        val disliked = setOf("2", "4")
+
+        val next = queueManager.getNextFromList(
+            activeId = "1",
+            tracks = tracks,
+            isTrackDisliked = { it in disliked }
+        )
+        assertEquals("3", next?.id)
+
+        val wrappedNext = queueManager.getNextFromList(
+            activeId = "3",
+            tracks = tracks,
+            isTrackDisliked = { it in disliked }
+        )
+        assertEquals("1", wrappedNext?.id)
+
+        val prev = queueManager.getPrevFromList(
+            activeId = "1",
+            tracks = tracks,
+            isTrackDisliked = { it in disliked }
+        )
+        assertEquals("3", prev?.id)
+
+        val shuffleCandidates = queueManager.getShuffleCandidates(
+            activeId = "1",
+            tracks = tracks,
+            isTrackDisliked = { it in disliked }
+        )
+        assertEquals(listOf("3"), shuffleCandidates.map { it.id })
+    }
+
+    @Test
+    fun testHasUnplayedInShuffleCycle() {
+        val queueManager = PlaybackQueueManager()
+        val tracks = (1..3).map { createDummyTrack(it.toString()) }
+        queueManager.recordPlayed("1")
+
+        assertTrue(queueManager.hasUnplayedInShuffleCycle(activeId = "2", tracks = tracks))
+
+        queueManager.recordPlayed("2")
+        assertFalse(queueManager.hasUnplayedInShuffleCycle(activeId = "3", tracks = tracks))
+    }
+
+    @Test
+    fun testDislikedInfoPredicateSkipsTracksWithoutIdLookup() {
+        val queueManager = PlaybackQueueManager()
+        val tracks = listOf(
+            createDummyTrack("local:/music/song1.mp3").copy(yandexTrackId = "9001"),
+            createDummyTrack("local:/music/song2.mp3").copy(yandexTrackId = "9002"),
+            createDummyTrack("local:/music/song3.mp3")
+        )
+        val dislikedYandex = setOf("9002")
+
+        val next = queueManager.getNextFromList(
+            activeId = tracks[0].id,
+            tracks = tracks,
+            isTrackDislikedInfo = { info -> info.yandexTrackId in dislikedYandex }
+        )
+        assertEquals(tracks[2].id, next?.id)
+
+        val candidates = queueManager.getShuffleCandidates(
+            activeId = tracks[0].id,
+            tracks = tracks,
+            isTrackDislikedInfo = { info -> info.yandexTrackId in dislikedYandex }
+        )
+        assertEquals(listOf(tracks[2].id), candidates.map { it.id })
     }
 }

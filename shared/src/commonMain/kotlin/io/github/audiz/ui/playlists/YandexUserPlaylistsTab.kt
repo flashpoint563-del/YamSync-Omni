@@ -176,8 +176,12 @@ internal fun YandexUserPlaylistsTab(
                     // 📥 Статус-бар скачивания плейлиста в оффлайн (если активен)
                     if (downloadProgress != null && isThisDownloading) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
@@ -233,7 +237,7 @@ internal fun YandexUserPlaylistsTab(
                                         progress = { fraction.coerceIn(0f, 1f) },
                                         modifier = Modifier.fillMaxWidth().height(4.dp),
                                         color = MaterialTheme.colorScheme.primary,
-                                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                        trackColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f)
                                     )
                                 }
 
@@ -253,11 +257,7 @@ internal fun YandexUserPlaylistsTab(
 
                     // 📜 Разворачивающийся список треков облачного плейлиста
                     if (isExpanded) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            thickness = 1.dp
-                        )
+                        io.github.audiz.ui.GlassDivider(modifier = Modifier.padding(horizontal = 14.dp))
                         Spacer(modifier = Modifier.height(6.dp))
 
                         val cachedTracks = kind?.let { yandexPlaylistTracksCache[it] }
@@ -286,8 +286,12 @@ internal fun YandexUserPlaylistsTab(
                                 cachedTracks.forEach { item ->
                                     val isDeleting = isDeletingTrackMap[item.id] == true
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            0.6.dp,
+                                            androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f)
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {

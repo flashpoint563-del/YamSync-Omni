@@ -8,6 +8,9 @@ package io.github.audiz
 /** Путь по умолчанию для сохранения музыки */
 expect fun getDefaultMusicDir(): String
 
+/** Приватная директория приложения для служебных кешей (если доступна на платформе) */
+internal expect fun getAppPrivateCacheDir(): String?
+
 /** Сохранить трек в структурированную папку */
 expect fun saveTrackFile(basePath: String, artist: String, fileName: String, bytes: ByteArray)
 
@@ -22,6 +25,48 @@ interface TrackFileWriter {
 
 /** Открыть файл трека для потоковой записи: {basePath}/{Artist}/{fileName} */
 expect fun openTrackFileWriter(basePath: String, artist: String, fileName: String): TrackFileWriter
+
+/**
+ * Потоковый буфер скачанного аудио для последующего тегирования и сохранения
+ * без загрузки всего аудиофайла в оперативную память.
+ */
+interface StreamedAudioBuffer {
+    fun write(buffer: ByteArray, length: Int)
+    fun bytesWritten(): Long
+    fun commitToTrackFile(
+        basePath: String,
+        artist: String,
+        fileName: String,
+        extension: String,
+        title: String?,
+        album: String?,
+        year: String?,
+        coverBytes: ByteArray?
+    ): String
+    fun commitToFolder(
+        targetDir: String,
+        fileName: String,
+        extension: String,
+        title: String?,
+        artist: String?,
+        album: String?,
+        year: String?,
+        coverBytes: ByteArray?
+    ): String?
+    fun commitToDirectPath(
+        destFilePath: String,
+        extension: String,
+        title: String?,
+        artist: String?,
+        album: String?,
+        year: String?,
+        coverBytes: ByteArray?
+    ): String?
+    fun abort()
+}
+
+/** Создать потоковый буфер аудио во временном файле на диске. */
+expect fun createStreamedAudioBuffer(extension: String): StreamedAudioBuffer
 
 /** Сохранить файл напрямую в указанную папку: {targetDir}/{fileName} */
 expect fun saveTrackToFolder(targetDir: String, fileName: String, bytes: ByteArray): String?
@@ -56,6 +101,15 @@ expect fun readTextFile(path: String): String?
 
 /** Сканировать локальные аудиофайлы и сформировать список треков без сетевых запросов */
 expect fun scanDownloadedTracks(basePath: String): List<io.github.audiz.models.FullTrackInfo>
+
+/** Быстро загрузить кэшированный скан локальной папки из памяти или диска (без повторного обхода ФС) */
+expect fun loadFolderScanCache(cacheBasePath: String, folderPath: String): List<io.github.audiz.models.FullTrackInfo>
+
+/** Сохранить скан локальной папки в кэш (память и диск) */
+expect fun saveFolderScanCache(cacheBasePath: String, folderPath: String, tracks: List<io.github.audiz.models.FullTrackInfo>)
+
+/** Проверить, подтверждён ли свежий скан папки в текущей сессии без устаревания кэша */
+expect fun isFolderScanRecentlyVerified(folderPath: String): Boolean
 
 /** Быстро получить список всех существующих путей к скачанным аудиофайлам (без чтения метаданных и длительности) */
 expect fun scanDownloadedTrackPaths(basePath: String): List<String>
@@ -130,3 +184,24 @@ expect fun loadLocalCoverBytes(pathOrUri: String): ByteArray?
 
 /** Получить локальный URL/URI к обложке трека (для MPRIS/системных уведомлений) */
 expect fun getLocalCoverArtUrl(pathOrUri: String): String?
+
+/** Зарегистрировать связь скачанного локального файла с Yandex trackId */
+expect fun registerYandexTrackFile(basePath: String, filePath: String, yandexTrackId: String)
+
+/** Удалить связь скачанного локального файла с Yandex trackId */
+expect fun unregisterYandexTrackFile(basePath: String, filePath: String)
+
+/** Загрузить индекс соответствия локальных путей к Yandex trackId */
+expect fun loadYandexTrackIndex(basePath: String): Map<String, String>
+
+/** Сохранить список путей локальных файлов, добавленных в «Мне нравится» */
+expect fun saveLocalLikedPaths(basePath: String, paths: List<String>)
+
+/** Загрузить список путей локальных файлов, добавленных в «Мне нравится» */
+expect fun loadLocalLikedPaths(basePath: String): List<String>
+
+/** Сохранить локальный кеш ID дизлайкнутых треков Яндекс Музыки */
+expect fun saveDislikedTrackIdsCache(basePath: String, ids: List<String>)
+
+/** Загрузить локальный кеш ID дизлайкнутых треков Яндекс Музыки */
+expect fun loadDislikedTrackIdsCache(basePath: String): List<String>

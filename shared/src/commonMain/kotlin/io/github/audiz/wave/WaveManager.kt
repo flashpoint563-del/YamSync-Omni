@@ -45,6 +45,7 @@ class WaveManager(
     private val getAccessToken: () -> String,
     private val onTrackLiked: ((String) -> Unit)? = null,
     private val onError: ((String) -> Unit)? = null,
+    private val isTrackDisliked: (String) -> Boolean = { false },
     private val restoreTrackDetails: suspend (String) -> FullTrackInfo? = { id ->
         if (getAccessToken().isBlank()) null
         else repository.getTracksDetails(listOf(id)).result.firstOrNull { it.id == id }
@@ -203,12 +204,12 @@ class WaveManager(
      */
     override fun getNextWaveTrackCandidate(): FullTrackInfo? {
         val currentId = currentWaveTrack?.id
-        val futureCandidate = waveFutureTracks.firstOrNull { it.id != currentId }
+        val futureCandidate = waveFutureTracks.firstOrNull { it.id != currentId && !isTrackDisliked(it.id) }
         if (futureCandidate != null) return futureCandidate
 
         for (i in (waveCurrentIndex + 1) until waveTracks.size) {
             val candidate = waveTracks.getOrNull(i)
-            if (candidate != null && candidate.id != currentId) {
+            if (candidate != null && candidate.id != currentId && !isTrackDisliked(candidate.id)) {
                 return candidate
             }
         }
@@ -263,7 +264,11 @@ class WaveManager(
         } else null
     }
 
-    internal fun installInitialTracks(tracks: List<FullTrackInfo>, restoredTrack: FullTrackInfo? = null) {
+    internal fun installInitialTracks(
+        tracks: List<FullTrackInfo>,
+        restoredTrack: FullTrackInfo? = null,
+        activateWaveMode: Boolean = true
+    ) {
         val selected = restoredTrack?.let { saved ->
             tracks.firstOrNull { it.id == saved.id && it.durationMs > 0L }
                 ?: currentWaveTrack?.takeIf { it.id == saved.id && it.durationMs > 0L }
@@ -274,7 +279,9 @@ class WaveManager(
         waveTracks.addAll(tracks.filter { it.id != selected?.id }.distinctBy { it.id })
         waveCurrentIndex = 0
         activeWaveTrack = waveTracks.firstOrNull()
-        isWaveMode = waveTracks.isNotEmpty()
+        if (activateWaveMode) {
+            isWaveMode = waveTracks.isNotEmpty()
+        }
         if (restoredTrack != null && selected != null) playbackManager?.refreshRestoredTrackMetadata(selected)
     }
 
@@ -343,8 +350,14 @@ class WaveManager(
                 waveFutureTracks.clear()
                 pendingWaveFeedbacks.clear()
                 waveTrackBatchMap.clear()
-                val parsedTracks = response.sequence.mapNotNull { it.track }.distinctBy { it.id }
-                installInitialTracks(parsedTracks, restoredTrack)
+                val parsedTracks = response.sequence.mapNotNull { it.track }
+                    .filterNot { isTrackDisliked(it.id) }
+                    .distinctBy { it.id }
+                installInitialTracks(
+                    tracks = parsedTracks,
+                    restoredTrack = restoredTrack,
+                    activateWaveMode = autoPlay || restoredTrack != null
+                )
                 parsedTracks.forEach { t ->
                     response.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
                 }
@@ -419,7 +432,9 @@ class WaveManager(
                 println("WaveManager: Запуск тематической Волны '$title', seeds=$seeds")
                 val response = repository.createRotorSession(seeds)
                 val sid = response.radioSessionId
-                val parsedTracks = response.sequence.mapNotNull { it.track }.distinctBy { it.id }
+                val parsedTracks = response.sequence.mapNotNull { it.track }
+                    .filterNot { isTrackDisliked(it.id) }
+                    .distinctBy { it.id }
                 if (parsedTracks.isEmpty()) {
                     throw IllegalStateException("Для волны не найдено доступных треков")
                 }
@@ -436,7 +451,11 @@ class WaveManager(
                 pendingWaveFeedbacks.clear()
                 waveTrackBatchMap.clear()
 
-                installInitialTracks(parsedTracks, restoredTrack)
+                installInitialTracks(
+                    tracks = parsedTracks,
+                    restoredTrack = restoredTrack,
+                    activateWaveMode = autoPlay || restoredTrack != null
+                )
                 parsedTracks.forEach { t ->
                     response.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
                 }
@@ -572,7 +591,7 @@ class WaveManager(
     /**
      * ⏮ Переход к предыдущему треку в Моей волне (до 5 треков назад)
      */
-    override fun playPrevWaveTrack() {
+    override fun playPrevWaveTrack(allowRestart: Boolean) {
         try {
             if (!isWaveMode) {
                 if (waveTracks.isNotEmpty()) {
@@ -583,9 +602,11 @@ class WaveManager(
 
             if (wavePastTracks.isEmpty()) {
                 println("🌊 Волна: История назад пуста (достигнут лимит 5 треков)")
-                val currentPos = playbackManager?.positionMs ?: 0L
-                if (currentPos > 2000L) {
-                    playbackManager?.seekTo(0L)
+                if (allowRestart) {
+                    val currentPos = playbackManager?.positionMs ?: 0L
+                    if (currentPos > 2000L) {
+                        playbackManager?.seekTo(0L)
+                    }
                 }
                 return
             }
@@ -776,11 +797,11 @@ class WaveManager(
                         oldTrack?.let { add(it.id) }
                         add(nextTrack.id)
                     }
-                    val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
+                    val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
                     val finalNew = if (filteredNew.isNotEmpty()) {
                         filteredNew
                     } else {
-                        newTracks.filter { it.id !in existingIds && it.id != oldTrack?.id && it.id != nextTrack.id }.distinctBy { it.id }
+                        newTracks.filter { it.id !in existingIds && it.id != oldTrack?.id && it.id != nextTrack.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
                     }
                     waveTracks.addAll(finalNew)
                     newTracks.forEach { t ->
@@ -879,11 +900,11 @@ class WaveManager(
                     addAll(pastIds)
                     current?.let { add(it.id) }
                 }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
+                val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
                 val finalNew = if (filteredNew.isNotEmpty()) {
                     filteredNew
                 } else {
-                    newTracks.filter { it.id != current?.id }.distinctBy { it.id }
+                    newTracks.filter { it.id != current?.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
                 }
                 waveTracks.addAll(if (finalNew.isNotEmpty()) finalNew else newTracks)
                 newTracks.forEach { t ->
@@ -1056,11 +1077,11 @@ class WaveManager(
                     finishedTrack?.let { add(it.id) }
                     add(currentPlayingTrack.id)
                 }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
+                val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
                 val finalNew = if (filteredNew.isNotEmpty()) {
                     filteredNew
                 } else {
-                    newTracks.filter { it.id !in existingIds && it.id != finishedTrack?.id && it.id != currentPlayingTrack.id }.distinctBy { it.id }
+                    newTracks.filter { it.id !in existingIds && it.id != finishedTrack?.id && it.id != currentPlayingTrack.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
                 }
                 waveTracks.addAll(finalNew)
                 newTracks.forEach { t ->
@@ -1115,13 +1136,13 @@ class WaveManager(
                     addAll(pastIds)
                     lastFinishedTrack?.let { add(it.id) }
                 }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds }.distinctBy { it.id }
+                val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
                 val finalNew = if (filteredNew.isNotEmpty()) {
                     filteredNew
                 } else {
-                    newTracks.filter { it.id != lastFinishedTrack?.id }.distinctBy { it.id }
+                    newTracks.filter { it.id != lastFinishedTrack?.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
                 }
-                waveTracks.addAll(if (finalNew.isNotEmpty()) finalNew else newTracks)
+                waveTracks.addAll(if (finalNew.isNotEmpty()) finalNew else newTracks.filterNot { isTrackDisliked(it.id) })
                 newTracks.forEach { t ->
                     nextResponse.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
                 }
@@ -1149,6 +1170,115 @@ class WaveManager(
             } finally {
                 isWaveLoading = false
             }
+        }
+    }
+
+    /**
+     * 🌊 Отправить фидбек треку Моей волны ("like", "unlike", "dislike")
+     */
+    fun sendWaveTrackFeedback(eventType: String, track: FullTrackInfo? = currentWaveTrack) {
+        if (!isWaveMode || track == null) return
+        val radioSessionId = waveRadioSessionId ?: ynisonWaveSessionId ?: return
+        val bId = waveTrackBatchMap[track.id] ?: waveBatchId ?: return
+        val albumId = track.albums.firstOrNull()?.id ?: 0
+        val trackIdWithAlbum = "${track.id}:$albumId"
+        val playedSec = ((playbackManager?.getLivePositionMs() ?: playbackManager?.positionMs ?: 0L).toDouble() / 1000.0).coerceAtLeast(0.0)
+        val lengthSec = if (track.durationMs > 0) track.durationMs.toDouble() / 1000.0 else null
+        scope.launch {
+            repository.sendRotorFeedback(
+                radioSessionId = radioSessionId,
+                batchId = bId,
+                trackIdWithAlbum = trackIdWithAlbum,
+                eventType = eventType,
+                totalPlayedSeconds = playedSec,
+                trackLengthSeconds = lengthSec
+            )
+        }
+    }
+
+    /**
+     * 💔 Дизлайкнуть текущий трек в Моей волне: отправляет Rotor dislike + /plays skip,
+     * удаляет трек из очереди Волны и переходит к следующему.
+     */
+    fun dislikeCurrentWaveTrack(onNoTrackRemaining: () -> Unit = {}) {
+        val current = currentWaveTrack
+        if (!isWaveMode || current == null) {
+            onNoTrackRemaining()
+            return
+        }
+        val radioSessionId = waveRadioSessionId ?: ynisonWaveSessionId
+        val bId = waveTrackBatchMap[current.id] ?: waveBatchId ?: ""
+        val albumId = current.albums.firstOrNull()?.id ?: 0
+        val trackIdWithAlbum = "${current.id}:$albumId"
+        val playedSec = ((playbackManager?.getLivePositionMs() ?: playbackManager?.positionMs ?: 0L).toDouble() / 1000.0).coerceAtLeast(0.0)
+        val durSec = if (current.durationMs > 0) current.durationMs.toDouble() / 1000.0 else playedSec
+        val startTs = trackStartTimestamps[current.id] ?: currentIsoUtcTimestamp()
+        val playId = trackPlayIds[current.id] ?: generatePlayUuid()
+
+        wavePastTracks.removeAll { it.id == current.id }
+        waveFutureTracks.removeAll { it.id == current.id }
+        val removedIdx = waveTracks.indexOfFirst { it.id == current.id }
+        if (removedIdx >= 0) {
+            waveTracks.removeAt(removedIdx)
+            if (removedIdx < waveCurrentIndex) {
+                waveCurrentIndex = (waveCurrentIndex - 1).coerceAtLeast(0)
+            }
+        }
+        waveFutureTracks.removeAll { isTrackDisliked(it.id) }
+        waveTracks.removeAll { isTrackDisliked(it.id) }
+
+        if (!radioSessionId.isNullOrBlank() && bId.isNotBlank()) {
+            scope.launch {
+                repository.sendPlayReport(
+                    trackId = current.id,
+                    albumId = albumId.toString(),
+                    radioSessionId = radioSessionId,
+                    batchId = bId,
+                    totalPlayedSeconds = playedSec,
+                    endPositionSeconds = playedSec,
+                    trackLengthSeconds = durSec,
+                    startTimestamp = startTs,
+                    changeReason = "skip",
+                    playId = playId
+                )
+                repository.sendRotorFeedback(
+                    radioSessionId = radioSessionId,
+                    batchId = bId,
+                    trackIdWithAlbum = trackIdWithAlbum,
+                    eventType = "dislike",
+                    totalPlayedSeconds = playedSec,
+                    trackLengthSeconds = durSec
+                )
+            }
+        }
+
+        if (waveFutureTracks.isNotEmpty()) {
+            val nextTrack = waveFutureTracks.removeAt(0)
+            playWaveTrackDirect(nextTrack, source = TrackPlaySource.NEXT)
+            return
+        }
+
+        val targetIndex = waveCurrentIndex.coerceIn(0, (waveTracks.size - 1).coerceAtLeast(0))
+        if (waveTracks.isNotEmpty() && targetIndex < waveTracks.size) {
+            playWaveTrack(targetIndex, source = TrackPlaySource.NEXT)
+            return
+        }
+
+        if (radioSessionId != null && getAccessToken().isNotBlank()) {
+            playbackManager?.setLoadingFlags(next = true, prev = false, play = false)
+            pendingWaveFeedbacks.add(
+                RotorFeedbackItem(
+                    batchId = bId,
+                    trackId = trackIdWithAlbum,
+                    eventType = "skip",
+                    totalPlayedSeconds = playedSec,
+                    trackLengthSeconds = null
+                )
+            )
+            loadNextWaveBatchAfterNaturalCompletion(current)
+        } else {
+            activeWaveTrack = null
+            onNoTrackRemaining()
         }
     }
 

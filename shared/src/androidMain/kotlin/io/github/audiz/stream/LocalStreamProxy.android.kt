@@ -5,7 +5,7 @@ import io.github.audiz.api.decryptAesCtrChunk
 import io.github.audiz.localFileExists
 import io.github.audiz.models.TrackStreamMeta
 import io.github.audiz.sanitizeKeepSpaces
-import io.github.audiz.saveTrackFile
+import io.github.audiz.saveTaggedAudioFileFromTemp
 import kotlinx.coroutines.*
 import java.io.File
 import java.io.FileOutputStream
@@ -19,6 +19,9 @@ actual object LocalStreamProxy {
     @Volatile private var getMusicStoragePathFunc: (() -> String)? = null
     @Volatile private var isRecordToDiskFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
+    @Volatile private var onStreamMetaCallback: ((trackId: String, codec: String, bitrate: Int?, totalSizeBytes: Long) -> Unit)? = null
+    @Volatile private var prepareTaggedAudioFunc: (suspend (trackId: String, title: String, artist: String, extension: String, rawAudioBytes: ByteArray) -> ByteArray)? = null
+    @Volatile private var prepareTagMetadataFunc: (suspend (trackId: String) -> AudioTagMetadata?)? = null
 
     private val proxyScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
@@ -28,12 +31,18 @@ actual object LocalStreamProxy {
         repository: MusicRepository,
         getMusicStoragePath: () -> String,
         isRecordToDisk: () -> Boolean,
-        onTrackSaved: ((trackId: String, filePath: String) -> Unit)?
+        onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
+        onStreamMeta: ((trackId: String, codec: String, bitrate: Int?, totalSizeBytes: Long) -> Unit)?,
+        prepareTaggedAudio: (suspend (trackId: String, title: String, artist: String, extension: String, rawAudioBytes: ByteArray) -> ByteArray)?,
+        prepareTagMetadata: (suspend (trackId: String) -> AudioTagMetadata?)?
     ) {
         this.repository = repository
         this.getMusicStoragePathFunc = getMusicStoragePath
         this.isRecordToDiskFunc = isRecordToDisk
         this.onTrackSavedCallback = onTrackSaved
+        this.onStreamMetaCallback = onStreamMeta
+        this.prepareTaggedAudioFunc = prepareTaggedAudio
+        this.prepareTagMetadataFunc = prepareTagMetadata
         this.isStarted = true
         println("⚡ [StreamProxy] Android LocalStreamProxy активирован (MediaDataSource)")
     }
@@ -41,6 +50,8 @@ actual object LocalStreamProxy {
     actual fun stop() {
         isStarted = false
         repository = null
+        prepareTaggedAudioFunc = null
+        prepareTagMetadataFunc = null
         activeDownloadJobs.values.forEach { it.cancel() }
         activeDownloadJobs.clear()
         activeDataSources.values.forEach { it.close() }
@@ -87,6 +98,7 @@ actual object LocalStreamProxy {
             trackId = trackId,
             quality = quality,
             onMetaLoaded = { meta ->
+                onStreamMetaCallback?.invoke(trackId, meta.codec, meta.bitrate, meta.totalSizeBytes)
                 if (isRecordToDiskFunc?.invoke() == true) {
                     triggerBackgroundSave(meta, trackId, quality, title, artist)
                 }
@@ -133,7 +145,8 @@ actual object LocalStreamProxy {
                     "$cleanTitle.$ext"
                 })
 
-                val finalPath = "$basePath/${sanitizeKeepSpaces(cleanArtist)}/$fullFileName"
+                val folderArtist = sanitizeKeepSpaces(cleanArtist.ifBlank { "Unknown Artist" })
+                val finalPath = "$basePath/$folderArtist/$fullFileName"
                 if (localFileExists(finalPath)) {
                     println("⚡ [StreamProxy Android] Трек уже сохранен на диске: $finalPath")
                     onTrackSavedCallback?.invoke(trackId, finalPath)
@@ -151,26 +164,46 @@ actual object LocalStreamProxy {
                 }
                 tempFile.deleteOnExit()
 
-                val chunkSize = 512 * 1024L
-                var pos = 0L
+                try {
+                    val chunkSize = 512 * 1024L
+                    var pos = 0L
 
-                FileOutputStream(tempFile).use { fos ->
-                    while (pos < totalSize && isActive) {
-                        val end = minOf(pos + chunkSize - 1L, totalSize - 1L)
-                        val enc = repo.fetchEncryptedRange(meta.directUrl, pos, end)
-                        val dec = decryptAesCtrChunk(enc, meta.aesKey, pos)
-                        fos.write(dec)
-                        pos = end + 1L
+                    FileOutputStream(tempFile).buffered(128 * 1024).use { fos ->
+                        while (pos < totalSize && isActive) {
+                            val end = minOf(pos + chunkSize - 1L, totalSize - 1L)
+                            val enc = repo.fetchEncryptedRange(meta.directUrl, pos, end)
+                            val dec = decryptAesCtrChunk(enc, meta.aesKey, pos)
+                            fos.write(dec)
+                            pos = end + 1L
+                        }
                     }
-                }
 
-                if (isActive && tempFile.length() == totalSize) {
-                    val bytes = tempFile.readBytes()
-                    saveTrackFile(basePath, cleanArtist, fullFileName, bytes)
-                    println("⚡ [StreamProxy Android] Трек успешно сохранен на диск в фоне: $finalPath")
-                    onTrackSavedCallback?.invoke(trackId, finalPath)
+                    if (isActive && tempFile.length() == totalSize) {
+                        val tagMeta = try {
+                            prepareTagMetadataFunc?.invoke(trackId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            println("⚡ [StreamProxy Android] Ошибка получения метаданных тегов: ${e.message}")
+                            null
+                        }
+                        val savedPath = saveTaggedAudioFileFromTemp(
+                            tempFile = tempFile,
+                            basePath = basePath,
+                            artist = cleanArtist,
+                            fileName = fullFileName,
+                            extension = ext,
+                            title = cleanTitle,
+                            album = tagMeta?.album,
+                            year = tagMeta?.year,
+                            coverBytes = tagMeta?.coverBytes
+                        )
+                        println("⚡ [StreamProxy Android] Трек успешно сохранен на диск в фоне: $savedPath")
+                        onTrackSavedCallback?.invoke(trackId, savedPath)
+                    }
+                } finally {
+                    tempFile.delete()
                 }
-                tempFile.delete()
             } catch (_: CancellationException) {
             } catch (e: Exception) {
                 println("⚡ [StreamProxy Android] Ошибка фонового сохранения трека: ${e.message}")

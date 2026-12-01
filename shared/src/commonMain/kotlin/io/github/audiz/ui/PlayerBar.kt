@@ -9,6 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Lyrics
+import io.github.audiz.models.TrackLyrics
+import io.github.audiz.models.TrackOrigin
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,13 +30,18 @@ import androidx.compose.ui.unit.dp
 data class PlayerBarState(
     val trackTitle: String = "Выберите трек",
     val artistName: String = "",
+    val trackId: String? = null,
+    val artistIds: List<Long> = emptyList(),
     val isPlaying: Boolean = false,
     val isPaused: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bitrate: Int? = null,
+    val audioFormat: String? = null,
     val volume: Float = 1f,
     val isShuffle: Boolean = false,
+    val repeatMode: RepeatMode3 = RepeatMode3.OFF,
+    val trackOrigin: TrackOrigin = TrackOrigin.YANDEX_ONLINE,
     val isNextLoading: Boolean = false,
     val isPrevLoading: Boolean = false,
     val isPlayLoading: Boolean = false,
@@ -49,10 +57,20 @@ data class PlayerBarState(
     val hasTrackCandidate: Boolean = false,
     val isWave: Boolean = false,
     val waveTitle: String? = null,
+    val playlistTitle: String? = null,
     val coverUri: String? = null,
     val isMobile: Boolean = false,
     val isQueueOpen: Boolean = false,
     val isDownloadedOrLocal: Boolean = false,
+    val designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
+    val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
+    val isLyricsVisible: Boolean = false,
+    val lyrics: TrackLyrics? = null,
+    val isLyricsLoading: Boolean = false,
+    val lyricsError: String? = null,
+    val isSleepTimerActive: Boolean = false,
+    val sleepTimerRemainingSeconds: Long = 0L,
+    val sleepTimerWaitingForTrackEnd: Boolean = false,
 )
 
 /**
@@ -64,8 +82,10 @@ data class PlayerBarActions(
     val onStop: () -> Unit = {},
     val onSeek: (Long) -> Unit = {},
     val onToggleShuffle: (() -> Unit)? = null,
+    val onToggleRepeat: (() -> Unit)? = null,
     val onNext: (() -> Unit)? = null,
     val onPrev: (() -> Unit)? = null,
+    val onSwipePrev: (() -> Unit)? = null,
     val onConfigClick: (() -> Unit)? = null,
     val onToggleRecordToDisk: (() -> Unit)? = null,
     val onShareTrack: (() -> Unit)? = null,
@@ -74,10 +94,19 @@ data class PlayerBarActions(
     val onToggleDislike: (() -> Unit)? = null,
     val onOpenEqualizer: (() -> Unit)? = null,
     val onOpenQueue: (() -> Unit)? = null,
+    val onToggleLyrics: (() -> Unit)? = null,
+    val onRetryLyrics: (() -> Unit)? = null,
+    val onOpenSleepTimer: (() -> Unit)? = null,
+    val livePositionProvider: (() -> Long)? = null,
+    val positionStateProvider: (() -> Long)? = null,
     val onExpandMobilePlayer: (() -> Unit)? = null,
     val onDragExpandMobilePlayer: ((Float) -> Unit)? = null,
     val onDragExpandEnd: (() -> Unit)? = null,
+    val onDragExpandEndWithVelocity: ((Float) -> Unit)? = null,
     val onResetWave: (() -> Unit)? = null,
+    val onOpenWaveThemes: (() -> Unit)? = null,
+    val onOpenArtist: (() -> Unit)? = null,
+    val onOpenAlbum: (() -> Unit)? = null,
 )
 
 /**
@@ -89,14 +118,20 @@ data class PlayerBarActions(
 fun PlayerBar(
     state: PlayerBarState,
     actions: PlayerBarActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    morphProgress: Float = 0f,
+    morphProgressProvider: (() -> Float)? = null,
+    collapsedTravelPx: Float = 0f
 ) {
     if (state.isMobile) {
-        MobileMiniPlayerBar(
+        LiquidGlassMiniPlayerBar(
             state = state,
             actions = actions,
             onExpand = { actions.onExpandMobilePlayer?.invoke() },
-            modifier = modifier
+            modifier = modifier,
+            morphProgress = morphProgress,
+            morphProgressProvider = morphProgressProvider,
+            collapsedTravelPx = collapsedTravelPx
         )
     } else {
         DesktopPlayerBar(
@@ -119,15 +154,9 @@ fun DesktopPlayerBar(
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableStateOf(0f) }
     val displayPosition = if (isDragging && state.durationMs > 0) (dragProgress * state.durationMs).toLong() else state.currentPositionMs
-    val coverBitmap = rememberCoverBitmap(state.coverUri, 120)
+    val coverBitmap = rememberCoverBitmap(state.coverUri, 200)
 
-    ElevatedCard(
-        modifier = modifier.fillMaxWidth(),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 8.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp)
-        )
-    ) {
+    val barContent: @Composable () -> Unit = {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val containerWidth = maxWidth
             val horizontalPadding = if (containerWidth < 240.dp) 4.dp else 16.dp
@@ -182,6 +211,20 @@ fun DesktopPlayerBar(
                                 text = fullTitle,
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Normal),
                                 modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        val aiStatus = io.github.audiz.ai.rememberTrackAiStatus(state.trackId, state.artistIds)
+                        if (aiStatus.hasAny) {
+                            AiContentBadge(
+                                description = if (aiStatus.isAiTrack && aiStatus.isAiArtist) {
+                                    "ИИ-трек и ИИ-исполнитель (Slopless)"
+                                } else if (aiStatus.isAiTrack) {
+                                    "Трек создан с помощью ИИ (Slopless)"
+                                } else {
+                                    "ИИ-исполнитель (Slopless)"
+                                },
+                                compact = true
                             )
                         }
                     }
@@ -241,6 +284,38 @@ fun DesktopPlayerBar(
                                     )
                                 }
                             }
+
+                            if (actions.onToggleLyrics != null) {
+                                IconButton(
+                                    onClick = { actions.onToggleLyrics.invoke() },
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.isLyricsVisible) Icons.Filled.Lyrics else Icons.Outlined.Lyrics,
+                                        contentDescription = if (state.isLyricsVisible) "Скрыть текст песни" else "Текст песни",
+                                        tint = if (state.isLyricsVisible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            if (actions.onOpenSleepTimer != null) {
+                                IconButton(
+                                    onClick = { actions.onOpenSleepTimer.invoke() },
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Bedtime,
+                                        contentDescription = "Таймер сна",
+                                        tint = if (state.isSleepTimerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
 
                         // Справа: кнопка поделиться + кнопка сохранения на диск (слева от качества) + качество воспроизведения
@@ -276,8 +351,12 @@ fun DesktopPlayerBar(
                                 )
                             }
 
-                            if (state.bitrate != null && state.bitrate > 0) {
-                                QualityChip(bitrateKbps = state.bitrate, size = 28.dp)
+                            if ((state.bitrate != null && state.bitrate > 0) || !state.audioFormat.isNullOrBlank()) {
+                                QualityChip(
+                                    bitrateKbps = state.bitrate ?: 0,
+                                    audioFormat = state.audioFormat,
+                                    size = 28.dp
+                                )
                             }
                         }
                     }
@@ -313,7 +392,7 @@ fun DesktopPlayerBar(
                     Spacer(modifier = Modifier.height(4.dp))
                 }
 
-                // 🔘 4. Нижняя строка: Кнопка дизлайка (слева), Кнопки управления (по центру), Громкость / Лайк (в правом углу)
+                // 🔘 4. Нижняя строка: Повтор (слева при наличии), Кнопки управления (по центру), Громкость (в правом углу)
                 val centerSpacing = if (containerWidth < 360.dp) 3.dp else 6.dp
                 val standardButtonSize = if (containerWidth < 240.dp) 28.dp else 36.dp
                 val showSideControls = containerWidth >= 460.dp
@@ -323,28 +402,30 @@ fun DesktopPlayerBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (showSideControls) Arrangement.SpaceBetween else Arrangement.Center
                 ) {
-                    // Слева: Кнопка дизлайка
+                    // Слева: симметричный слот с кнопкой повтора (скрыта в Моей Волне)
                     if (showSideControls) {
-                        Row(
+                        Box(
                             modifier = Modifier.weight(1f, fill = false),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            DislikeButton(
-                                isDisliked = state.isDisliked,
-                                isDownloadedOrLocal = state.isDownloadedOrLocal,
-                                size = standardButtonSize,
-                                onClick = { actions.onToggleDislike?.invoke() }
-                            )
+                            if (!state.isWave && actions.onToggleRepeat != null) {
+                                RepeatButton(
+                                    mode = state.repeatMode,
+                                    size = standardButtonSize,
+                                    onClick = { actions.onToggleRepeat.invoke() }
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.size(standardButtonSize))
+                            }
                         }
                     }
 
-                    // По центру: Кнопки управления (Shuffle, Prev, Play/Pause, Next, Settings, Лайк на Desktop)
+                    // По центру: Кнопки управления (Shuffle, Repeat на узких экранах, Prev, Play/Pause, Next, Settings, Dislike, Like)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(centerSpacing)
                     ) {
-                        if (containerWidth >= 300.dp) {
+                        if (!state.isWave && containerWidth >= 300.dp) {
                             GhostIconButton(
                                 icon = Icons.Filled.Shuffle,
                                 contentDescription = "Shuffle",
@@ -352,6 +433,13 @@ fun DesktopPlayerBar(
                                 contentColor = if (state.isShuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 onClick = { actions.onToggleShuffle?.invoke() }
                             )
+                            if (!showSideControls && actions.onToggleRepeat != null && containerWidth >= 340.dp) {
+                                RepeatButton(
+                                    mode = state.repeatMode,
+                                    size = standardButtonSize,
+                                    onClick = { actions.onToggleRepeat.invoke() }
+                                )
+                            }
                         }
 
                         if (containerWidth >= 180.dp) {
@@ -395,6 +483,13 @@ fun DesktopPlayerBar(
                         }
 
                         if (containerWidth >= 380.dp) {
+                            if (state.trackOrigin != TrackOrigin.LOCAL_FILE) {
+                                DislikeButton(
+                                    isDisliked = state.isDisliked,
+                                    size = standardButtonSize,
+                                    onClick = { actions.onToggleDislike?.invoke() }
+                                )
+                            }
                             FavoriteButton(
                                 isFavorite = state.isFavorite,
                                 size = standardButtonSize,
@@ -419,6 +514,15 @@ fun DesktopPlayerBar(
                 }
             }
         }
+    }
+
+    GlassBox(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        style = GlassStyle.FLOATING_ISLAND,
+        useHaze = true
+    ) {
+        barContent()
     }
 }
 

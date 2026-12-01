@@ -18,7 +18,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application
-
+            android:name="io.github.audiz.android.YamSyncApplication"
+            android:largeHeap="true"
             android:allowBackup="true"
             android:label="YamSync"
             android:icon="@mipmap/ic_launcher"
@@ -26,6 +27,8 @@
             android:supportsRtl="true"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:requestLegacyExternalStorage="true"
+            android:enableOnBackInvokedCallback="true"
+            tools:targetApi="33"
             android:usesCleartextTraffic="true">
 
         <activity
@@ -66,10 +69,37 @@
                     android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Поддержка Android Auto (Media) -->
+        <meta-data
+                android:name="com.google.android.gms.car.application"
+                android:resource="@xml/automotive_app_desc" />
+
+        <!-- ContentProvider для раздачи обложек треков и иконок категорий Android Auto -->
+        <provider
+                android:name="io.github.audiz.auto.AutoArtworkContentProvider"
+                android:authorities="${applicationId}.autoartwork"
+                android:exported="true"
+                android:grantUriPermissions="true" />
+
         <service
                 android:name="io.github.audiz.MediaPlaybackService"
                 android:foregroundServiceType="mediaPlayback"
-                android:exported="false" />
+                android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <!-- Аппаратные / Bluetooth медиа-кнопки -->
+        <receiver
+                android:name="androidx.media3.session.MediaButtonReceiver"
+                android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>

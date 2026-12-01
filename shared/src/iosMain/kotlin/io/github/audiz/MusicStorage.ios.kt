@@ -14,11 +14,36 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import platform.AVFoundation.*
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.*
 import platform.posix.memcpy
+
+private val yandexIndexLock = NSLock()
+private val yandexIndexCache = mutableMapOf<String, Map<String, String>>()
+
+private fun normalizeIndexBase(basePath: String): String =
+    basePath.trim().replace('\\', '/')
+
+private fun normalizeIndexPath(path: String): String =
+    path.trim().removePrefix("local:").removePrefix("file://").removePrefix("file:").replace('\\', '/')
+
+private fun lookupYandexTrackId(index: Map<String, String>, path: String): String? {
+    if (index.isEmpty() || path.isBlank()) return null
+    val norm = normalizeIndexPath(path)
+    index[norm]?.let { return it }
+    val fileName = norm.substringAfterLast('/').lowercase()
+    if (fileName.isNotBlank()) {
+        index.entries.firstOrNull { (k, _) ->
+            k.substringAfterLast('/').lowercase() == fileName
+        }?.let { return it.value }
+    }
+    return null
+}
 
 private const val STORAGE_PATH_KEY = "music_storage_path"
 
@@ -34,6 +59,8 @@ actual fun getDefaultMusicDir(): String {
     val docs = paths.firstOrNull() as? String ?: ""
     return if (docs.isNotEmpty()) "$docs/Music" else docs
 }
+
+internal actual fun getAppPrivateCacheDir(): String? = null
 
 actual fun saveMusicStoragePath(path: String) {
     NSUserDefaults.standardUserDefaults.setObject(path, forKey = STORAGE_PATH_KEY)
@@ -126,6 +153,137 @@ actual fun openTrackFileWriter(basePath: String, artist: String, fileName: Strin
         override fun abort() {
             platform.posix.fclose(file)
             platform.posix.remove(filePath)
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual fun createStreamedAudioBuffer(extension: String): StreamedAudioBuffer {
+    val safeExt = extension.lowercase().trimStart('.').ifBlank { "tmp" }
+    val tempDir = NSTemporaryDirectory()
+    val tempPath = "${tempDir}yam_stream_${kotlin.random.Random.nextLong().toString().replace('-', '_')}.$safeExt"
+    val file = platform.posix.fopen(tempPath, "wb") ?: error("Не удалось открыть временный файл: $tempPath")
+    var written = 0L
+    var closed = false
+
+    fun closeFile() {
+        if (!closed) {
+            closed = true
+            platform.posix.fclose(file)
+        }
+    }
+
+    fun readTempBytes(): ByteArray {
+        val data = NSData.dataWithContentsOfFile(tempPath) ?: return ByteArray(0)
+        val size = data.length.toInt()
+        if (size <= 0) return ByteArray(0)
+        val result = ByteArray(size)
+        result.usePinned { pinned ->
+            memcpy(pinned.addressOf(0), data.bytes, data.length)
+        }
+        return result
+    }
+
+    return object : StreamedAudioBuffer {
+        override fun write(buffer: ByteArray, length: Int) {
+            if (length <= 0) return
+            val count = buffer.usePinned { pinned ->
+                platform.posix.fwrite(pinned.addressOf(0), 1u, length.toULong(), file)
+            }
+            if (count != length.toULong()) error("Ошибка записи временного файла: $tempPath")
+            written += length
+        }
+
+        override fun bytesWritten(): Long = written
+
+        override fun commitToTrackFile(
+            basePath: String,
+            artist: String,
+            fileName: String,
+            extension: String,
+            title: String?,
+            album: String?,
+            year: String?,
+            coverBytes: ByteArray?
+        ): String {
+            return try {
+                closeFile()
+                val raw = readTempBytes()
+                val tagged = io.github.audiz.util.AudioMetadataTagger.embedMetadata(
+                    audioBytes = raw,
+                    extension = extension,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    year = year,
+                    coverBytes = coverBytes
+                )
+                saveTrackFile(basePath, artist, fileName, tagged)
+                val cleanArtist = sanitizeDirName(artist.ifBlank { "Unknown Artist" })
+                "$basePath/$cleanArtist/${sanitizeKeepSpaces(fileName)}"
+            } finally {
+                platform.posix.remove(tempPath)
+            }
+        }
+
+        override fun commitToFolder(
+            targetDir: String,
+            fileName: String,
+            extension: String,
+            title: String?,
+            artist: String?,
+            album: String?,
+            year: String?,
+            coverBytes: ByteArray?
+        ): String? {
+            return try {
+                closeFile()
+                val raw = readTempBytes()
+                val tagged = io.github.audiz.util.AudioMetadataTagger.embedMetadata(
+                    audioBytes = raw,
+                    extension = extension,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    year = year,
+                    coverBytes = coverBytes
+                )
+                saveTrackToFolder(targetDir, fileName, tagged)
+            } finally {
+                platform.posix.remove(tempPath)
+            }
+        }
+
+        override fun commitToDirectPath(
+            destFilePath: String,
+            extension: String,
+            title: String?,
+            artist: String?,
+            album: String?,
+            year: String?,
+            coverBytes: ByteArray?
+        ): String? {
+            return try {
+                closeFile()
+                val raw = readTempBytes()
+                val tagged = io.github.audiz.util.AudioMetadataTagger.embedMetadata(
+                    audioBytes = raw,
+                    extension = extension,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    year = year,
+                    coverBytes = coverBytes
+                )
+                saveFileToDirectPath(destFilePath, tagged)
+            } finally {
+                platform.posix.remove(tempPath)
+            }
+        }
+
+        override fun abort() {
+            closeFile()
+            platform.posix.remove(tempPath)
         }
     }
 }
@@ -304,6 +462,7 @@ actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
     val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_", "-")
 
     try {
+        val yandexIndex = loadYandexTrackIndex(basePath)
         val subpaths = fileManager.subpathsOfDirectoryAtPath(basePath, error = null) as? List<String> ?: emptyList()
         for (relPath in subpaths) {
             val ext = relPath.substringAfterLast('.', "").lowercase()
@@ -358,6 +517,8 @@ actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
                 0L
             }
 
+            val resolvedYandexId = lookupYandexTrackId(yandexIndex, fullPath)
+
             foundTracks.add(
                 FullTrackInfo(
                     id = "local:$fullPath",
@@ -367,7 +528,8 @@ actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
                     durationMs = durationMs,
                     artists = listOf(FullArtistInfo(id = 0L, name = artist)),
                     albums = listOf(FullAlbumInfo(id = 0L, title = albumQuality)),
-                    coverUri = "local:$fullPath"
+                    coverUri = "local:$fullPath",
+                    yandexTrackId = resolvedYandexId
                 )
             )
         }
@@ -394,6 +556,39 @@ actual fun scanDownloadedTracks(basePath: String): List<FullTrackInfo> {
             { it.title.lowercase() }
         )
     )
+}
+
+private val iosFolderScanCache = mutableMapOf<String, List<FullTrackInfo>>()
+private val iosFolderVerifiedVersions = mutableMapOf<String, Long>()
+
+private fun iosFolderCacheKey(folderPath: String): String {
+    val norm = folderPath.trim().trimEnd('/')
+    return "_folder_scan_${norm.hashCode().toUInt().toString(16)}"
+}
+
+actual fun loadFolderScanCache(cacheBasePath: String, folderPath: String): List<FullTrackInfo> {
+    val norm = folderPath.trim().trimEnd('/')
+    iosFolderScanCache[norm]?.let { return it }
+    if (cacheBasePath.isBlank()) return emptyList()
+    val cached = loadPlaylistTracksCache(cacheBasePath, iosFolderCacheKey(norm))
+    if (cached.isNotEmpty()) {
+        iosFolderScanCache[norm] = cached
+    }
+    return cached
+}
+
+actual fun saveFolderScanCache(cacheBasePath: String, folderPath: String, tracks: List<FullTrackInfo>) {
+    val norm = folderPath.trim().trimEnd('/')
+    iosFolderScanCache[norm] = tracks
+    iosFolderVerifiedVersions[norm] = io.github.audiz.player.LocalTrackResolver.globalCacheVersion
+    if (cacheBasePath.isNotBlank() && tracks.isNotEmpty()) {
+        savePlaylistTracksCache(cacheBasePath, iosFolderCacheKey(norm), tracks)
+    }
+}
+
+actual fun isFolderScanRecentlyVerified(folderPath: String): Boolean {
+    val norm = folderPath.trim().trimEnd('/')
+    return iosFolderVerifiedVersions[norm] == io.github.audiz.player.LocalTrackResolver.globalCacheVersion
 }
 
 @OptIn(BetaInteropApi::class)
@@ -678,6 +873,8 @@ actual fun getTracksFromLocalPaths(paths: List<String>): List<FullTrackInfo> {
     val foundTracks = mutableListOf<FullTrackInfo>()
     val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_", "-")
     var cachedNameIndex: Map<String, String>? = null
+    val baseMusicForIndex = loadMusicStoragePath()?.takeIf { fileManager.fileExistsAtPath(it) } ?: getDefaultMusicDir()
+    val yandexIndex = if (baseMusicForIndex.isNotBlank()) loadYandexTrackIndex(baseMusicForIndex) else emptyMap()
 
     for (rawPath in paths) {
         var fullPath = resolveIosLocalPath(rawPath)
@@ -738,6 +935,7 @@ actual fun getTracksFromLocalPaths(paths: List<String>): List<FullTrackInfo> {
         } catch (_: Throwable) {
             0L
         }
+        val resolvedYandexId = lookupYandexTrackId(yandexIndex, fullPath)
         foundTracks.add(
             FullTrackInfo(
                 id = "local:$fullPath",
@@ -747,7 +945,8 @@ actual fun getTracksFromLocalPaths(paths: List<String>): List<FullTrackInfo> {
                 durationMs = durationMs,
                 artists = listOf(FullArtistInfo(id = 0L, name = artist)),
                 albums = listOf(FullAlbumInfo(id = 0L, title = albumQuality, year = null)),
-                coverUri = "local:$fullPath"
+                coverUri = "local:$fullPath",
+                yandexTrackId = resolvedYandexId
             )
         )
     }
@@ -766,13 +965,23 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
         if (!cleanLocal.isNullOrBlank()) {
             val resolved = resolveIosLocalPath(cleanLocal)
             if (fileManager.fileExistsAtPath(resolved)) {
-                return fileManager.removeItemAtPath(resolved, error = null)
+                val deleted = fileManager.removeItemAtPath(resolved, error = null)
+                if (deleted) {
+                    if (basePath.isNotBlank()) unregisterYandexTrackFile(basePath, resolved)
+                    io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+                }
+                return deleted
             }
             if (basePath.isNotBlank()) {
                 val relPath = "$basePath/$cleanLocal"
                 val resolvedRel = resolveIosLocalPath(relPath)
                 if (fileManager.fileExistsAtPath(resolvedRel)) {
-                    return fileManager.removeItemAtPath(resolvedRel, error = null)
+                    val deleted = fileManager.removeItemAtPath(resolvedRel, error = null)
+                    if (deleted) {
+                        unregisterYandexTrackFile(basePath, resolvedRel)
+                        io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+                    }
+                    return deleted
                 }
             }
         }
@@ -798,7 +1007,11 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
                         if (remaining.isNullOrEmpty()) {
                             fileManager.removeItemAtPath(artistDir, error = null)
                         }
-                        if (deleted) return true
+                        if (deleted) {
+                            unregisterYandexTrackFile(basePath, target)
+                            io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+                            return true
+                        }
                     }
                 }
             }
@@ -841,6 +1054,14 @@ actual fun clearAllDownloadedMusic(basePath: String): Int {
         }
         fileManager.removeItemAtPath(dir, error = null)
     }
+    yandexIndexLock.lock()
+    try {
+        fileManager.removeItemAtPath("$basePath/playlists_cache/_yandex_track_index.json", error = null)
+        yandexIndexCache.remove(normalizeIndexBase(basePath))
+    } finally {
+        yandexIndexLock.unlock()
+    }
+    io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
     return count
 }
 
@@ -1006,6 +1227,174 @@ actual fun getLocalCoverArtUrl(pathOrUri: String): String? {
         }
     }
     return "file://$cleanPath"
+}
+
+@OptIn(BetaInteropApi::class)
+actual fun registerYandexTrackFile(basePath: String, filePath: String, yandexTrackId: String) {
+    if (basePath.isBlank() || filePath.isBlank() || yandexTrackId.isBlank()) return
+    val cleanId = yandexTrackId.trim().removePrefix("local:").substringBefore(":")
+    if (cleanId.isBlank()) return
+    val normPath = normalizeIndexPath(filePath)
+    val normBase = normalizeIndexBase(basePath)
+    yandexIndexLock.lock()
+    try {
+        val cacheDir = "$basePath/playlists_cache"
+        val fileManager = NSFileManager.defaultManager
+        if (!fileManager.fileExistsAtPath(cacheDir)) {
+            fileManager.createDirectoryAtPath(cacheDir, withIntermediateDirectories = true, attributes = null, error = null)
+        }
+        val current = loadYandexTrackIndex(basePath).toMutableMap()
+        current[normPath] = cleanId
+        val jsonStr = playlistJson.encodeToString(
+            MapSerializer(String.serializer(), String.serializer()),
+            current
+        )
+        (jsonStr as NSString).writeToFile(
+            "$cacheDir/_yandex_track_index.json",
+            atomically = true,
+            encoding = NSUTF8StringEncoding,
+            error = null
+        )
+        yandexIndexCache[normBase] = current
+    } catch (e: Throwable) {
+        println("iOS Storage: Ошибка сохранения индекса Yandex треков: ${e.message}")
+    } finally {
+        yandexIndexLock.unlock()
+    }
+}
+
+@OptIn(BetaInteropApi::class)
+actual fun unregisterYandexTrackFile(basePath: String, filePath: String) {
+    if (basePath.isBlank() || filePath.isBlank()) return
+    val normPath = normalizeIndexPath(filePath)
+    val normBase = normalizeIndexBase(basePath)
+    val targetName = normPath.substringAfterLast('/').lowercase()
+    yandexIndexLock.lock()
+    try {
+        val filePathIndex = "$basePath/playlists_cache/_yandex_track_index.json"
+        val fileManager = NSFileManager.defaultManager
+        if (!fileManager.fileExistsAtPath(filePathIndex)) {
+            yandexIndexCache.remove(normBase)
+            return
+        }
+        val current = loadYandexTrackIndex(basePath).toMutableMap()
+        var changed = current.remove(normPath) != null
+        if (!changed && targetName.isNotBlank()) {
+            val keysToRemove = current.keys.filter { it.substringAfterLast('/').lowercase() == targetName }
+            for (k in keysToRemove) {
+                current.remove(k)
+                changed = true
+            }
+        }
+        if (changed) {
+            val jsonStr = playlistJson.encodeToString(
+                MapSerializer(String.serializer(), String.serializer()),
+                current
+            )
+            (jsonStr as NSString).writeToFile(
+                filePathIndex,
+                atomically = true,
+                encoding = NSUTF8StringEncoding,
+                error = null
+            )
+            yandexIndexCache[normBase] = current
+        }
+    } catch (e: Throwable) {
+        println("iOS Storage: Ошибка обновления индекса Yandex треков: ${e.message}")
+    } finally {
+        yandexIndexLock.unlock()
+    }
+}
+
+actual fun loadYandexTrackIndex(basePath: String): Map<String, String> {
+    if (basePath.isBlank()) return emptyMap()
+    val normBase = normalizeIndexBase(basePath)
+    yandexIndexLock.lock()
+    try {
+        yandexIndexCache[normBase]?.let { return it }
+        val filePath = "$basePath/playlists_cache/_yandex_track_index.json"
+        if (!NSFileManager.defaultManager.fileExistsAtPath(filePath)) {
+            yandexIndexCache[normBase] = emptyMap()
+            return emptyMap()
+        }
+        val nsStr = NSString.stringWithContentsOfFile(filePath, encoding = NSUTF8StringEncoding, error = null) ?: return emptyMap()
+        val map = playlistJson.decodeFromString(
+            MapSerializer(String.serializer(), String.serializer()),
+            nsStr
+        ).mapKeys { (k, _) -> normalizeIndexPath(k) }
+        yandexIndexCache[normBase] = map
+        return map
+    } catch (_: Throwable) {
+        return emptyMap()
+    } finally {
+        yandexIndexLock.unlock()
+    }
+}
+
+@OptIn(BetaInteropApi::class)
+actual fun saveLocalLikedPaths(basePath: String, paths: List<String>) {
+    if (basePath.isBlank()) return
+    try {
+        val dir = "$basePath/playlists"
+        val fileManager = NSFileManager.defaultManager
+        if (!fileManager.fileExistsAtPath(dir)) {
+            fileManager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
+        }
+        val normalized = paths.map { normalizeIndexPath(it) }.filter { it.isNotBlank() }.distinct()
+        val jsonStr = playlistJson.encodeToString(ListSerializer(String.serializer()), normalized)
+        (jsonStr as NSString).writeToFile("$dir/local_likes.json", atomically = true, encoding = NSUTF8StringEncoding, error = null)
+    } catch (e: Throwable) {
+        println("iOS Storage: Ошибка сохранения local_likes.json: ${e.message}")
+    }
+}
+
+actual fun loadLocalLikedPaths(basePath: String): List<String> {
+    if (basePath.isBlank()) return emptyList()
+    return try {
+        val filePath = "$basePath/playlists/local_likes.json"
+        if (!NSFileManager.defaultManager.fileExistsAtPath(filePath)) return emptyList()
+        val nsStr = NSString.stringWithContentsOfFile(filePath, encoding = NSUTF8StringEncoding, error = null) ?: return emptyList()
+        playlistJson.decodeFromString(ListSerializer(String.serializer()), nsStr)
+            .map { normalizeIndexPath(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+    } catch (_: Throwable) {
+        emptyList()
+    }
+}
+
+@OptIn(BetaInteropApi::class)
+actual fun saveDislikedTrackIdsCache(basePath: String, ids: List<String>) {
+    if (basePath.isBlank()) return
+    try {
+        val cacheDir = "$basePath/playlists_cache"
+        val fileManager = NSFileManager.defaultManager
+        if (!fileManager.fileExistsAtPath(cacheDir)) {
+            fileManager.createDirectoryAtPath(cacheDir, withIntermediateDirectories = true, attributes = null, error = null)
+        }
+        val clean = ids.map { it.trim().removePrefix("local:").substringBefore(":") }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val jsonStr = playlistJson.encodeToString(ListSerializer(String.serializer()), clean)
+        (jsonStr as NSString).writeToFile("$cacheDir/_dislikes_cache.json", atomically = true, encoding = NSUTF8StringEncoding, error = null)
+    } catch (e: Throwable) {
+        println("iOS Storage: Ошибка сохранения кеша дизлайков: ${e.message}")
+    }
+}
+
+actual fun loadDislikedTrackIdsCache(basePath: String): List<String> {
+    if (basePath.isBlank()) return emptyList()
+    return try {
+        val filePath = "$basePath/playlists_cache/_dislikes_cache.json"
+        if (!NSFileManager.defaultManager.fileExistsAtPath(filePath)) return emptyList()
+        val nsStr = NSString.stringWithContentsOfFile(filePath, encoding = NSUTF8StringEncoding, error = null) ?: return emptyList()
+        playlistJson.decodeFromString(ListSerializer(String.serializer()), nsStr)
+            .map { it.trim().removePrefix("local:").substringBefore(":") }
+            .filter { it.isNotBlank() }
+            .distinct()
+    } catch (_: Throwable) {
+        emptyList()
+    }
 }
 
 

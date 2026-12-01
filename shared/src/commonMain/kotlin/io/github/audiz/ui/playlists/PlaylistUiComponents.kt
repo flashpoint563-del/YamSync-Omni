@@ -39,7 +39,7 @@ internal fun PlaylistArtwork(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
-    val coverBitmap = rememberCoverBitmap(coverUri, size = 120)
+    val coverBitmap = rememberCoverBitmap(coverUri, size = 200)
 
     Box(
         modifier = modifier
@@ -165,8 +165,11 @@ internal fun PlaylistSourceBadge(
 ) {
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)),
+        color = Color.White.copy(alpha = 0.08f),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = Color.White.copy(alpha = 0.14f)
+        ),
         modifier = modifier.height(24.dp)
     ) {
         Row(
@@ -220,7 +223,7 @@ internal fun PlaylistMoreMenu(
             )
         }
 
-        DropdownMenu(
+        io.github.audiz.ui.AppDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
@@ -251,7 +254,7 @@ internal fun PlaylistMoreMenu(
             }
 
             if (onDelete != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                io.github.audiz.ui.GlassDivider()
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -337,7 +340,7 @@ internal fun PlaylistPlayButton(
 }
 
 /**
- * 🎴 Единый контейнер карточки плейлиста: мягкая подложка + изумрудная полоска слева + тонкая рамка.
+ * 🎴 Единый контейнер карточки плейлиста: мягкая стеклянная подложка + полоска акцента + тонкая рамка.
  */
 @Composable
 internal fun PlaylistCardSurface(
@@ -348,11 +351,11 @@ internal fun PlaylistCardSurface(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.065f),
         border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+            width = 0.75.dp,
+            color = Color.White.copy(alpha = 0.13f)
         )
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -360,7 +363,7 @@ internal fun PlaylistCardSurface(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(16.dp))
                 ) {
                     Box(
                         modifier = Modifier

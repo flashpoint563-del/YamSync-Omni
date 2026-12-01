@@ -61,10 +61,10 @@ internal fun PlaylistActionGroup(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(percent = 50),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = Color.White.copy(alpha = 0.08f),
         border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            width = 0.75.dp,
+            color = Color.White.copy(alpha = 0.14f)
         )
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

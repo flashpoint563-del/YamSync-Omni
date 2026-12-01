@@ -332,6 +332,8 @@ actual class AudioPlayer actual constructor() {
                 prepareTimeoutJob?.cancel()
                 prepareTimeoutJob = null
                 mediaDataSource?.close()
+                if (exoPlayer === player) exoPlayer = null
+                if (fadingExoPlayer === player) fadingExoPlayer = null
                 if (sessionId == currentSessionId) {
                     try { player.release() } catch (_: Exception) {}
                     onErrorListener?.invoke("Ошибка воспроизведения аудио: ${error.message}")
@@ -359,6 +361,8 @@ actual class AudioPlayer actual constructor() {
             player.prepare()
         } catch (e: Exception) {
             mediaDataSource?.close()
+            if (exoPlayer === player) exoPlayer = null
+            if (fadingExoPlayer === player) fadingExoPlayer = null
             if (sessionId == currentSessionId) {
                 onErrorListener?.invoke("Ошибка старта: ${e.message}")
             }
@@ -369,6 +373,8 @@ actual class AudioPlayer actual constructor() {
             if (sessionId == currentSessionId && !started) {
                 AppLogger.e("AudioPlayerAndroid", "Таймаут буферизации для сессии $sessionId")
                 mediaDataSource?.close()
+                if (exoPlayer === player) exoPlayer = null
+                if (fadingExoPlayer === player) fadingExoPlayer = null
                 try { player.release() } catch (_: Exception) {}
                 onErrorListener?.invoke("Таймаут буферизации аудиопотока")
             }

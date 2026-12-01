@@ -1,5 +1,6 @@
 package io.github.audiz.ui.playlists
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
@@ -57,12 +59,16 @@ internal fun LocalFolderBrowserView(
     }
 
     val listing = folderListing
+    val glassCardColor = Color.White.copy(alpha = 0.08f)
+    val glassSubColor = Color.White.copy(alpha = 0.07f)
+    val glassBorder = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f))
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Навигационная плашка / Хлебные крошки
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            color = glassCardColor,
+            border = glassBorder,
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
         ) {
             Row(
@@ -123,7 +129,7 @@ internal fun LocalFolderBrowserView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (hasCurrentTracks && hasSubfolders) {
-                            FilledTonalButton(
+                            io.github.audiz.ui.GlassPrimaryButton(
                                 onClick = {
                                     viewModel.playFolder(
                                         folderPath = currentPath,
@@ -133,9 +139,9 @@ internal fun LocalFolderBrowserView(
                                     )
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp).pointerHoverIcon(PointerIcon.Hand)
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 32.dp)
                             ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -145,7 +151,7 @@ internal fun LocalFolderBrowserView(
                                 )
                             }
 
-                            OutlinedButton(
+                            io.github.audiz.ui.GlassSecondaryButton(
                                 onClick = {
                                     viewModel.playFolder(
                                         folderPath = currentPath,
@@ -155,9 +161,9 @@ internal fun LocalFolderBrowserView(
                                     )
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp).pointerHoverIcon(PointerIcon.Hand)
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 32.dp)
                             ) {
                                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -167,7 +173,7 @@ internal fun LocalFolderBrowserView(
                                 )
                             }
                         } else if (hasCurrentTracks) {
-                            FilledTonalButton(
+                            io.github.audiz.ui.GlassPrimaryButton(
                                 onClick = {
                                     viewModel.playFolder(
                                         folderPath = currentPath,
@@ -177,9 +183,9 @@ internal fun LocalFolderBrowserView(
                                     )
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp).pointerHoverIcon(PointerIcon.Hand)
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 32.dp)
                             ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -189,7 +195,7 @@ internal fun LocalFolderBrowserView(
                                 )
                             }
                         } else if (hasSubfolders) {
-                            FilledTonalButton(
+                            io.github.audiz.ui.GlassPrimaryButton(
                                 onClick = {
                                     viewModel.playFolder(
                                         folderPath = currentPath,
@@ -199,9 +205,9 @@ internal fun LocalFolderBrowserView(
                                     )
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp).pointerHoverIcon(PointerIcon.Hand)
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 32.dp)
                             ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -259,9 +265,8 @@ internal fun LocalFolderBrowserView(
                     itemsIndexed(listing.subfolders, key = { index, sub -> "sub_${sub.path}_$index" }) { index, sub ->
                         Card(
                             shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                            ),
+                            colors = CardDefaults.cardColors(containerColor = glassSubColor),
+                            border = glassBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { currentPath = sub.path }
@@ -351,10 +356,9 @@ internal fun LocalFolderBrowserView(
 
                     itemsIndexed(listing.tracks, key = { index, track -> "trk_${track.id}_$index" }) { index, track ->
                         Card(
-                            shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = glassSubColor),
+                            border = glassBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {

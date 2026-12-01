@@ -24,6 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.audiz.sync.YamSyncConnectionState
 import io.github.audiz.sync.YamSyncManager
+import io.github.audiz.ui.AppDesignStyle
+import io.github.audiz.ui.AppDropdownMenu
+import io.github.audiz.ui.LiquidGlassVariant
+import io.github.audiz.ui.LocalAppDesignStyle
+import io.github.audiz.ui.isAppThemeDark
+import io.github.audiz.ui.liquidGlassOpticalSurface
 
 /**
  * 🟢 Компактный статус-индикатор активного соединения YamSync в панели навигации
@@ -69,43 +75,44 @@ fun YamSyncPill(
         is YamSyncConnectionState.Disconnected -> Triple(Color.Gray, "", Icons.Default.Wifi)
     }
 
+    val isDarkTheme = isAppThemeDark()
+    val pillTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+
     Box(modifier = modifier) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-            tonalElevation = 2.dp,
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
+                .heightIn(min = 36.dp)
+                .liquidGlassOpticalSurface(
+                    cornerRadius = 16.dp,
+                    variant = LiquidGlassVariant.OPTICAL_GLASS,
+                    isDarkTheme = isDarkTheme
+                )
                 .clickable { isMenuOpen = true }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
-                // Пульсирующая / яркая цветная точка статуса
                 Box(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
                         .background(badgeColor)
                 )
-
-                // Пиктограмма устройства
                 Icon(
                     imageVector = deviceIcon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = pillTextColor,
                     modifier = Modifier.size(16.dp)
                 )
-
-                // Имя устройства (на широких экранах или при наличии места)
                 if (!isCompact && statusText.isNotBlank()) {
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = pillTextColor
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -114,7 +121,7 @@ fun YamSyncPill(
             }
         }
 
-        DropdownMenu(
+        AppDropdownMenu(
             expanded = isMenuOpen,
             onDismissRequest = { isMenuOpen = false }
         ) {

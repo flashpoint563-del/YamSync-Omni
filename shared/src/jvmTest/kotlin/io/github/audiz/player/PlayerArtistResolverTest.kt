@@ -1,8 +1,13 @@
 package io.github.audiz.player
 
+import io.github.audiz.models.AlbumInfo
 import io.github.audiz.models.ArtistInfo
+import io.github.audiz.models.FullAlbumInfo
 import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.TrackArtistInfo
+import io.github.audiz.models.TrackInfo
+import io.github.audiz.models.TypedResult
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,5 +65,88 @@ class PlayerArtistResolverTest {
             listOf(ArtistInfo("111", "ARTIST"))
         }
         assertEquals(111L, artist?.id)
+    }
+
+    @Test
+    fun directAlbumInMetadataResolvesWithoutNetworkLookup() = runBlocking {
+        val expected = FullAlbumInfo(id = 555L, title = "Purple Noon")
+        val album = resolvePlayerAlbum(
+            track = FullTrackInfo(id = "1", albums = listOf(expected)),
+            getTrackDetails = { fail("Album already present") },
+            searchAlbumsAndTracks = { fail("Album already present") }
+        )
+        assertEquals(expected, album)
+    }
+
+    @Test
+    fun remoteTrackWithoutAlbumsRecoversAlbumFromTrackDetails() = runBlocking {
+        val expected = FullAlbumInfo(id = 777L, title = "Junk")
+        val album = resolvePlayerAlbum(
+            track = FullTrackInfo(id = "999", title = "Walkway Blues"),
+            getTrackDetails = { id ->
+                assertEquals("999", id)
+                FullTrackInfo(id = id, albums = listOf(expected))
+            },
+            searchAlbumsAndTracks = { fail("Details should resolve album") }
+        )
+        assertEquals(expected, album)
+    }
+
+    @Test
+    fun localTrackIgnoresDiskPlaceholderAndResolvesAlbumBySearch() = runBlocking {
+        val track = FullTrackInfo(
+            id = "local:/music/Haunt.m4a",
+            title = "Haunt",
+            artists = listOf(FullArtistInfo(id = 0, name = "Washed Out")),
+            albums = listOf(FullAlbumInfo(id = 0L, title = "На диске (M4A)"))
+        )
+        val album = resolvePlayerAlbum(
+            track = track,
+            getTrackDetails = { id ->
+                assertEquals("444", id)
+                FullTrackInfo(id = id, albums = listOf(FullAlbumInfo(id = 888L, title = "Purple Noon")))
+            },
+            searchAlbumsAndTracks = { query ->
+                assertEquals("Washed Out Haunt", query)
+                listOf(
+                    TypedResult(
+                        type = "track",
+                        track = TrackInfo(
+                            id = "444",
+                            title = "Haunt",
+                            durationMs = 310_000L,
+                            artists = listOf(TrackArtistInfo(id = 10L, name = "Washed Out"))
+                        )
+                    )
+                )
+            }
+        )
+        assertEquals(888L, album?.id)
+        assertEquals("Purple Noon", album?.title)
+    }
+
+    @Test
+    fun localTrackWithAlbumTagMatchesAlbumSearchDirectly() = runBlocking {
+        val track = FullTrackInfo(
+            id = "local:/music/Haunt.m4a",
+            title = "Haunt",
+            artists = listOf(FullArtistInfo(id = 0, name = "Washed Out")),
+            albums = listOf(FullAlbumInfo(id = 0L, title = "Purple Noon"))
+        )
+        val album = resolvePlayerAlbum(
+            track = track,
+            getTrackDetails = { fail("Album search should resolve directly") },
+            searchAlbumsAndTracks = { query ->
+                assertEquals("Washed Out Purple Noon", query)
+                listOf(
+                    TypedResult(
+                        type = "album",
+                        album = AlbumInfo(id = 321L, title = "Purple Noon", trackCount = 10)
+                    )
+                )
+            }
+        )
+        assertEquals(321L, album?.id)
+        assertEquals("Purple Noon", album?.title)
     }
 }

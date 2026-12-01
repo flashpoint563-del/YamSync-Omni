@@ -224,18 +224,42 @@ class WaveClient(
         trackIdWithAlbum: String,
         timestamp: String = currentIsoUtcTimestamp()
     ): Boolean {
+        return sendRotorFeedback(
+            radioSessionId = radioSessionId,
+            batchId = batchId,
+            trackIdWithAlbum = trackIdWithAlbum,
+            eventType = "trackStarted",
+            timestamp = timestamp
+        )
+    }
+
+    /**
+     * 🌊 Отправить произвольный фидбек для Моей волны ("trackStarted", "like", "unlike", "dislike")
+     * POST https://api.music.yandex.ru/rotor/session/{radioSessionId}/feedback/
+     */
+    suspend fun sendRotorFeedback(
+        radioSessionId: String,
+        batchId: String,
+        trackIdWithAlbum: String,
+        eventType: String,
+        totalPlayedSeconds: Double? = null,
+        trackLengthSeconds: Double? = null,
+        timestamp: String = currentIsoUtcTimestamp()
+    ): Boolean {
         val safeSid = radioSessionId.encodeURLPathPart()
         val path = "/rotor/session/$safeSid/feedback/"
-        val payload = """{"event":{"type":"trackStarted","timestamp":"$timestamp","trackId":"$trackIdWithAlbum"},"batchId":"$batchId","from":"web-wave_landing_screen-my_wave-radio-default"}"""
-        println("WaveClient: POST $path (trackStarted: $trackIdWithAlbum)")
+        val playedField = if (totalPlayedSeconds != null) ""","totalPlayedSeconds":$totalPlayedSeconds""" else ""
+        val lengthField = if (trackLengthSeconds != null) ""","trackLengthSeconds":$trackLengthSeconds""" else ""
+        val payload = """{"event":{"type":"$eventType","timestamp":"$timestamp","trackId":"$trackIdWithAlbum"$playedField$lengthField},"batchId":"$batchId","from":"web-wave_landing_screen-my_wave-radio-default"}"""
+        println("WaveClient: POST $path ($eventType: $trackIdWithAlbum)")
         return try {
             val response = postRotorWithFallback(path, payload)
             val status = response.status.value in 200..299
-            println("WaveClient: trackStarted response status: ${response.status}")
+            println("WaveClient: $eventType response status: ${response.status}")
             status
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            println("WaveClient: Ошибка при отправке trackStarted: ${e.message}")
+            println("WaveClient: Ошибка при отправке $eventType: ${e.message}")
             false
         }
     }

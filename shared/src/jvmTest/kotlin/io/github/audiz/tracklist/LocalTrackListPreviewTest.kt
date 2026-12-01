@@ -18,6 +18,7 @@ import io.github.audiz.player.PlaybackManager
 import io.github.audiz.player.PlaybackSessionManager
 import io.github.audiz.playlist.PlaylistManager
 import io.github.audiz.saveAppConfig
+import io.github.audiz.shouldShowTracksScreen
 import kotlinx.coroutines.*
 import java.io.File
 import java.nio.ByteBuffer
@@ -25,6 +26,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LocalTrackListPreviewTest {
@@ -213,6 +215,51 @@ class LocalTrackListPreviewTest {
             assertEquals(listOf("local:${fixture.file.absolutePath}"), fixture.playRequests)
             assertEquals(LastPlaybackType.LOCAL_PLAYLIST, fixture.sessionManager.currentSession?.type)
             assertEquals(fixture.playlist.id, fixture.sessionManager.currentSession?.id)
+        } finally { fixture.close() }
+    }
+
+    @Test
+    fun emptyDownloadedTracksStillEntersDownloadedScreenWithoutError() = runBlocking {
+        val fixture = Fixture()
+        try {
+            fixture.file.delete()
+            var latestVisible = false
+            val emptyFinished = CompletableDeferred<Unit>()
+            val coordinator = TrackListCoordinator(
+                fixture.scope, fixture.repository, fixture.playback, fixture.sessionManager,
+                fixture.playlists, LocalMediaManager(),
+                getMusicStoragePath = { fixture.directory.absolutePath }, getSearchResult = { null },
+                onPlayTrack = { _, _, _, _, _, _, _ -> },
+                onSetTracksListVisible = { latestVisible = it },
+                onLoadingChanged = { if (!it) emptyFinished.complete(Unit) },
+                onError = { if (it != null) fixture.errors.add(it) }
+            )
+            withContext(Dispatchers.Main) {
+                coordinator.loadDownloadedTracksPlaylist(previewOnly = true)
+            }
+            withTimeout(5000) { emptyFinished.await() }
+            assertTrue(latestVisible)
+            assertTrue(coordinator.isDownloadedTracksScreen)
+            assertEquals("Загруженная музыка", coordinator.currentScreenTitle)
+            assertTrue(coordinator.loadedTracks.isEmpty())
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString())
+            assertTrue(
+                shouldShowTracksScreen(
+                    isTracksListVisible = latestVisible,
+                    hasLoadedTracks = coordinator.loadedTracks.isNotEmpty(),
+                    isLoading = false,
+                    isDownloadedTracksScreen = coordinator.isDownloadedTracksScreen
+                )
+            )
+            assertFalse(
+                shouldShowTracksScreen(
+                    isTracksListVisible = false,
+                    hasLoadedTracks = false,
+                    isLoading = false,
+                    isDownloadedTracksScreen = true
+                )
+            )
+            withContext(Dispatchers.Main) { coordinator.dispose() }
         } finally { fixture.close() }
     }
 }

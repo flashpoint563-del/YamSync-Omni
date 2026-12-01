@@ -150,6 +150,15 @@ data class YandexTracksDetailsResponse(
     val result: List<FullTrackInfo> = emptyList()
 )
 
+/**
+ * Происхождение трека для внутренней логики (лайки/дизлайки/скачивание) и UI-индикации.
+ */
+enum class TrackOrigin {
+    YANDEX_ONLINE,
+    YANDEX_DOWNLOADED,
+    LOCAL_FILE
+}
+
 @Serializable
 data class FullTrackInfo(
     val id: String = "",
@@ -160,8 +169,30 @@ data class FullTrackInfo(
     val durationMs: Long = 0,
     val artists: List<FullArtistInfo> = emptyList(),
     val albums: List<FullAlbumInfo> = emptyList(),
-    val coverUri: String? = null
+    val coverUri: String? = null,
+    val ogImage: String? = null,
+    val yandexTrackId: String? = null
 )
+
+val FullTrackInfo.effectiveCoverUri: String?
+    get() = coverUri ?: albums.firstOrNull()?.coverUri ?: ogImage
+
+/**
+ * Возвращает чистый Yandex trackId, если трек относится к Яндекс Музыке
+ * (либо онлайн-трек, либо локально скачанный трек из Яндекса с привязанным yandexTrackId).
+ * Для сторонних локальных файлов возвращает null.
+ */
+fun FullTrackInfo.resolvedYandexTrackId(): String? {
+    val explicit = yandexTrackId?.trim()?.removePrefix("local:")?.substringBefore(":")?.takeIf { it.isNotBlank() && !isLocalTrackId(it) }
+    if (explicit != null) return explicit
+    if (!isLocal) {
+        val candidate = id.trim().removePrefix("local:").substringBefore(":").takeIf { it.isNotBlank() && !isLocalTrackId(it) }
+        if (candidate != null) return candidate
+        val realCandidate = realId?.trim()?.removePrefix("local:")?.substringBefore(":")?.takeIf { it.isNotBlank() && !isLocalTrackId(it) }
+        if (realCandidate != null) return realCandidate
+    }
+    return null
+}
 
 /**
  * Проверяет, является ли идентификатор трека ссылкой на локальный файл на устройстве
@@ -188,7 +219,7 @@ fun FullTrackInfo.toTrackInfo(): TrackInfo = TrackInfo(
     title = title,
     durationMs = durationMs,
     artists = artists.map { TrackArtistInfo(id = it.id, name = it.name) },
-    coverUri = coverUri
+    coverUri = effectiveCoverUri
 )
 
 @Serializable
@@ -204,7 +235,8 @@ data class FullAlbumInfo(
     val title: String = "",
     val year: Int? = null,
     val trackCount: Int = 0,
-    val genre: String? = null
+    val genre: String? = null,
+    val coverUri: String? = null
 )
 
 @Serializable
@@ -290,6 +322,18 @@ data class PersonalPlaylistItemWrapper(
     val data: PersonalPlaylistItemData? = null
 )
 
+private val ENGLISH_PERSONAL_TITLE_TO_RU = mapOf(
+    "playlist of the day" to "Плейлист дня",
+    "premiere" to "Премьера",
+    "deja vu" to "Дежавю",
+    "déjà vu" to "Дежавю",
+    "missed likes" to "Тайник",
+    "stash" to "Тайник",
+    "podcasts of the week" to "Подкасты недели",
+    "playlist with alice" to "Плейлист с Алисой",
+    "with alice" to "Плейлист с Алисой"
+)
+
 @Serializable
 data class PersonalPlaylistItemData(
     val playlist: PersonalPlaylistInfo? = null,
@@ -298,14 +342,38 @@ data class PersonalPlaylistItemData(
     val notify: Boolean = false,
     val idForFrom: String? = null
 ) {
-    val displayTitle: String get() = playlist?.title?.takeIf { it.isNotBlank() } ?: when (playlistType) {
-        "playlistOfTheDay", "daily" -> "Плейлист дня"
-        "recentTracks" -> "Премьера"
-        "neverHeard" -> "Дежавю"
-        "missedLikes" -> "Тайник"
-        "podcasts" -> "Подкасты недели"
-        "origin" -> "Плейлист с Алисой"
-        else -> "Подборка"
+    val displayTitle: String get() {
+        val rawTitle = playlist?.title?.trim().orEmpty()
+        if (rawTitle.isNotBlank()) {
+            val localized = ENGLISH_PERSONAL_TITLE_TO_RU[rawTitle.lowercase()]
+            if (localized != null) return localized
+            return rawTitle
+        }
+        return when (playlistType) {
+            "playlistOfTheDay", "daily" -> "Плейлист дня"
+            "recentTracks" -> "Премьера"
+            "neverHeard" -> "Дежавю"
+            "missedLikes" -> "Тайник"
+            "podcasts" -> "Подкасты недели"
+            "origin" -> "Плейлист с Алисой"
+            else -> "Подборка"
+        }
+    }
+
+    val displayDescription: String get() {
+        val rawDesc = description?.trim().orEmpty()
+        if (rawDesc.isNotBlank() && rawDesc.any { it in '\u0400'..'\u04FF' }) {
+            return rawDesc
+        }
+        return when (playlistType) {
+            "playlistOfTheDay", "daily" -> "Собрано для вас"
+            "recentTracks" -> "Новинки под ваш вкус"
+            "neverHeard" -> "Треки, которые могут понравиться"
+            "missedLikes" -> "Забытые любимые треки"
+            "podcasts" -> "Свежие выпуски для вас"
+            "origin" -> "Подборка с Алисой"
+            else -> "Собрано для вас"
+        }
     }
 }
 

@@ -1,20 +1,43 @@
 package io.github.audiz
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
-import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.media.session.MediaSession
 import android.os.Build
-import android.os.IBinder
-import io.github.audiz.util.AppLogger
+import android.os.Bundle
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.HeartRating
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.Rating
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import io.github.audiz.auto.AndroidMediaRuntime
+import io.github.audiz.auto.AutoArtworkContentProvider
+import io.github.audiz.auto.AutoLogger
+import io.github.audiz.auto.AutoMediaTreeProvider
+import io.github.audiz.auto.PackageValidator
+import io.github.audiz.models.SloplessPolicy
+import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.shared.R
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.system.exitProcess
 
 /**
- * 🎵 Bridge-объект для связи MediaPlaybackService с SystemMediaControls и ViewModel
+ * Мост состояния воспроизведения между общей логикой KMP, системными кнопками и сервисом Media3.
  */
 object MediaPlaybackBridge {
     var onPlay: (() -> Unit)? = null
@@ -27,28 +50,35 @@ object MediaPlaybackBridge {
     var onDislike: (() -> Unit)? = null
     var onCloseApp: (() -> Unit)? = null
     var closeAppHandler: (() -> Unit)? = null
-    var sessionToken: MediaSession.Token? = null
 
-    var currentTitle: String = ""
-    var currentArtist: String = ""
-    var currentCoverUri: String? = null
+    @Volatile var currentTitle: String = ""
+    @Volatile var currentArtist: String = ""
+    @Volatile var currentAlbum: String = ""
+    @Volatile var currentTrackId: String? = null
+    @Volatile var currentCoverUri: String? = null
     @Volatile var currentArtworkBitmap: android.graphics.Bitmap? = null
     @Volatile var currentPositionMs: Long = 0L
     @Volatile var durationMs: Long = 0L
-    var isPlaying: Boolean = false
-    var isLiked: Boolean = false
+    @Volatile var isPlaying: Boolean = false
+    @Volatile var isPaused: Boolean = false
+    @Volatile var isLiked: Boolean = false
 }
 
 /**
- * 🎵 Foreground Service для обеспечения непрерывного фонового воспроизведения
- * и переключения треков при выключенном экране телефона.
+ * Единый сервис воспроизведения и медиа-библиотеки (Media3 MediaLibraryService).
+ * Обслуживает стандартное системное медиа-уведомление (DefaultMediaNotificationProvider),
+ * экран блокировки, Bluetooth-гарнитуры, а также Android Auto и Google Assistant.
  */
-class MediaPlaybackService : Service() {
+@OptIn(UnstableApi::class)
+class MediaPlaybackService : MediaLibraryService() {
+
+    enum class MediaServiceActionOutcome {
+        START_FOREGROUND,
+        STOP_SERVICE_ONLY,
+        CLOSE_APPLICATION
+    }
 
     companion object {
-        const val NOTIFICATION_ID = 1001
-        const val CHANNEL_ID = "media_playback_channel"
-
         const val ACTION_PLAY = "io.github.audiz.ACTION_PLAY"
         const val ACTION_PAUSE = "io.github.audiz.ACTION_PAUSE"
         const val ACTION_TOGGLE = "io.github.audiz.ACTION_TOGGLE"
@@ -57,48 +87,188 @@ class MediaPlaybackService : Service() {
         const val ACTION_REWIND = "io.github.audiz.ACTION_REWIND"
         const val ACTION_FAST_FORWARD = "io.github.audiz.ACTION_FAST_FORWARD"
         const val ACTION_TOGGLE_LIKE = "io.github.audiz.ACTION_TOGGLE_LIKE"
-        const val ACTION_CLOSE_APP = "io.github.audiz.ACTION_CLOSE_APP"
         const val ACTION_DISLIKE = "io.github.audiz.ACTION_DISLIKE"
+        const val ACTION_TOGGLE_SAVE = "io.github.audiz.ACTION_TOGGLE_SAVE"
+        const val ACTION_TOGGLE_SHUFFLE = "io.github.audiz.ACTION_TOGGLE_SHUFFLE"
+        const val ACTION_CLOSE_APP = "io.github.audiz.ACTION_CLOSE_APP"
         const val ACTION_STOP = "io.github.audiz.ACTION_STOP"
         const val ACTION_UPDATE = "io.github.audiz.ACTION_UPDATE"
+
+        fun resolveActionOutcome(action: String?, isPlaying: Boolean): MediaServiceActionOutcome {
+            return when (action) {
+                ACTION_CLOSE_APP -> MediaServiceActionOutcome.CLOSE_APPLICATION
+                ACTION_STOP -> MediaServiceActionOutcome.STOP_SERVICE_ONLY
+                null -> if (isPlaying) {
+                    MediaServiceActionOutcome.START_FOREGROUND
+                } else {
+                    MediaServiceActionOutcome.STOP_SERVICE_ONLY
+                }
+                else -> MediaServiceActionOutcome.START_FOREGROUND
+            }
+        }
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private var librarySession: MediaLibrarySession? = null
+    private var sessionPlayer: YamSessionPlayer? = null
+    private var treeProvider: AutoMediaTreeProvider? = null
+    private val subscribedParents = ConcurrentHashMap.newKeySet<String>()
+    private var lastCustomLayoutSignature: String = ""
+
+    override fun onCreate() {
+        super.onCreate()
+        AppContextHolder.ensureInitialized(this)
+        AutoLogger.i("Service", "MediaPlaybackService.onCreate()")
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this).build().apply {
+            val smallIcon = resources.getIdentifier("ic_notification_logo", "drawable", packageName)
+                .takeIf { it != 0 }
+                ?: R.drawable.ic_auto_wave
+            setSmallIcon(smallIcon)
+        }
+        setMediaNotificationProvider(notificationProvider)
+
+        val vm = AndroidMediaRuntime.getOrCreateViewModel(this)
+        val tree = AutoMediaTreeProvider(this)
+        treeProvider = tree
+
+        val player = YamSessionPlayer(this)
+        sessionPlayer = player
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.let { intent ->
+            PendingIntent.getActivity(
+                this,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        val sessionBuilder = MediaLibrarySession.Builder(this, player, YamLibraryCallback(tree))
+            .setId("YamSyncMediaSession")
+            .setCustomLayout(buildCustomLayout(vm))
+
+        if (launchIntent != null) {
+            sessionBuilder.setSessionActivity(launchIntent)
+        }
+
+        librarySession = sessionBuilder.build()
+
+        AndroidMediaRuntime.onPlaybackStateChanged = {
+            refreshSessionAndLayout()
+        }
+        AndroidMediaRuntime.onAiStateChanged = {
+            refreshSessionAndLayout()
+            notifySubscribedParentsChanged()
+        }
+        AutoLogger.i("Service", "MediaLibrarySession успешно создан")
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        val decision = PackageValidator.isCallerAllowed(this, controllerInfo.packageName, controllerInfo.uid)
+        if (!decision.allowed) {
+            AutoLogger.w(
+                "Service",
+                "Отклонён onGetSession от ${controllerInfo.packageName} (uid=${controllerInfo.uid}, reason=${decision.reason})"
+            )
+            return null
+        }
+        AutoLogger.d("Service", "Выдана MediaLibrarySession клиенту ${controllerInfo.packageName}")
+        return librarySession
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_PLAY -> MediaPlaybackBridge.onPlay?.invoke()
-            ACTION_PAUSE -> MediaPlaybackBridge.onPause?.invoke()
-            ACTION_TOGGLE -> MediaPlaybackBridge.onTogglePlayPause?.invoke()
-            ACTION_NEXT -> MediaPlaybackBridge.onNext?.invoke()
-            ACTION_PREV -> MediaPlaybackBridge.onPrev?.invoke()
-            ACTION_REWIND -> {
-                val target = (MediaPlaybackBridge.currentPositionMs - 15000L).coerceAtLeast(0L)
-                MediaPlaybackBridge.onSeek?.invoke(target)
-            }
-            ACTION_FAST_FORWARD -> {
-                val target = MediaPlaybackBridge.currentPositionMs + 15000L
-                MediaPlaybackBridge.onSeek?.invoke(target)
-            }
-            ACTION_TOGGLE_LIKE -> MediaPlaybackBridge.onToggleLike?.invoke()
+        val action = intent?.action
+        if (action != null) {
+            AutoLogger.d("Service", "onStartCommand: action=$action")
+        }
+        when (action) {
             ACTION_CLOSE_APP -> {
                 closeApplication()
                 return START_NOT_STICKY
             }
-            ACTION_DISLIKE -> MediaPlaybackBridge.onDislike?.invoke()
             ACTION_STOP -> {
-                closeApplication()
+                AndroidMediaRuntime.getViewModelOrNull()?.stopPlayback()
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        stopForeground(true)
+                    }
+                    stopSelf()
+                } catch (_: Throwable) {}
                 return START_NOT_STICKY
             }
+            ACTION_TOGGLE_LIKE -> AndroidMediaRuntime.getViewModelOrNull()?.toggleLikeCurrentTrack()
+            ACTION_DISLIKE -> AndroidMediaRuntime.getViewModelOrNull()?.dislikeCurrentTrackAndSkip()
+            ACTION_TOGGLE_SAVE -> AndroidMediaRuntime.getViewModelOrNull()?.toggleCurrentTrackSaveOrDelete()
+            ACTION_TOGGLE_SHUFFLE -> AndroidMediaRuntime.getViewModelOrNull()?.toggleShuffle()
+            ACTION_TOGGLE -> AndroidMediaRuntime.getViewModelOrNull()?.togglePlayPause()
+            ACTION_NEXT -> AndroidMediaRuntime.getViewModelOrNull()?.playNextTrack()
+            ACTION_PREV -> AndroidMediaRuntime.getViewModelOrNull()?.playPrevTrack()
+            ACTION_PLAY -> {
+                val vm = AndroidMediaRuntime.getViewModelOrNull()
+                if (vm != null && !vm.playerIsPlaying) vm.togglePlayPause()
+            }
+            ACTION_PAUSE -> {
+                val vm = AndroidMediaRuntime.getViewModelOrNull()
+                if (vm != null && vm.playerIsPlaying && !vm.playerIsPaused) vm.togglePlayPause()
+            }
         }
+        return super.onStartCommand(intent, flags, startId)
+    }
 
-        startInForeground()
-        return START_STICKY
+    override fun onDestroy() {
+        AutoLogger.i("Service", "MediaPlaybackService.onDestroy()")
+        AndroidMediaRuntime.onPlaybackStateChanged = null
+        AndroidMediaRuntime.onAiStateChanged = null
+        subscribedParents.clear()
+        treeProvider?.release()
+        treeProvider = null
+        librarySession?.let { session ->
+            try {
+                session.player.release()
+                session.release()
+            } catch (_: Throwable) {}
+        }
+        librarySession = null
+        sessionPlayer = null
+        super.onDestroy()
+    }
+
+    private fun refreshSessionAndLayout() {
+        try {
+            sessionPlayer?.notifyStateChanged()
+            val session = librarySession ?: return
+            val vm = AndroidMediaRuntime.getViewModelOrNull() ?: return
+            val sig = "${vm.isCurrentTrackLiked}|${vm.isCurrentTrackSavedToDisk}|${vm.isShuffleEnabled}|${vm.isCurrentTrackLocal}|${vm.playerTrackId}"
+            if (sig != lastCustomLayoutSignature) {
+                lastCustomLayoutSignature = sig
+                session.setCustomLayout(buildCustomLayout(vm))
+            }
+        } catch (t: Throwable) {
+            AutoLogger.w("Service", "Ошибка обновления состояния сессии: ${t.message}")
+        }
+    }
+
+    private fun notifySubscribedParentsChanged() {
+        val session = librarySession ?: return
+        for (parentId in subscribedParents) {
+            try {
+                session.notifyChildrenChanged(parentId, Int.MAX_VALUE, null)
+            } catch (t: Throwable) {
+                AutoLogger.w("Service", "Ошибка notifyChildrenChanged($parentId): ${t.message}")
+            }
+        }
     }
 
     private fun closeApplication() {
+        AutoLogger.i("Service", "Полное закрытие приложения по ACTION_CLOSE_APP")
         try {
-            MediaPlaybackBridge.onPause?.invoke()
+            AndroidMediaRuntime.getViewModelOrNull()?.stopPlayback()
+        } catch (_: Throwable) {}
+        try {
+            AndroidMediaRuntime.disconnectController()
         } catch (_: Throwable) {}
         try {
             MediaPlaybackBridge.closeAppHandler?.invoke()
@@ -114,234 +284,414 @@ class MediaPlaybackService : Service() {
         } catch (_: Throwable) {}
         try {
             android.os.Process.killProcess(android.os.Process.myPid())
-            kotlin.system.exitProcess(0)
+            exitProcess(0)
         } catch (_: Throwable) {}
     }
 
-    private fun getDrawableResId(name: String, fallback: Int): Int {
-        val id = resources.getIdentifier(name, "drawable", packageName)
-        return if (id != 0) id else fallback
+    private fun buildCustomLayout(vm: SearchViewModel): ImmutableList<CommandButton> {
+        val buttons = ImmutableList.Builder<CommandButton>()
+        val isLocal = vm.isCurrentTrackLocal
+
+        if (!isLocal) {
+            val liked = vm.isCurrentTrackLiked
+            val likeIconRes = resources.getIdentifier(
+                if (liked) "ic_notification_heart_filled" else "ic_notification_heart_outline",
+                "drawable",
+                packageName
+            ).takeIf { it != 0 } ?: R.drawable.ic_notification_heart_outline
+
+            buttons.add(
+                CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                    .setCustomIconResId(likeIconRes)
+                    .setDisplayName(if (liked) "Убрать лайк" else "Мне нравится")
+                    .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                    .build()
+            )
+        }
+
+        buttons.add(
+            CommandButton.Builder(CommandButton.ICON_THUMB_DOWN_UNFILLED)
+                .setCustomIconResId(R.drawable.ic_auto_dislike)
+                .setDisplayName("Не нравится")
+                .setSessionCommand(SessionCommand(ACTION_DISLIKE, Bundle.EMPTY))
+                .build()
+        )
+
+        if (!isLocal) {
+            val saved = vm.isCurrentTrackSavedToDisk
+            buttons.add(
+                CommandButton.Builder(if (saved) CommandButton.ICON_CHECK_CIRCLE_FILLED else CommandButton.ICON_PLUS_CIRCLE_UNFILLED)
+                    .setCustomIconResId(if (saved) R.drawable.ic_auto_saved else R.drawable.ic_auto_save)
+                    .setDisplayName(if (saved) "Удалить с устройства" else "Сохранить офлайн")
+                    .setSessionCommand(SessionCommand(ACTION_TOGGLE_SAVE, Bundle.EMPTY))
+                    .build()
+            )
+        }
+
+        val shuffle = vm.isShuffleEnabled
+        buttons.add(
+            CommandButton.Builder(if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                .setCustomIconResId(R.drawable.ic_auto_shuffle)
+                .setDisplayName(if (shuffle) "Перемешивание вкл." else "Перемешать")
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .build()
+        )
+
+        return buttons.build()
     }
 
-    private fun startInForeground() {
-        createNotificationChannel()
-        val notification = buildNotification()
+    private inner class YamLibraryCallback(
+        private val tree: AutoMediaTreeProvider
+    ) : MediaLibrarySession.Callback {
 
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val decision = PackageValidator.isCallerAllowed(this@MediaPlaybackService, controller.packageName, controller.uid)
+            if (!decision.allowed) {
+                AutoLogger.w("Session", "onConnect REJECTED: pkg=${controller.packageName}, uid=${controller.uid}")
+                return MediaSession.ConnectionResult.reject()
             }
-        } catch (e: Exception) {
-            AppLogger.e("MediaPlaybackService", "Ошибка запуска startForeground: ${e.message}")
+
+            AutoLogger.i(
+                "Session",
+                "onConnect ACCEPTED: pkg=${controller.packageName}, uid=${controller.uid}, version=${controller.controllerVersion}"
+            )
+            val vm = AndroidMediaRuntime.getOrCreateViewModel(this@MediaPlaybackService)
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_DISLIKE, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_TOGGLE_SAVE, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .build()
+
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .setCustomLayout(buildCustomLayout(vm))
+                .build()
+        }
+
+        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            val vm = AndroidMediaRuntime.getViewModelOrNull() ?: return
+            session.setCustomLayout(controller, buildCustomLayout(vm))
+        }
+
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            AutoLogger.d("Session", "onDisconnected: pkg=${controller.packageName}")
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            val vm = AndroidMediaRuntime.getOrCreateViewModel(this@MediaPlaybackService)
+            AutoLogger.i("Session", "onCustomCommand: action=${customCommand.customAction}, pkg=${controller.packageName}")
+            when (customCommand.customAction) {
+                ACTION_TOGGLE_LIKE -> vm.toggleLikeCurrentTrack()
+                ACTION_DISLIKE -> vm.dislikeCurrentTrackAndSkip()
+                ACTION_TOGGLE_SAVE -> vm.toggleCurrentTrackSaveOrDelete()
+                ACTION_TOGGLE_SHUFFLE -> vm.toggleShuffle()
+                ACTION_CLOSE_APP -> closeApplication()
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            }
+            refreshSessionAndLayout()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            rating: Rating
+        ): ListenableFuture<SessionResult> {
+            val vm = AndroidMediaRuntime.getOrCreateViewModel(this@MediaPlaybackService)
+            AutoLogger.d("Session", "onSetRating: $rating, pkg=${controller.packageName}")
+            vm.toggleLikeCurrentTrack()
+            refreshSessionAndLayout()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        override fun onSetRating(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaId: String,
+            rating: Rating
+        ): ListenableFuture<SessionResult> {
+            return onSetRating(session, controller, rating)
+        }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            AutoLogger.i("Library", "onGetLibraryRoot от ${browser.packageName}")
+            subscribedParents.add(AutoMediaTreeProvider.ROOT_ID)
+            return tree.getLibraryRoot(params)
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            return tree.getItem(mediaId)
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            subscribedParents.add(parentId)
+            return tree.getChildren(parentId, page, pageSize, params)
+        }
+
+        override fun onSubscribe(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            subscribedParents.add(parentId)
+            AutoLogger.d("Library", "onSubscribe: parentId=$parentId, pkg=${browser.packageName}")
+            return super.onSubscribe(session, browser, parentId, params)
+        }
+
+        override fun onUnsubscribe(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String
+        ): ListenableFuture<LibraryResult<Void>> {
+            subscribedParents.remove(parentId)
+            return super.onUnsubscribe(session, browser, parentId)
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            return tree.search(session, browser, query, params)
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            return tree.getSearchResult(query, page, pageSize, params)
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>
+        ): ListenableFuture<List<MediaItem>> {
+            return tree.resolveAndPlayMediaItems(mediaItems)
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            return tree.resolvePlaybackResumption()
         }
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (nm?.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "Фоновое воспроизведение музыки",
-                    NotificationManager.IMPORTANCE_DEFAULT
-                ).apply {
-                    description = "Управление воспроизведением и медиа-уведомление"
-                    setShowBadge(false)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                    setSound(null, null)
+    private inner class YamSessionPlayer(
+        private val service: MediaPlaybackService
+    ) : SimpleBasePlayer(Looper.getMainLooper()) {
+
+        fun notifyStateChanged() {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                invalidateState()
+            } else {
+                android.os.Handler(Looper.getMainLooper()).post { invalidateState() }
+            }
+        }
+
+        override fun getState(): State {
+            val vm = AndroidMediaRuntime.getViewModelOrNull()
+                ?: AndroidMediaRuntime.getOrCreateViewModel(service)
+
+            val trackId = vm.playerTrackId ?: MediaPlaybackBridge.currentTrackId
+            val isPlaying = vm.playerIsPlaying
+            val isPaused = vm.playerIsPaused
+            val isLoading = vm.isPlayTrackLoading || vm.isNextTrackLoading || vm.isPrevTrackLoading
+            val hasActiveTrack = trackId != null || isPlaying || isPaused || isLoading
+
+            val availableCommands = Player.Commands.Builder()
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_PREPARE)
+                .add(Player.COMMAND_STOP)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_FORWARD)
+                .add(Player.COMMAND_SEEK_BACK)
+                .add(Player.COMMAND_SET_SHUFFLE_MODE)
+                .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_GET_TIMELINE)
+                .add(Player.COMMAND_GET_METADATA)
+                .add(Player.COMMAND_SET_MEDIA_ITEM)
+                .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                .build()
+
+            if (!hasActiveTrack) {
+                return State.Builder()
+                    .setAvailableCommands(availableCommands)
+                    .setPlayWhenReady(false, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                    .setPlaybackState(STATE_IDLE)
+                    .setShuffleModeEnabled(vm.isShuffleEnabled)
+                    .setPlaylist(emptyList())
+                    .build()
+            }
+
+            val currentInfo = vm.getCurrentPlayingTrackInfo()
+            val rawTitle = vm.playerTrackTitle.ifBlank { currentInfo?.title ?: MediaPlaybackBridge.currentTitle }
+            val rawArtist = vm.playerArtistName.ifBlank {
+                currentInfo?.artists?.joinToString { it.name } ?: MediaPlaybackBridge.currentArtist
+            }
+            val albumTitle = currentInfo?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() }
+                ?: MediaPlaybackBridge.currentAlbum.takeIf { it.isNotBlank() }
+                ?: "YamSync"
+
+            val cleanNumericId = SloplessPolicy.normalizeYandexNumericId(trackId ?: currentInfo?.id)
+            val artistIds = currentInfo?.artists?.map { it.id }.orEmpty()
+            if (cleanNumericId != null || artistIds.any { it > 0L }) {
+                vm.aiLabelingManager.prefetchTrack(cleanNumericId, artistIds)
+            }
+            val isAi = vm.aiLabelingManager.getTrackAiStatus(cleanNumericId, artistIds).hasAny
+            val displayTitle = AutoMediaTreeProvider.formatAutoTrackTitle(
+                title = rawTitle,
+                isAi = isAi,
+                showAiLabels = vm.showAiLabels
+            )
+
+            val coverUri = vm.playerCoverUri ?: currentInfo?.coverUri ?: MediaPlaybackBridge.currentCoverUri
+            val artworkUri = AutoArtworkContentProvider.buildCoverUri(service, coverUri, trackId ?: currentInfo?.id)
+            val durationMs = vm.playerDurationMs.takeIf { it > 0L }
+                ?: currentInfo?.durationMs?.takeIf { it > 0L }
+                ?: MediaPlaybackBridge.durationMs
+            val positionMs = vm.playerPositionMs.coerceAtLeast(0L)
+            val isLocal = isLocalTrackId(trackId ?: currentInfo?.id)
+
+            val metadataBuilder = MediaMetadata.Builder()
+                .setTitle(displayTitle)
+                .setArtist(rawArtist.ifBlank { "Неизвестный исполнитель" })
+                .setAlbumTitle(albumTitle)
+                .setIsPlayable(true)
+                .setIsBrowsable(false)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+
+            if (artworkUri != null) {
+                metadataBuilder.setArtworkUri(artworkUri)
+            }
+            if (durationMs > 0L) {
+                metadataBuilder.setDurationMs(durationMs)
+            }
+            if (!isLocal) {
+                metadataBuilder.setUserRating(HeartRating(vm.isCurrentTrackLiked))
+            }
+
+            val currentMediaItem = MediaItem.Builder()
+                .setMediaId(trackId ?: "current_playing")
+                .setMediaMetadata(metadataBuilder.build())
+                .build()
+
+            val playlistData = listOf(
+                MediaItemData.Builder(currentMediaItem.mediaId)
+                    .setMediaItem(currentMediaItem)
+                    .setDurationUs(if (durationMs > 0L) durationMs * 1000L else C.TIME_UNSET)
+                    .build()
+            )
+
+            val playbackState = when {
+                isLoading && !isPlaying -> STATE_BUFFERING
+                isPlaying || isPaused -> STATE_READY
+                else -> STATE_READY
+            }
+            val playWhenReady = isPlaying && !isPaused
+
+            return State.Builder()
+                .setAvailableCommands(availableCommands)
+                .setPlayWhenReady(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setPlaybackState(playbackState)
+                .setShuffleModeEnabled(vm.isShuffleEnabled)
+                .setPlaylist(playlistData)
+                .setContentPositionMs(positionMs)
+                .build()
+        }
+
+        override fun handlePrepare(): ListenableFuture<*> {
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleSetMediaItems(
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<*> {
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleStop(): ListenableFuture<*> {
+            AutoLogger.d("Player", "handleStop")
+            AndroidMediaRuntime.getViewModelOrNull()?.stopPlayback()
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+            val vm = AndroidMediaRuntime.getOrCreateViewModel(service)
+            AutoLogger.d("Player", "handleSetPlayWhenReady($playWhenReady): playing=${vm.playerIsPlaying}, paused=${vm.playerIsPaused}, loading=${vm.isPlayTrackLoading}")
+            if (playWhenReady) {
+                if (vm.playerIsPaused || (!vm.playerIsPlaying && !vm.isPlayTrackLoading)) {
+                    vm.togglePlayPause()
                 }
-                nm?.createNotificationChannel(channel)
-            }
-        }
-    }
-
-    private fun buildNotification(): Notification {
-        val title = MediaPlaybackBridge.currentTitle.ifBlank { "Яндекс Музыка" }
-        val artist = MediaPlaybackBridge.currentArtist.ifBlank { "YamSync" }
-        val isPlaying = MediaPlaybackBridge.isPlaying
-
-        val playPauseIntent = PendingIntent.getService(
-            this, 1,
-            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_TOGGLE },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val nextIntent = PendingIntent.getService(
-            this, 2,
-            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_NEXT },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val prevIntent = PendingIntent.getService(
-            this, 3,
-            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_PREV },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val likeIntent = PendingIntent.getService(
-            this, 6,
-            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_TOGGLE_LIKE },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val closeIntent = PendingIntent.getService(
-            this, 7,
-            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_CLOSE_APP },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
-            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-
-        val mediaStyle = Notification.MediaStyle().apply {
-            MediaPlaybackBridge.sessionToken?.let { setMediaSession(it) }
-            // В компактной шторке отображаются 3 главные кнопки: Предыдущий (1), Play/Pause (2), Следующий (3)
-            // В развернутом виде и на экране заставки доступны все 5 кнопок: Лайк (0), Назад (1), Play/Pause (2), Вперед (3), Закрыть (4)
-            setShowActionsInCompactView(1, 2, 3)
-        }
-
-        val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        val playPauseTitle = if (isPlaying) "Пауза" else "Играть"
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-
-        val appIcon = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.sym_def_app_icon
-
-        // 0: Сердечко (Лайк / В избранное)
-        val likeResName = if (MediaPlaybackBridge.isLiked) "ic_notification_heart_filled" else "ic_notification_heart_outline"
-        val likeFallback = if (MediaPlaybackBridge.isLiked) android.R.drawable.btn_star_big_on else android.R.drawable.btn_star_big_off
-        val likeResId = getDrawableResId(likeResName, likeFallback)
-        val likeTitle = if (MediaPlaybackBridge.isLiked) "В избранном" else "В избранное"
-
-        val likeAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val icon = android.graphics.drawable.Icon.createWithResource(this, likeResId)
-            Notification.Action.Builder(icon, likeTitle, likeIntent).build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Action.Builder(likeResId, likeTitle, likeIntent).build()
-        }
-
-        // 1: Предыдущий трек
-        val prevAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val icon = android.graphics.drawable.Icon.createWithResource("android", android.R.drawable.ic_media_previous)
-            Notification.Action.Builder(icon, "Назад", prevIntent).build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Action.Builder(android.R.drawable.ic_media_previous, "Назад", prevIntent).build()
-        }
-
-        // 2: Воспроизведение / Пауза
-        val playPauseAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val icon = android.graphics.drawable.Icon.createWithResource("android", playPauseIcon)
-            Notification.Action.Builder(icon, playPauseTitle, playPauseIntent).build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Action.Builder(playPauseIcon, playPauseTitle, playPauseIntent).build()
-        }
-
-        // 3: Следующий трек
-        val nextAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val icon = android.graphics.drawable.Icon.createWithResource("android", android.R.drawable.ic_media_next)
-            Notification.Action.Builder(icon, "Вперед", nextIntent).build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Action.Builder(android.R.drawable.ic_media_next, "Вперед", nextIntent).build()
-        }
-
-        // 4: Крестик (Закрыть приложение)
-        val closeResId = getDrawableResId("ic_notification_close", android.R.drawable.ic_menu_close_clear_cancel)
-        val closeTitle = "Закрыть"
-
-        val closeAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val icon = android.graphics.drawable.Icon.createWithResource(this, closeResId)
-            Notification.Action.Builder(icon, closeTitle, closeIntent).build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Action.Builder(closeResId, closeTitle, closeIntent).build()
-        }
-
-        val artwork = MediaPlaybackBridge.currentArtworkBitmap
-        if (artwork != null && !artwork.isRecycled) {
-            builder.setLargeIcon(artwork)
-        }
-
-        return builder
-            .setContentTitle(title)
-            .setContentText(artist)
-            .setSubText("YamSync")
-            .setColor(0xFFFFCC00.toInt()) // Фирменный жёлтый акцент YamSync
-            .setColorized(true)
-            .setSmallIcon(appIcon)
-            .setContentIntent(launchIntent)
-            .setStyle(mediaStyle)
-            .setOngoing(isPlaying)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(likeAction)       // 0: Сердечко (Лайк)
-            .addAction(prevAction)       // 1: Предыдущий трек
-            .addAction(playPauseAction)  // 2: Воспроизведение / Пауза
-            .addAction(nextAction)       // 3: Следующий трек
-            .addAction(closeAction)      // 4: Крестик (Закрыть приложение)
-            .build()
-    }
-}
-
-/**
- * Менеджер для управления запуском и остановкой службы
- */
-object MediaPlaybackServiceManager {
-    fun startOrUpdate(context: Context, title: String, artist: String, isPlaying: Boolean) {
-        MediaPlaybackBridge.currentTitle = title
-        MediaPlaybackBridge.currentArtist = artist
-        MediaPlaybackBridge.isPlaying = isPlaying
-
-        val intent = Intent(context, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_UPDATE
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
             } else {
-                context.startService(intent)
+                if (vm.playerIsPlaying && !vm.playerIsPaused) {
+                    vm.togglePlayPause()
+                }
             }
-        } catch (e: Exception) {
-            println("MediaPlaybackServiceManager: Ошибка запуска foreground service: ${e.message}")
+            return Futures.immediateVoidFuture()
         }
-    }
 
-    fun updateNotification(context: Context) {
-        val intent = Intent(context, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_UPDATE
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+        override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+            val vm = AndroidMediaRuntime.getOrCreateViewModel(service)
+            if (vm.isShuffleEnabled != shuffleModeEnabled) {
+                vm.toggleShuffle()
             }
-        } catch (_: Exception) {}
-    }
-
-    fun updateLikedState(context: Context, isLiked: Boolean) {
-        MediaPlaybackBridge.isLiked = isLiked
-        updateNotification(context)
-    }
-
-    fun stop(context: Context) {
-        val intent = Intent(context, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_STOP
+            return Futures.immediateVoidFuture()
         }
-        try {
-            context.startService(intent)
-        } catch (e: Exception) {
-            println("MediaPlaybackServiceManager: Ошибка остановки foreground service: ${e.message}")
+
+        override fun handleSeek(
+            mediaItemIndex: Int,
+            positionMs: Long,
+            seekCommand: Int
+        ): ListenableFuture<*> {
+            val vm = AndroidMediaRuntime.getOrCreateViewModel(service)
+            when (seekCommand) {
+                COMMAND_SEEK_TO_NEXT,
+                COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> vm.playNextTrack()
+                COMMAND_SEEK_TO_PREVIOUS,
+                COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> vm.playPrevTrack()
+                COMMAND_SEEK_FORWARD -> vm.seekPlayer(vm.playerPositionMs + 15_000L)
+                COMMAND_SEEK_BACK -> vm.seekPlayer((vm.playerPositionMs - 15_000L).coerceAtLeast(0L))
+                else -> vm.seekPlayer(positionMs)
+            }
+            return Futures.immediateVoidFuture()
         }
     }
 }

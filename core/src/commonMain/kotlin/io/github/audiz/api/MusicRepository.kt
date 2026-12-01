@@ -17,7 +17,9 @@ class MusicRepository(
     val playlistsClient: PlaylistsClient = PlaylistsClient(context, searchClient),
     val mediaStreamClient: MediaStreamClient = MediaStreamClient(context),
     val ynisonService: YnisonService = YnisonService(context.client),
-    val waveClient: WaveClient = WaveClient(context, ynisonService)
+    val waveClient: WaveClient = WaveClient(context, ynisonService),
+    val lyricsClient: LyricsClient = LyricsClient(context),
+    val sloplessClient: SloplessClient = SloplessClient(context)
 ) {
     // === Авторизация и сессия ===
 
@@ -52,6 +54,9 @@ class MusicRepository(
 
     suspend fun undislikeTrack(trackIdWithAlbum: String): Boolean =
         playlistsClient.undislikeTrack(trackIdWithAlbum)
+
+    suspend fun getDislikedTrackIds(): List<String> =
+        playlistsClient.getDislikedTrackIds()
 
     // === Поиск и информация о треках ===
 
@@ -120,6 +125,15 @@ class MusicRepository(
     ): DownloadedTrackAudio =
         mediaStreamClient.downloadTrackAudio(trackId, quality, customTimestamp)
 
+    suspend fun downloadTrackAudioToSink(
+        trackId: String,
+        quality: String = "1",
+        customTimestamp: String? = null,
+        onStart: suspend (codecType: String, bitrate: Int?, contentLength: Long?) -> Boolean = { _, _, _ -> true },
+        onChunk: suspend (decryptedBytes: ByteArray, length: Int) -> Unit
+    ): DownloadedTrackStreamInfo =
+        mediaStreamClient.downloadTrackAudioToSink(trackId, quality, customTimestamp, onStart, onChunk)
+
     suspend fun getBatchTrackDownloadInfo(
         trackIds: List<String>,
         quality: String = "1",
@@ -129,6 +143,13 @@ class MusicRepository(
 
     suspend fun downloadTrackAudioFromInfo(info: BatchTrackDownloadInfo): DownloadedTrackAudio =
         mediaStreamClient.downloadTrackAudioFromInfo(info)
+
+    suspend fun downloadTrackAudioFromInfoToSink(
+        info: BatchTrackDownloadInfo,
+        onStart: suspend (codecType: String, bitrate: Int?, contentLength: Long?) -> Boolean = { _, _, _ -> true },
+        onChunk: suspend (decryptedBytes: ByteArray, length: Int) -> Unit
+    ): DownloadedTrackStreamInfo =
+        mediaStreamClient.downloadTrackAudioFromInfoToSink(info, onStart, onChunk)
 
     suspend fun getTrackStreamMeta(
         trackId: String,
@@ -206,6 +227,25 @@ class MusicRepository(
     ): Boolean =
         waveClient.sendRotorFeedbackTrackStarted(radioSessionId, batchId, trackIdWithAlbum, timestamp)
 
+    suspend fun sendRotorFeedback(
+        radioSessionId: String,
+        batchId: String,
+        trackIdWithAlbum: String,
+        eventType: String,
+        totalPlayedSeconds: Double? = null,
+        trackLengthSeconds: Double? = null,
+        timestamp: String = currentIsoUtcTimestamp()
+    ): Boolean =
+        waveClient.sendRotorFeedback(
+            radioSessionId = radioSessionId,
+            batchId = batchId,
+            trackIdWithAlbum = trackIdWithAlbum,
+            eventType = eventType,
+            totalPlayedSeconds = totalPlayedSeconds,
+            trackLengthSeconds = trackLengthSeconds,
+            timestamp = timestamp
+        )
+
     suspend fun sendPlayReport(
         trackId: String,
         albumId: String,
@@ -231,5 +271,26 @@ class MusicRepository(
             endTimestamp = endTimestamp,
             changeReason = changeReason,
             playId = playId
+        )
+
+    // === Тексты песен (Lyrics) ===
+
+    suspend fun fetchLyrics(
+        trackKey: String,
+        trackId: String?,
+        title: String,
+        artist: String,
+        album: String? = null,
+        durationMs: Long = 0L,
+        localLrcText: String? = null
+    ): TrackLyrics? =
+        lyricsClient.fetchLyrics(
+            trackKey = trackKey,
+            trackId = trackId,
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            localLrcText = localLrcText
         )
 }

@@ -626,9 +626,10 @@ object AudioHeaderParser {
 
         val ext = file.extension.lowercase()
         val embeddedBytes = when {
+            isMp4Container(file) -> extractM4aCoverBytes(file)
             ext == "mp3" || isMp3File(file) -> extractId3CoverBytes(file)
             ext == "flac" || isFlacFile(file) -> extractFlacCoverBytes(file)
-            ext in listOf("m4a", "mp4", "aac") || isMp4Container(file) -> extractM4aCoverBytes(file)
+            ext in listOf("m4a", "mp4", "aac") -> extractM4aCoverBytes(file)
             isWavFile(file) -> extractId3CoverBytes(file)
             else -> null
         }
@@ -985,40 +986,46 @@ object AudioHeaderParser {
         return null
     }
 
-    /**
-     * Поиск файла обложки в папке альбома (cover.jpg, folder.jpg и т.д.)
-     */
-    fun findFolderCoverFile(file: File): File? {
-        val parent = file.parentFile?.canonicalFile ?: return null
-        if (!parent.exists() || !parent.isDirectory) return null
-        val candidates = listOf(
-            "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
-            "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
-            "front.jpg", "front.jpeg", "front.png", "front.webp",
-            "album.jpg", "album.jpeg", "album.png", "album.webp",
-            "artwork.jpg", "artwork.jpeg", "artwork.png", "artwork.webp"
-        )
-        val parentPath = parent.canonicalPath.trimEnd(File.separatorChar) + File.separatorChar
-        for (name in candidates) {
-            val f = File(parent, name).canonicalFile
-            if (f.canonicalPath.startsWith(parentPath) && f.exists() && f.isFile && f.length() > 0L) {
-                return f
-            }
-        }
-        val files = parent.listFiles() ?: return null
-        for (f in files) {
-            if (f.isFile && f.length() > 0L) {
-                val lower = f.name.lowercase()
-                if (lower in candidates) return f
-            }
-        }
-        return null
+    private val FOLDER_COVER_PRIORITY = listOf(
+        "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
+        "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
+        "front.jpg", "front.jpeg", "front.png", "front.webp",
+        "album.jpg", "album.jpeg", "album.png", "album.webp",
+        "artwork.jpg", "artwork.jpeg", "artwork.png", "artwork.webp"
+    )
+    private val FOLDER_COVER_RANK = FOLDER_COVER_PRIORITY.withIndex().associate { (i, name) -> name to i }
+
+    private val isAndroidRuntime: Boolean by lazy {
+        val vm = System.getProperty("java.vm.name") ?: ""
+        val vendor = System.getProperty("java.vendor") ?: ""
+        vm.contains("Dalvik", ignoreCase = true) || vendor.contains("Android", ignoreCase = true)
     }
 
     /**
-     * Резервное извлечение обложки через процесс ffmpeg (JVM)
+     * Поиск файла обложки в папке альбома (cover.jpg, folder.jpg и т.д.) за один вызов listFiles()
+     */
+    fun findFolderCoverFile(file: File): File? {
+        val parent = file.parentFile ?: return null
+        val files = parent.listFiles() ?: return null
+        var bestFile: File? = null
+        var bestRank = Int.MAX_VALUE
+        for (f in files) {
+            if (!f.isFile || f.length() <= 0L) continue
+            val rank = FOLDER_COVER_RANK[f.name.lowercase()] ?: continue
+            if (rank < bestRank) {
+                bestRank = rank
+                bestFile = f
+                if (bestRank == 0) break
+            }
+        }
+        return bestFile
+    }
+
+    /**
+     * Резервное извлечение обложки через процесс ffmpeg (только JVM; на Android процесс не запускается)
      */
     fun extractCoverViaFfmpeg(file: File): ByteArray? {
+        if (isAndroidRuntime) return null
         return try {
             val pb = ProcessBuilder(
                 "ffmpeg",

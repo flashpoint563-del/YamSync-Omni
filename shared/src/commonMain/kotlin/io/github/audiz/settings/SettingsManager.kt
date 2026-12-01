@@ -65,6 +65,18 @@ class SettingsManager(
     var appTheme by mutableStateOf(loadAppConfig(AppConfigKeys.APP_THEME) ?: "Dark")
         private set
 
+    // 🎨 Стиль оформления (Classic, Liquid Glass)
+    var appDesignStyle by mutableStateOf(
+        io.github.audiz.ui.AppDesignStyle.fromKey(loadAppConfig(AppConfigKeys.APP_DESIGN_STYLE))
+    )
+        private set
+
+    // 🌊 Стиль живого фона плеера (Шёлк, Жидкие краски с блёстками)
+    var playerBackgroundStyle by mutableStateOf(
+        io.github.audiz.ui.PlayerBackgroundStyle.fromKey(loadAppConfig(AppConfigKeys.PLAYER_BACKGROUND_STYLE))
+    )
+        private set
+
     // 🎨 Акцентный цвет интерфейса
     var accentColor by mutableStateOf(loadAppConfig(AppConfigKeys.ACCENT_COLOR) ?: "purple")
         private set
@@ -89,6 +101,10 @@ class SettingsManager(
 
     // 🐕 Детектор зависаний UI (Watchdog)
     var isUiWatchdogEnabled by mutableStateOf(loadAppConfig(AppConfigKeys.UI_WATCHDOG_ENABLED) == "true")
+        private set
+
+    // 🤖 Отображение ИИ-меток (Slopless)
+    var showAiLabels by mutableStateOf(loadAppConfig(AppConfigKeys.SHOW_AI_LABELS) != "false")
         private set
 
     init {
@@ -117,6 +133,17 @@ class SettingsManager(
     fun saveTheme(theme: String) {
         appTheme = theme
         saveAppConfig(AppConfigKeys.APP_THEME, theme)
+    }
+
+    fun saveDesignStyle(style: io.github.audiz.ui.AppDesignStyle) {
+        if (!style.isAvailable) return
+        appDesignStyle = style
+        saveAppConfig(AppConfigKeys.APP_DESIGN_STYLE, style.key)
+    }
+
+    fun savePlayerBackgroundStyle(style: io.github.audiz.ui.PlayerBackgroundStyle) {
+        playerBackgroundStyle = style
+        saveAppConfig(AppConfigKeys.PLAYER_BACKGROUND_STYLE, style.key)
     }
 
     fun saveAccentColor(color: String) {
@@ -167,5 +194,14 @@ class SettingsManager(
         } else {
             io.github.audiz.debug.UiWatchdog.stop()
         }
+    }
+
+    fun toggleAiLabels(enabled: Boolean) {
+        showAiLabels = enabled
+        saveAppConfig(AppConfigKeys.SHOW_AI_LABELS, enabled.toString())
+    }
+
+    fun saveShowAiLabels(enabled: Boolean) {
+        toggleAiLabels(enabled)
     }
 }

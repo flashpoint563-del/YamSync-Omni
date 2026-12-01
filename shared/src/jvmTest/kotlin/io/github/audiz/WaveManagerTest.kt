@@ -334,5 +334,22 @@ class WaveManagerTest {
             saveAppConfig(AppConfigKeys.LAST_WAVE_STYLE, originalStyle ?: "")
         }
     }
+
+    @Test
+    fun testPreloadInstallInitialTracksDoesNotActivateWaveMode() {
+        val waveManager = WaveManager(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            repository = MusicRepository(),
+            getAccessToken = { "" }
+        )
+        val tracks = listOf(createDummyTrack("1", "Preloaded 1"), createDummyTrack("2", "Preloaded 2"))
+
+        waveManager.installInitialTracks(tracks = tracks, restoredTrack = null, activateWaveMode = false)
+        assertFalse(waveManager.isWaveMode, "Background preload must not hijack isWaveMode")
+        assertEquals(2, waveManager.waveTracks.size)
+
+        waveManager.installInitialTracks(tracks = tracks, restoredTrack = null, activateWaveMode = true)
+        assertTrue(waveManager.isWaveMode, "Active wave installation must enable isWaveMode")
+    }
 }
 

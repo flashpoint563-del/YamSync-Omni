@@ -1,0 +1,926 @@
+package io.github.audiz.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.dp
+import io.github.audiz.dsp.AudioVisualizer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+private const val COVER_ALIGNED_HOLD_SEC = 0.72f
+private const val FLOW_RAMP_DURATION_SEC = 2.40f
+private const val SETTLE_TO_HOME_DURATION_SEC = 0.75f
+private const val TRANSITION_FRAME_INTERVAL_NS = 33_000_000L
+private const val STEADY_FRAME_INTERVAL_NS = 41_500_000L
+
+internal const val FLUID_BASE_FLOW_SPEED = 0.16f
+internal const val FLUID_START_TAU_SEC = 0.28f
+internal const val FLUID_PAUSE_COAST_TAU_SEC = 1.15f
+internal const val FLUID_BASS_ATTACK_TAU_SEC = 0.016f
+internal const val FLUID_BASS_RELEASE_TAU_SEC = 0.21f
+internal const val FLUID_BASS_PAUSE_RELEASE_TAU_SEC = 0.85f
+internal const val FLUID_BASS_MAX_BOOST = 9.50f
+internal const val FLUID_BASS_FLOOR_RISE_TAU_SEC = 0.90f
+internal const val FLUID_BASS_FLOOR_FALL_TAU_SEC = 0.35f
+
+internal fun computeFluidBassTarget(
+    bands: FloatArray,
+    isPlaying: Boolean,
+    restingLevel: Float = AudioVisualizer.RESTING_LEVEL,
+    bassFloor: Float = 0f
+): Float {
+    if (!isPlaying || bands.isEmpty()) return 0f
+    val normScale = 1f / (1f - restingLevel).coerceAtLeast(0.01f)
+    val subBass = ((bands.getOrElse(0) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f)
+    val lowBass = ((bands.getOrElse(1) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f)
+    val rawCombined = (subBass * 0.78f + lowBass * 0.22f).coerceIn(0f, 1f)
+    val floor = bassFloor.coerceIn(0f, 0.72f)
+    val transientExcess = ((rawCombined - floor * 0.78f) / (1f - floor * 0.78f).coerceAtLeast(0.18f)).coerceIn(0f, 1f)
+    val gated = ((rawCombined - 0.04f) / 0.96f).coerceIn(0f, 1f)
+    val blended = (transientExcess * 0.74f + gated * 0.26f).coerceIn(0f, 1f)
+    return (blended * sqrt(blended)).coerceIn(0f, 1f)
+}
+
+internal data class FluidMotionTickResult(
+    val nextSpeed: Float,
+    val nextBass: Float,
+    val nextBassFloor: Float,
+    val phaseDelta: Float
+)
+
+internal fun stepFluidMotion(
+    dtSec: Float,
+    isPlaying: Boolean,
+    currentSpeed: Float,
+    currentBass: Float,
+    bands: FloatArray,
+    flowBlend: Float,
+    restingLevel: Float = AudioVisualizer.RESTING_LEVEL,
+    currentBassFloor: Float = 0f
+): FluidMotionTickResult {
+    val safeDt = dtSec.coerceIn(0f, 0.25f)
+    val targetSpeed = if (isPlaying) 1f else 0f
+    val speedTau = if (isPlaying) FLUID_START_TAU_SEC else FLUID_PAUSE_COAST_TAU_SEC
+    val speedAlpha = 1f - exp(-safeDt / speedTau)
+    var nextSpeed = (currentSpeed + speedAlpha * (targetSpeed - currentSpeed)).coerceIn(0f, 1f)
+    if (!isPlaying && nextSpeed < 0.003f) nextSpeed = 0f
+
+    val normScale = 1f / (1f - restingLevel).coerceAtLeast(0.01f)
+    val subBass = if (isPlaying && bands.isNotEmpty()) ((bands.getOrElse(0) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f) else 0f
+    val lowBass = if (isPlaying && bands.isNotEmpty()) ((bands.getOrElse(1) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f) else 0f
+    val rawCombined = (subBass * 0.78f + lowBass * 0.22f).coerceIn(0f, 1f)
+
+    val floorTau = when {
+        !isPlaying -> FLUID_PAUSE_COAST_TAU_SEC
+        rawCombined > currentBassFloor -> FLUID_BASS_FLOOR_RISE_TAU_SEC
+        else -> FLUID_BASS_FLOOR_FALL_TAU_SEC
+    }
+    val floorAlpha = 1f - exp(-safeDt / floorTau)
+    var nextBassFloor = (currentBassFloor + floorAlpha * ((if (isPlaying) rawCombined else 0f) - currentBassFloor)).coerceIn(0f, 1f)
+    if (!isPlaying && nextBassFloor < 0.003f) nextBassFloor = 0f
+
+    val bassTarget = computeFluidBassTarget(bands, isPlaying, restingLevel, currentBassFloor)
+    val bassTau = when {
+        !isPlaying -> FLUID_BASS_PAUSE_RELEASE_TAU_SEC
+        bassTarget > currentBass -> FLUID_BASS_ATTACK_TAU_SEC
+        else -> FLUID_BASS_RELEASE_TAU_SEC
+    }
+    val bassAlpha = 1f - exp(-safeDt / bassTau)
+    var nextBass = (currentBass + bassAlpha * (bassTarget - currentBass)).coerceIn(0f, 1f)
+    if (!isPlaying && nextBass < 0.003f) nextBass = 0f
+
+    val bassMultiplier = 1f + nextBass * FLUID_BASS_MAX_BOOST * (0.35f + 0.65f * nextBass)
+    val effectiveBlend = flowBlend.coerceIn(0f, 1f)
+    val phaseDelta = safeDt * nextSpeed * FLUID_BASE_FLOW_SPEED * bassMultiplier * effectiveBlend
+    return FluidMotionTickResult(
+        nextSpeed = nextSpeed,
+        nextBass = nextBass,
+        nextBassFloor = nextBassFloor,
+        phaseDelta = phaseDelta
+    )
+}
+
+/**
+ * Общее состояние «шёлкового» движения живого фона полноэкранного плеера (Apple Music Silk).
+ * Значения читаются только внутри `DrawScope` / `graphicsLayer`, без покадровой перекомпозиции.
+ */
+@Stable
+class LiquidMeshMotionState internal constructor(
+    internal val phaseState: State<Float>,
+    internal val vibrancyState: State<Float>,
+    internal val energyState: State<Float>,
+    internal val flowBlendState: State<Float>,
+    internal val bassState: State<Float> = mutableFloatStateOf(0f),
+) {
+    val phase: Float get() = phaseState.value
+    val vibrancy: Float get() = vibrancyState.value
+    val energy: Float get() = energyState.value
+    val flowBlend: Float get() = flowBlendState.value
+    val bass: Float get() = bassState.value
+}
+
+@Composable
+fun rememberLiquidMeshMotionState(
+    isPlaying: Boolean,
+    isActiveProvider: () -> Boolean = { true },
+    resetKey: Any? = null,
+    backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK
+): LiquidMeshMotionState {
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val currentIsActive by rememberUpdatedState(isActiveProvider)
+    val currentResetKey by rememberUpdatedState(resetKey)
+    val currentBackgroundStyle by rememberUpdatedState(backgroundStyle)
+
+    val motionSpeedState = animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "liquidMeshMotionSpeed"
+    )
+    val vibrancyState = animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.86f,
+        animationSpec = tween(
+            durationMillis = if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) 900 else 240,
+            easing = FastOutSlowInEasing
+        ),
+        label = "liquidMeshVibrancy"
+    )
+
+    val phaseState = remember { mutableFloatStateOf(0f) }
+    val energyState = remember { mutableFloatStateOf(0f) }
+    val flowBlendState = remember { mutableFloatStateOf(0f) }
+    val fluidSpeedState = remember { mutableFloatStateOf(if (isPlaying) 1f else 0f) }
+    val fluidBassState = remember { mutableFloatStateOf(0f) }
+    val fluidBassFloorState = remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(Unit) {
+        var lastRenderedNanos = 0L
+        var lastRenderMark: TimeMark? = null
+        var lastSeenResetKey = currentResetKey
+        var settleToHome = false
+        var holdRemainingSec = COVER_ALIGNED_HOLD_SEC
+        var flowProgress = 0f
+
+        fun shouldTick(): Boolean {
+            if (!currentIsActive()) return false
+            if (currentResetKey != lastSeenResetKey || settleToHome) return true
+            if (currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
+                return currentIsPlaying ||
+                    fluidSpeedState.floatValue > 0.003f ||
+                    fluidBassState.floatValue > 0.003f ||
+                    energyState.floatValue > 0.002f
+            }
+            return currentIsPlaying ||
+                motionSpeedState.value > 0.001f ||
+                energyState.floatValue > 0.002f
+        }
+
+        while (true) {
+            if (!shouldTick()) {
+                lastRenderedNanos = 0L
+                lastRenderMark = null
+                snapshotFlow { shouldTick() }.first { it }
+                continue
+            }
+
+            val isFluidStyle = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
+            val isTransitionPhase = settleToHome ||
+                (if (isFluidStyle) {
+                    fluidSpeedState.floatValue in 0.003f..0.997f || fluidBassState.floatValue > 0.02f
+                } else {
+                    motionSpeedState.value in 0.001f..0.999f
+                }) ||
+                flowProgress in 0.001f..0.999f
+            val targetIntervalNs = if (isTransitionPhase) TRANSITION_FRAME_INTERVAL_NS else STEADY_FRAME_INTERVAL_NS
+            val mark = lastRenderMark
+            if (mark != null) {
+                val remainingMs = (targetIntervalNs - mark.elapsedNow().inWholeNanoseconds) / 1_000_000L - 2L
+                if (remainingMs > 0L) {
+                    delay(remainingMs)
+                    if (!shouldTick()) continue
+                }
+            }
+
+            withInfiniteAnimationFrameNanos { frameNanos ->
+                val latestKey = currentResetKey
+                if (latestKey != lastSeenResetKey) {
+                    lastSeenResetKey = latestKey
+                    if (flowProgress > 0.02f) {
+                        settleToHome = true
+                    } else {
+                        flowProgress = 0f
+                        flowBlendState.floatValue = 0f
+                        phaseState.floatValue = 0f
+                        holdRemainingSec = COVER_ALIGNED_HOLD_SEC
+                        settleToHome = false
+                    }
+                }
+
+                if (!currentIsActive()) {
+                    lastRenderedNanos = 0L
+                    lastRenderMark = null
+                    return@withInfiniteAnimationFrameNanos
+                }
+
+                if (lastRenderedNanos == 0L) {
+                    lastRenderedNanos = frameNanos
+                    lastRenderMark = TimeSource.Monotonic.markNow()
+                    return@withInfiniteAnimationFrameNanos
+                }
+
+                val elapsedNs = frameNanos - lastRenderedNanos
+                val minGuardNs = if (settleToHome) 16_000_000L else (targetIntervalNs * 3L) / 4L
+                if (elapsedNs < minGuardNs) {
+                    return@withInfiniteAnimationFrameNanos
+                }
+
+                val dtSec = (elapsedNs.coerceIn(0L, 90_000_000L)) / 1_000_000_000f
+                lastRenderedNanos = frameNanos
+                lastRenderMark = TimeSource.Monotonic.markNow()
+
+                val playing = currentIsPlaying
+                val isFluidStyleNow = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
+                val bands = if (isFluidStyleNow) {
+                    AudioVisualizer.consumeFluidBassBands(playing)
+                } else {
+                    AudioVisualizer.peekTargetBands(playing)
+                }
+                val normScale = 1f / (1f - AudioVisualizer.RESTING_LEVEL).coerceAtLeast(0.01f)
+                val weightedRaw = (
+                    (bands[0] * 0.25f + bands[1] * 0.25f + bands[2] * 0.30f + bands[3] * 0.14f + bands[4] * 0.06f - AudioVisualizer.RESTING_LEVEL) *
+                        normScale
+                    ).coerceIn(0f, 1f)
+                val paceRaw = if (playing) AudioVisualizer.currentPaceFactor().coerceIn(0f, 1f) else 0f
+                val baseEnergyTarget = if (playing) (weightedRaw * 0.62f + paceRaw * 0.38f).coerceIn(0f, 1f) else 0f
+
+                if (settleToHome) {
+                    val prevEnergy = energyState.floatValue
+                    val energyAlpha = 1f - exp(-dtSec / 0.18f)
+                    var nextEnergy = (prevEnergy + energyAlpha * (baseEnergyTarget - prevEnergy)).coerceIn(0f, 1f)
+                    if (!playing && nextEnergy < 0.002f) nextEnergy = 0f
+                    if (nextEnergy != prevEnergy) energyState.floatValue = nextEnergy
+
+                    if (isFluidStyleNow) {
+                        val step = stepFluidMotion(
+                            dtSec = dtSec,
+                            isPlaying = playing,
+                            currentSpeed = fluidSpeedState.floatValue,
+                            currentBass = fluidBassState.floatValue,
+                            bands = bands,
+                            flowBlend = 0f,
+                            currentBassFloor = fluidBassFloorState.floatValue
+                        )
+                        fluidSpeedState.floatValue = step.nextSpeed
+                        fluidBassState.floatValue = step.nextBass
+                        fluidBassFloorState.floatValue = step.nextBassFloor
+                    }
+
+                    flowProgress = (flowProgress - dtSec / SETTLE_TO_HOME_DURATION_SEC).coerceAtLeast(0f)
+                    val blend = flowProgress * flowProgress * (3f - 2f * flowProgress)
+                    flowBlendState.floatValue = blend
+                    var nextPhase = phaseState.floatValue + dtSec * (if (isFluidStyleNow) 0.16f else 0.32f) * blend
+                    if (nextPhase > 1256.637f) nextPhase -= 1256.637f
+                    phaseState.floatValue = nextPhase
+                    if (flowProgress <= 0f) {
+                        settleToHome = false
+                        phaseState.floatValue = 0f
+                        holdRemainingSec = COVER_ALIGNED_HOLD_SEC
+                    }
+                } else if (isFluidStyleNow) {
+                    if (playing && holdRemainingSec > 0f) {
+                        holdRemainingSec = (holdRemainingSec - dtSec).coerceAtLeast(0f)
+                        if (flowBlendState.floatValue != 0f) flowBlendState.floatValue = 0f
+                        if (phaseState.floatValue != 0f) phaseState.floatValue = 0f
+                        flowProgress = 0f
+                    } else if (playing) {
+                        flowProgress = (flowProgress + dtSec / FLOW_RAMP_DURATION_SEC).coerceAtMost(1f)
+                        val blend = flowProgress * flowProgress * (3f - 2f * flowProgress)
+                        if (flowBlendState.floatValue != blend) flowBlendState.floatValue = blend
+                    } else if (flowProgress <= 0.001f && holdRemainingSec > 0.15f) {
+                        holdRemainingSec = (holdRemainingSec - dtSec).coerceAtLeast(0.15f)
+                    }
+
+                    val step = stepFluidMotion(
+                        dtSec = dtSec,
+                        isPlaying = playing,
+                        currentSpeed = fluidSpeedState.floatValue,
+                        currentBass = fluidBassState.floatValue,
+                        bands = bands,
+                        flowBlend = flowBlendState.floatValue,
+                        currentBassFloor = fluidBassFloorState.floatValue
+                    )
+                    fluidSpeedState.floatValue = step.nextSpeed
+                    fluidBassState.floatValue = step.nextBass
+                    fluidBassFloorState.floatValue = step.nextBassFloor
+
+                    val fluidEnergyTarget = if (playing) max(baseEnergyTarget, step.nextBass * 0.92f) else 0f
+                    val prevEnergy = energyState.floatValue
+                    val energyTau = when {
+                        !playing -> FLUID_PAUSE_COAST_TAU_SEC
+                        fluidEnergyTarget > prevEnergy -> 0.08f
+                        else -> 0.35f
+                    }
+                    val energyAlpha = 1f - exp(-dtSec / energyTau)
+                    var nextEnergy = (prevEnergy + energyAlpha * (fluidEnergyTarget - prevEnergy)).coerceIn(0f, 1f)
+                    if (!playing && nextEnergy < 0.002f) nextEnergy = 0f
+                    if (nextEnergy != prevEnergy) energyState.floatValue = nextEnergy
+
+                    if (step.phaseDelta > 0f) {
+                        var nextPhase = phaseState.floatValue + step.phaseDelta
+                        if (nextPhase > 1256.637f) nextPhase -= 1256.637f
+                        phaseState.floatValue = nextPhase
+                    }
+                } else {
+                    val prevEnergy = energyState.floatValue
+                    val energyTau = when {
+                        !playing -> 0.18f
+                        baseEnergyTarget > prevEnergy -> 0.95f
+                        else -> 1.65f
+                    }
+                    val energyAlpha = 1f - exp(-dtSec / energyTau)
+                    var nextEnergy = (prevEnergy + energyAlpha * (baseEnergyTarget - prevEnergy)).coerceIn(0f, 1f)
+                    if (!playing && nextEnergy < 0.002f) nextEnergy = 0f
+                    if (nextEnergy != prevEnergy) {
+                        energyState.floatValue = nextEnergy
+                    }
+
+                    if (playing) {
+                        if (holdRemainingSec > 0f) {
+                            holdRemainingSec = (holdRemainingSec - dtSec).coerceAtLeast(0f)
+                            if (flowBlendState.floatValue != 0f) flowBlendState.floatValue = 0f
+                            if (phaseState.floatValue != 0f) phaseState.floatValue = 0f
+                            flowProgress = 0f
+                        } else {
+                            flowProgress = (flowProgress + dtSec / FLOW_RAMP_DURATION_SEC).coerceAtMost(1f)
+                            val blend = flowProgress * flowProgress * (3f - 2f * flowProgress)
+                            if (flowBlendState.floatValue != blend) flowBlendState.floatValue = blend
+
+                            val speedMultiplier = 1f + nextEnergy * 0.55f
+                            var nextPhase = phaseState.floatValue +
+                                dtSec * motionSpeedState.value * 0.66f * speedMultiplier * blend
+                            if (nextPhase > 1256.637f) nextPhase -= 1256.637f
+                            phaseState.floatValue = nextPhase
+                        }
+                    } else {
+                        if (flowProgress <= 0.001f && holdRemainingSec > 0.15f) {
+                            holdRemainingSec = (holdRemainingSec - dtSec).coerceAtLeast(0.15f)
+                        }
+                        val speed = motionSpeedState.value
+                        val blend = flowBlendState.floatValue
+                        if (speed > 0.001f && blend > 0.001f) {
+                            var nextPhase = phaseState.floatValue + dtSec * speed * 0.66f * blend
+                            if (nextPhase > 1256.637f) nextPhase -= 1256.637f
+                            phaseState.floatValue = nextPhase
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return remember(phaseState, vibrancyState, energyState, flowBlendState, fluidBassState) {
+        LiquidMeshMotionState(
+            phaseState = phaseState,
+            vibrancyState = vibrancyState,
+            energyState = energyState,
+            flowBlendState = flowBlendState,
+            bassState = fluidBassState,
+        )
+    }
+}
+
+/**
+ * 🌊 Живой фон полноэкранного плеера в стиле Apple Music Silk:
+ * - Сначала располагает цвета по 9 точкам обложки (сетка 3×3) как прямое продолжение арта,
+ *   а затем плавно переходит в вязкое бесшовное перетекание.
+ * - Скорость и глубина цвета мягко зависят от долгой огибающей громкости и темпа (без резких вспышек).
+ */
+private fun createFluidSeed(): FloatArray = floatArrayOf(
+    Random.nextFloat() * (2f * PI.toFloat()),
+    Random.nextFloat() * 14f,
+    Random.nextFloat() * 14f,
+    Random.nextFloat() * (2f * PI.toFloat())
+)
+
+@Composable
+fun LiquidMeshBackground(
+    color1: Color?,
+    color2: Color?,
+    color3: Color?,
+    isPlaying: Boolean,
+    isDark: Boolean,
+    isActiveProvider: () -> Boolean = { true },
+    color4: Color? = null,
+    meshColors: List<Color> = emptyList(),
+    fluidAccents: List<Color> = emptyList(),
+    resetKey: Any? = null,
+    patternSeedKey: Any? = resetKey,
+    motionState: LiquidMeshMotionState? = null,
+    intensityProvider: () -> Float = { 1f },
+    lyricsProgressProvider: () -> Float = { 0f },
+    backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
+    modifier: Modifier = Modifier
+) {
+    val fallbackPrimary = MaterialTheme.colorScheme.surfaceVariant
+    val fallbackSecondary = MaterialTheme.colorScheme.secondaryContainer
+    val fallbackTertiary = MaterialTheme.colorScheme.primaryContainer
+    val baseColor = if (isDark) Color(0xFF0E0E13) else Color(0xFFF3F4F8)
+
+    val isFluidStyle = backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
+    val normalizeZone: (Color) -> Color = { raw ->
+        if (isFluidStyle) enhanceFluidMeshColor(raw, baseColor, isDark)
+        else normalizeDominantMeshColor(raw, baseColor, isDark)
+    }
+
+    val cTL = normalizeZone(meshColors.getOrNull(0) ?: color1 ?: fallbackPrimary)
+    val cTR = normalizeZone(meshColors.getOrNull(2) ?: color2 ?: color1 ?: fallbackSecondary)
+    val cBL = normalizeZone(meshColors.getOrNull(6) ?: color3 ?: color2 ?: fallbackTertiary)
+    val cBR = normalizeZone(meshColors.getOrNull(8) ?: color4 ?: color3 ?: color1 ?: fallbackSecondary)
+
+    val baseGrid = listOf(
+        cTL,
+        normalizeZone(meshColors.getOrNull(1) ?: lerp(cTL, cTR, 0.5f)),
+        cTR,
+        normalizeZone(meshColors.getOrNull(3) ?: lerp(cTL, cBL, 0.5f)),
+        normalizeZone(
+            meshColors.getOrNull(4) ?: lerp(lerp(cTL, cTR, 0.5f), lerp(cBL, cBR, 0.5f), 0.5f)
+        ),
+        normalizeZone(meshColors.getOrNull(5) ?: lerp(cTR, cBR, 0.5f)),
+        cBL,
+        normalizeZone(meshColors.getOrNull(7) ?: lerp(cBL, cBR, 0.5f)),
+        cBR,
+    )
+
+    val rawGrid = if (isFluidStyle && fluidAccents.isNotEmpty()) {
+        buildFluidMeshGrid(
+            baseGrid = baseGrid,
+            fluidAccents = fluidAccents,
+            baseColor = baseColor,
+            isDark = isDark
+        )
+    } else {
+        baseGrid
+    }
+
+    val animatedGrid = rawGrid.map { target ->
+        animateColorAsState(
+            targetValue = target,
+            animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
+        ).value
+    }
+
+    val activeMotion = motionState ?: rememberLiquidMeshMotionState(
+        isPlaying = isPlaying,
+        isActiveProvider = isActiveProvider,
+        resetKey = resetKey,
+        backgroundStyle = backgroundStyle
+    )
+
+    val resolvedPatternKey = patternSeedKey ?: resetKey
+    var lastPatternKey by remember { mutableStateOf<Any?>(resolvedPatternKey) }
+    var fluidSeed by remember {
+        mutableStateOf(
+            if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) createFluidSeed()
+            else floatArrayOf(0f, 0f, 0f, 0f)
+        )
+    }
+    val swirlPresenceAnim = remember { Animatable(1f) }
+    LaunchedEffect(resolvedPatternKey, backgroundStyle) {
+        if (backgroundStyle != PlayerBackgroundStyle.FLUID_GLITTER) {
+            lastPatternKey = resolvedPatternKey
+            if (swirlPresenceAnim.value != 1f) swirlPresenceAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (lastPatternKey == resolvedPatternKey && fluidSeed.all { it == 0f }) {
+            fluidSeed = createFluidSeed()
+            swirlPresenceAnim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (lastPatternKey != resolvedPatternKey) {
+            lastPatternKey = resolvedPatternKey
+            swirlPresenceAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            )
+            fluidSeed = createFluidSeed()
+            swirlPresenceAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+
+    LiquidMeshSurface(
+        colors = animatedGrid,
+        baseColor = baseColor,
+        phaseProvider = { activeMotion.phase },
+        vibrancyProvider = { activeMotion.vibrancy },
+        energyProvider = { activeMotion.energy },
+        flowBlendProvider = { activeMotion.flowBlend },
+        intensityProvider = intensityProvider,
+        lyricsProgressProvider = lyricsProgressProvider,
+        seedParams = fluidSeed,
+        swirlPresenceProvider = { swirlPresenceAnim.value },
+        bassProvider = { if (isFluidStyle) activeMotion.bass else 0f },
+        isDark = isDark,
+        backgroundStyle = backgroundStyle,
+        modifier = modifier
+    )
+}
+
+private fun normalizeDominantMeshColor(color: Color, baseColor: Color, isDark: Boolean): Color {
+    if (color.alpha < 0.05f) return baseColor
+    val maxChannel = max(color.red, max(color.green, color.blue))
+    val minChannel = min(color.red, min(color.green, color.blue))
+    return if (isDark) {
+        when {
+            maxChannel < 0.06f -> lerp(color, Color(0xFF1E222D), 0.48f)
+            minChannel > 0.88f -> lerp(color, Color(0xFF7B8598), 0.42f)
+            else -> color
+        }
+    } else {
+        when {
+            maxChannel < 0.14f -> lerp(color, Color(0xFF7A8296), 0.48f)
+            minChannel > 0.93f -> lerp(color, Color(0xFFD2D8E6), 0.30f)
+            else -> color
+        }
+    }
+}
+
+private fun normalizeFluidAccentColor(color: Color, baseColor: Color, isDark: Boolean): Color {
+    if (color.alpha < 0.05f) return baseColor
+    val minChannel = min(color.red, min(color.green, color.blue))
+    return if (isDark) {
+        if (minChannel > 0.90f) lerp(color, Color(0xFF9EAAC2), 0.25f) else color
+    } else {
+        if (minChannel > 0.93f) lerp(color, Color(0xFFD2D8E6), 0.20f) else color
+    }
+}
+
+internal fun fluidColorDistSq(a: Color, b: Color): Float {
+    val dr = a.red - b.red
+    val dg = a.green - b.green
+    val db = a.blue - b.blue
+    return dr * dr + dg * dg + db * db
+}
+
+internal fun buildFluidMeshGrid(
+    baseGrid: List<Color>,
+    fluidAccents: List<Color>,
+    baseColor: Color,
+    isDark: Boolean
+): List<Color> {
+    if (fluidAccents.isEmpty() || baseGrid.isEmpty()) return baseGrid
+    val accents = fluidAccents.map {
+        enhanceFluidMeshColor(normalizeFluidAccentColor(it, baseColor, isDark), baseColor, isDark)
+    }
+    val result = baseGrid.toMutableList()
+    val candidateSlots = intArrayOf(4, 1, 6, 3, 8, 0, 2, 5, 7)
+    val neutralSlots = candidateSlots.filter { slot ->
+        slot < result.size && isNeutralOrDarkFluidSlot(result[slot])
+    }
+
+    val unrepresentedAccents = accents.filter { accent ->
+        baseGrid.none { gridColor -> fluidColorDistSq(gridColor, accent) < 0.09f }
+    }.sortedByDescending { accent ->
+        val minDist = baseGrid.minOfOrNull { fluidColorDistSq(it, accent) } ?: 0f
+        val maxCh = max(accent.red, max(accent.green, accent.blue))
+        val minCh = min(accent.red, min(accent.green, accent.blue))
+        val chroma = maxCh - minCh
+        chroma * 0.7f + minDist * 0.6f
+    }
+
+    val placedInNeutral = mutableListOf<Color>()
+    if (neutralSlots.isNotEmpty()) {
+        val orderedForNeutral = unrepresentedAccents + accents.filter { it !in unrepresentedAccents }
+        neutralSlots.take(accents.size.coerceAtMost(4)).forEachIndexed { idx, slot ->
+            val chosen = orderedForNeutral[idx % orderedForNeutral.size]
+            result[slot] = chosen
+            placedInNeutral += chosen
+        }
+    }
+
+    if (unrepresentedAccents.isNotEmpty()) {
+        val focalSlots = intArrayOf(4, 3, 6, 1, 8).filter { slot ->
+            slot < result.size && slot !in neutralSlots
+        }
+        val targetTotalSlots = if (unrepresentedAccents.size >= 2) 3 else 2
+        val placedAccentSlots = placedInNeutral.count { placed ->
+            unrepresentedAccents.any { fluidColorDistSq(it, placed) < 0.05f }
+        }
+        val missingDistinct = unrepresentedAccents.filter { acc ->
+            placedInNeutral.none { fluidColorDistSq(it, acc) < 0.05f }
+        }
+        val slotsToInject = when {
+            missingDistinct.isNotEmpty() -> maxOf(missingDistinct.size, targetTotalSlots - placedAccentSlots)
+            neutralSlots.size < targetTotalSlots -> (targetTotalSlots - placedAccentSlots).coerceAtLeast(0)
+            else -> 0
+        }
+        val injectionSource = if (missingDistinct.isNotEmpty()) missingDistinct else unrepresentedAccents
+        focalSlots.take(slotsToInject).forEachIndexed { idx, slot ->
+            result[slot] = injectionSource[idx % injectionSource.size]
+        }
+    }
+
+    return result
+}
+
+private fun isNeutralOrDarkFluidSlot(color: Color): Boolean {
+    val maxCh = max(color.red, max(color.green, color.blue))
+    val minCh = min(color.red, min(color.green, color.blue))
+    val chroma = maxCh - minCh
+    return maxCh < 0.24f || chroma < 0.10f
+}
+
+private fun enhanceFluidMeshColor(color: Color, baseColor: Color, isDark: Boolean): Color {
+    if (color.alpha < 0.05f) return baseColor
+    val maxChannel = max(color.red, max(color.green, color.blue))
+    val minChannel = min(color.red, min(color.green, color.blue))
+    val bounded = if (isDark) {
+        when {
+            maxChannel < 0.05f -> lerp(color, Color(0xFF1A1E2B), 0.36f)
+            minChannel > 0.94f -> lerp(color, Color(0xFFA8B3C8), 0.25f)
+            else -> color
+        }
+    } else {
+        when {
+            maxChannel < 0.14f -> lerp(color, Color(0xFF7A8296), 0.42f)
+            minChannel > 0.95f -> lerp(color, Color(0xFFD8DFED), 0.22f)
+            else -> color
+        }
+    }
+    val luma = bounded.red * 0.299f + bounded.green * 0.587f + bounded.blue * 0.114f
+    val chroma = max(bounded.red, max(bounded.green, bounded.blue)) - min(bounded.red, min(bounded.green, bounded.blue))
+    if (chroma < 0.03f) return bounded
+    val satScale = if (isDark) 1.18f else 1.12f
+    return Color(
+        red = (luma + (bounded.red - luma) * satScale).coerceIn(0f, 1f),
+        green = (luma + (bounded.green - luma) * satScale).coerceIn(0f, 1f),
+        blue = (luma + (bounded.blue - luma) * satScale).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+}
+
+@Composable
+internal expect fun LiquidMeshSurface(
+    colors: List<Color>,
+    baseColor: Color,
+    phaseProvider: () -> Float,
+    vibrancyProvider: () -> Float,
+    energyProvider: () -> Float,
+    flowBlendProvider: () -> Float,
+    intensityProvider: () -> Float,
+    lyricsProgressProvider: () -> Float = { 0f },
+    seedParams: FloatArray = floatArrayOf(0f, 0f, 0f, 0f),
+    swirlPresenceProvider: () -> Float = { 1f },
+    bassProvider: () -> Float = { 0f },
+    isDark: Boolean,
+    backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
+    modifier: Modifier = Modifier
+)
+
+@Composable
+private fun rememberFallbackGrainBrush(): ShaderBrush {
+    return remember {
+        val size = 64
+        val bitmap = ImageBitmap(size, size)
+        val canvas = ComposeCanvas(bitmap)
+        val paint = androidx.compose.ui.graphics.Paint()
+        var rng = 0x517CC1B7
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                rng = rng xor (rng shl 13)
+                rng = rng xor (rng ushr 17)
+                rng = rng xor (rng shl 5)
+                val u1 = (rng and 0xFF) / 255f
+                val u2 = ((rng ushr 8) and 0xFF) / 255f
+                val tri = (u1 + u2) - 1f
+                val a = (abs(tri) * 0.08f).coerceIn(0f, 1f)
+                paint.color = if (tri >= 0f) Color.White.copy(alpha = a) else Color.Black.copy(alpha = a)
+                canvas.drawRect(
+                    left = x.toFloat(),
+                    top = y.toFloat(),
+                    right = (x + 1).toFloat(),
+                    bottom = (y + 1).toFloat(),
+                    paint = paint
+                )
+            }
+        }
+        ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated))
+    }
+}
+
+@Composable
+internal fun LiquidMeshFallbackCanvas(
+    colors: List<Color>,
+    baseColor: Color,
+    phaseProvider: () -> Float,
+    vibrancyProvider: () -> Float,
+    energyProvider: () -> Float,
+    flowBlendProvider: () -> Float,
+    intensityProvider: () -> Float,
+    lyricsProgressProvider: () -> Float = { 0f },
+    seedParams: FloatArray = floatArrayOf(0f, 0f, 0f, 0f),
+    swirlPresenceProvider: () -> Float = { 1f },
+    bassProvider: () -> Float = { 0f },
+    isDark: Boolean,
+    backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
+    modifier: Modifier = Modifier
+) {
+    val isFluidStyle = backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
+    val grainBrush = if (isFluidStyle) rememberFallbackGrainBrush() else null
+    val fluidBlurDp = if (isFluidStyle) {
+        (1.5f + 2.5f * lyricsProgressProvider().coerceIn(0f, 1f)).dp
+    } else 0.dp
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isFluidStyle) Modifier.blur(fluidBlurDp) else Modifier)
+        ) {
+            val phase = phaseProvider() + if (isFluidStyle) seedParams.getOrElse(3) { 0f } else 0f
+            val vibrancy = vibrancyProvider()
+            val energy = energyProvider()
+            val fb = flowBlendProvider().coerceIn(0f, 1f)
+            val bass = if (isFluidStyle) bassProvider().coerceIn(0f, 1f) * fb else 0f
+            val fluidFb = if (isFluidStyle) {
+                (0.45f + 0.55f * fb) * swirlPresenceProvider().coerceIn(0f, 1f)
+            } else fb
+            val intensity = intensityProvider().coerceIn(0.45f, 1.15f)
+
+            val liveScale = (0.86f + 0.14f * vibrancy + 0.08f * energy * fb + 0.10f * bass) * intensity
+            val blobAlpha = (if (isDark) 0.54f else 0.44f) * liveScale.coerceAtMost(1.06f)
+            drawRect(baseColor)
+
+            val w = size.width.coerceAtLeast(1f)
+            val h = size.height.coerceAtLeast(1f)
+            val radiusBase = if (isFluidStyle) {
+                max(w, h) * (0.56f + 0.14f * fluidFb + 0.08f * bass)
+            } else {
+                max(w, h) * (0.44f + 0.10f * fb)
+            }
+
+            fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
+            val motionBlend = if (isFluidStyle) fluidFb else fb
+
+            val centers = arrayOf(
+                Offset(
+                    w * lerpF(0.14f, 0.14f + 0.34f * (1f - cos(phase * 0.72f)) + 0.08f * sin(phase * 1.13f), motionBlend),
+                    h * lerpF(0.13f, 0.13f + 0.24f * (1f - cos(phase * 0.58f)) + 0.12f * sin(phase * 0.44f), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.50f, 0.50f + 0.32f * sin(phase * 0.65f), motionBlend),
+                    h * lerpF(0.12f, 0.12f + 0.26f * (1f - cos(phase * 0.53f)), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.86f, 0.86f - 0.34f * (1f - cos(phase * 0.69f)) - 0.08f * sin(phase * 1.07f), motionBlend),
+                    h * lerpF(0.13f, 0.13f + 0.24f * (1f - cos(phase * 0.55f)) + 0.10f * sin(phase * 0.41f), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.11f, 0.11f + 0.36f * (1f - cos(phase * 0.61f)), motionBlend),
+                    h * lerpF(0.37f, 0.37f + 0.24f * sin(phase * 0.52f), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.50f, 0.50f + 0.32f * sin(phase * 0.76f), motionBlend),
+                    h * lerpF(0.37f, 0.37f - 0.22f * sin(phase * 0.63f) + 0.14f * (1f - cos(phase * 0.49f)), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.89f, 0.89f - 0.36f * (1f - cos(phase * 0.66f)), motionBlend),
+                    h * lerpF(0.37f, 0.37f + 0.26f * sin(phase * 0.48f), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.14f, 0.14f + 0.34f * (1f - cos(phase * 0.63f)) + 0.08f * sin(phase * 0.95f), motionBlend),
+                    h * lerpF(0.67f, 0.67f - 0.24f * (1f - cos(phase * 0.57f)) + 0.10f * sin(phase * 0.43f), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.50f, 0.50f + 0.30f * sin(phase * 0.68f), motionBlend),
+                    h * lerpF(0.69f, 0.69f - 0.25f * (1f - cos(phase * 0.54f)), motionBlend)
+                ),
+                Offset(
+                    w * lerpF(0.86f, 0.86f - 0.34f * (1f - cos(phase * 0.67f)) - 0.08f * sin(phase * 0.91f), motionBlend),
+                    h * lerpF(0.67f, 0.67f - 0.24f * (1f - cos(phase * 0.51f)) - 0.10f * sin(phase * 0.46f), motionBlend)
+                ),
+            )
+
+            for (i in 0 until min(colors.size, centers.size)) {
+                val c = centers[i]
+                val col = colors[i]
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(col.copy(alpha = blobAlpha), Color.Transparent),
+                        center = c,
+                        radius = radiusBase
+                    ),
+                    radius = radiusBase,
+                    center = c
+                )
+            }
+
+            if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER && fb > 0.02f) {
+                val bestHighlight = colors.maxByOrNull { c ->
+                    val mx = max(c.red, max(c.green, c.blue))
+                    val mn = min(c.red, min(c.green, c.blue))
+                    (mx - mn) * 1.4f + mx * 0.3f
+                } ?: baseColor
+                val shimmerHighlight = lerp(bestHighlight, Color.White, 0.25f)
+                val shimmerCenter = Offset(
+                    w * (0.52f + 0.26f * sin(phase * 0.42f)),
+                    h * (0.44f + 0.22f * cos(phase * 0.37f))
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            shimmerHighlight.copy(alpha = 0.16f * fb * intensity),
+                            Color.Transparent
+                        ),
+                        center = shimmerCenter,
+                        radius = radiusBase * 0.72f
+                    ),
+                    radius = radiusBase * 0.72f,
+                    center = shimmerCenter
+                )
+                for (idx in 0 until 72) {
+                    val seed = idx * 1.6180339f
+                    val px = ((sin(seed * 19.3f + phase * 0.28f) * 0.5f + 0.5f) * w)
+                    val py = ((cos(seed * 27.7f - phase * 0.21f) * 0.5f + 0.5f) * h)
+                    val twinkle = (0.35f + 0.65f * (0.5f + 0.5f * sin(seed * 11.0f + phase * 1.6f)))
+                    val rPx = if (idx % 5 == 0) 1.3f else 0.85f
+                    val alpha = (0.42f * fb * twinkle * intensity * (1f + 0.55f * bass)).coerceIn(0f, 0.85f)
+                    drawCircle(
+                        color = if (idx % 2 == 0) shimmerHighlight.copy(alpha = alpha) else Color.White.copy(alpha = alpha * 0.85f),
+                        radius = rPx,
+                        center = Offset(px, py)
+                    )
+                }
+            }
+
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = if (isDark) {
+                        listOf(
+                            Color.Transparent,
+                            Color(0xFF0E0E13).copy(alpha = 0.14f),
+                            Color(0xFF0E0E13).copy(alpha = 0.42f)
+                        )
+                    } else {
+                        listOf(
+                            Color(0xFFF3F4F8).copy(alpha = 0.08f),
+                            Color(0xFFF3F4F8).copy(alpha = 0.16f),
+                            Color(0xFFF3F4F8).copy(alpha = 0.38f)
+                        )
+                    }
+                )
+            )
+        }
+        if (grainBrush != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = grainBrush,
+                    size = Size(size.width, size.height),
+                    alpha = if (isDark) 0.92f else 0.72f
+                )
+            }
+        }
+    }
+}

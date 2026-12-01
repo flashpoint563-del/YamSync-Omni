@@ -3,7 +3,7 @@ package io.github.audiz.ui.sync
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,16 +17,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.audiz.currentTimeMillis
 import io.github.audiz.sync.YamSyncConnectionState
 import io.github.audiz.sync.YamSyncKnownDevice
 import io.github.audiz.sync.YamSyncManager
-import io.github.audiz.currentTimeMillis
+import io.github.audiz.ui.AppDropdownMenu
+import io.github.audiz.ui.GlassCloseButton
+import io.github.audiz.ui.GlassIconAction
+import io.github.audiz.ui.GlassPrimaryButton
+import io.github.audiz.ui.GlassSectionCard
 import kotlinx.coroutines.delay
 
 internal fun sanitizeErrorMessage(err: String): String {
@@ -65,48 +67,6 @@ internal fun formatLastSeen(lastSeenMs: Long): String {
     }
 }
 
-/** Сегментный переключатель на всю ширину: используется для вкладок и подрежимов окна синхронизации. */
-@Composable
-internal fun SyncSegmentedControl(
-    options: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        modifier = modifier.fillMaxWidth().height(40.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxSize().padding(3.dp)) {
-            options.forEachIndexed { index, title ->
-                val selected = index == selectedIndex
-                Box(
-                    modifier = Modifier
-                        // Ширина пропорциональна длине подписи, чтобы «Плейлисты · 4» не обрезались рядом с коротким «Связь»
-                        .weight(title.length.coerceAtLeast(4).toFloat())
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                        .pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { onSelect(index) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
 @Composable
 internal fun YamSyncDialogHeader(
     syncManager: YamSyncManager,
@@ -124,22 +84,25 @@ internal fun YamSyncDialogHeader(
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 4.dp, bottom = 10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             val (statusText, statusColor) = when (state) {
                 is YamSyncConnectionState.Connected -> "Связано" to Color(0xFF2DD881)
                 is YamSyncConnectionState.Syncing -> "Синхронизация…" to Color(0xFF2DD881)
                 is YamSyncConnectionState.Hosting -> "Ожидание партнёра…" to Color(0xFFF59E0B)
                 is YamSyncConnectionState.Connecting -> "Подключение…" to Color(0xFFF59E0B)
-                is YamSyncConnectionState.Disconnected -> "Нет соединения" to MaterialTheme.colorScheme.onSurfaceVariant
+                is YamSyncConnectionState.Disconnected -> "Нет соединения" to Color.White.copy(alpha = 0.62f)
             }
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .background(statusColor.copy(alpha = 0.16f), CircleShape),
+                    .clip(CircleShape)
+                    .background(statusColor.copy(alpha = 0.16f), CircleShape)
+                    .border(0.75.dp, statusColor.copy(alpha = 0.34f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -150,15 +113,15 @@ internal fun YamSyncDialogHeader(
                     },
                     contentDescription = null,
                     tint = statusColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = connectedPeer?.name ?: "Устройства",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -174,29 +137,34 @@ internal fun YamSyncDialogHeader(
                     )
                 }
             }
-            if (syncManager.isConnected) {
-                IconButton(
-                    onClick = { syncManager.refreshManifestAndDiff() },
-                    enabled = !syncManager.isDownloadingFiles,
-                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Обновить", modifier = Modifier.size(20.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (syncManager.isConnected) {
+                    GlassIconAction(
+                        icon = Icons.Default.Refresh,
+                        contentDescription = "Обновить",
+                        size = 32.dp,
+                        enabled = !syncManager.isDownloadingFiles,
+                        onClick = { syncManager.refreshManifestAndDiff() }
+                    )
                 }
-            }
-            IconButton(onClick = onDismiss, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                Icon(Icons.Default.Close, contentDescription = "Закрыть")
+                GlassCloseButton(onClick = onDismiss)
             }
         }
 
         // Ошибка остаётся до явного закрытия: обычно она требует действия пользователя
         AnimatedVisibility(visible = syncManager.errorMessage != null) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp)
+            val errColor = MaterialTheme.colorScheme.error
+            GlassSectionCard(
+                cornerRadius = 12.dp,
+                containerColor = errColor.copy(alpha = 0.16f),
+                borderColor = errColor.copy(alpha = 0.42f),
+                contentPadding = PaddingValues(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                modifier = Modifier.padding(top = 8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -206,19 +174,20 @@ internal fun YamSyncDialogHeader(
                     Text(
                         text = displayError,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = Color.White.copy(alpha = 0.90f),
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = { syncManager.errorMessage = null }, modifier = Modifier.size(28.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Скрыть ошибку",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    GlassIconAction(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Скрыть ошибку",
+                        size = 26.dp,
+                        tint = errColor,
+                        containerColor = errColor.copy(alpha = 0.14f),
+                        borderColor = errColor.copy(alpha = 0.35f),
+                        onClick = { syncManager.errorMessage = null }
+                    )
                 }
             }
         }
@@ -244,53 +213,49 @@ internal fun KnownDeviceCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(
             imageVector = if (isMobilePlatform(device.platform)) Icons.Default.PhoneIphone else Icons.Default.Laptop,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = Color.White.copy(alpha = 0.72f),
             modifier = Modifier.size(20.dp)
         )
-        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = device.name,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = listOf(device.ip, formatLastSeen(device.lastSeenMs)).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color.White.copy(alpha = 0.62f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Button(
+        GlassPrimaryButton(
             onClick = onConnect,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-            modifier = Modifier.height(32.dp).pointerHoverIcon(PointerIcon.Hand),
-            shape = RoundedCornerShape(16.dp)
+            cornerRadius = 12.dp,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.heightIn(min = 32.dp)
         ) {
             Text("Связать", style = MaterialTheme.typography.labelMedium)
         }
         Box {
-            IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Ещё",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            GlassIconAction(
+                icon = Icons.Default.MoreVert,
+                contentDescription = "Ещё",
+                size = 32.dp,
+                onClick = { menuOpen = true }
+            )
+            AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
                     text = { Text("Забыть устройство") },
                     leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
@@ -313,7 +278,7 @@ internal fun QrCodeCanvas(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = Color.White,
         shadowElevation = 2.dp,
         modifier = modifier

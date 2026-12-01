@@ -4,11 +4,24 @@
 
 ---
 
-### 📜 Что нового в форке?
+### 📜 Что нового?
+- **🚗 Поддержка Android Auto:** интеграция с Media3 `MediaLibraryService` — разделы «Моя Волна», «Медиатека», «Скачанное», «Мне нравится», «Плейлисты», «История», «Очередь», голосовой поиск и пользовательские кнопки лайка/дизлайка/офлайна/перемешивания прямо на экране автомобиля.
+- **💎 Дизайн Liquid Glass & Predictive Back:** опциональный стиль «жидкого стекла» на базе Haze с живым AGSL-шейдерным фоном в доминантных цветах обложки (на Android 13+), акцентной окантовкой элементов управления, зелёным индикатором скачанных треков и плавным предиктивным выездом экрана при жесте «Назад».
+- **🎤 Синхронизированные тексты песен (Lyrics):** встроенный караоке-плеер с автопрокруткой и перемоткой по строкам (источники: локальные `.lrc`, Яндекс Музыка, LRCLIB).
+- **⏱️ Таймер сна (Sleep Timer):** 3-витковый спиральный селектор (1–180 мин) и режим завершения после текущего трека.
+- **🤖 Маркировка ИИ-контента (Slopless):** автоматическое определение и отображение бейджей `ИИ` у треков и исполнителей (включая `[ИИ]` в Android Auto) с переключателем в настройках.
 - **🎛️ [ViPER Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/BassExciterDsp.h) & [Dynamic Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/DynamicBassDsp.h):** психоакустическая обработка низких частот (Bass Exciter) и динамический бас.
 - **🛡️ Peak Limiter:** встроенный лимитер и софт-клиппер для защиты динамиков от искажений и перегруза.
 - **🚀 Media3 ExoPlayer на Android:** полный переход с `MediaPlayer` на ExoPlayer с нативной поддержкой DSP и плавным кроссфейдом.
-- **✨ Анимации и жесты:** плавная анимация смены названий треков, интерактивное отзывчивое вытягивание полноэкранного плеера и свайпы обложек для перехода между треками.
+- **🎧 Формат, обложки `1000×1000` и база `v1.0.12`:** отображение реального аудиоформата и битрейта (`FLAC`, `M4A`, `MP3`), обложки высокого разрешения `1000×1000`, постоянная очередь «Далее» (`Up Next`), мгновенные подсказки поиска (включая локальные треки и папки) и диагностика YamSync P2P.
+- **✨ Анимации и жесты:** плавная анимация смены названий треков, оптимизированное безлаговое вытягивание и скрытие полноэкранного плеера и свайпы обложек для перехода между треками.
+
+#### 🛠️ Исправления
+- Стабилизирована работа фонового сервиса `MediaPlaybackService` (Media3 `MediaLibraryService`), устранён кастомный виджет уведомления и исправлены вылеты Android-приложения в фоне и при удалении треков с диска.
+- Исправлены положение заголовка «Главная» под строкой поиска (при баннерах ошибок и обновлений), вшивание обложек при потоковом сохранении (`LocalStreamProxy` / `FLAC-in-MP4`) и артефакты углов при вытягивании стеклянного мини-плеера.
+- Открывается раздел **«Скачанное»** даже при отсутствии загруженных треков (отображается пустой экран вместо ошибки).
+- Исправлены обновление фактического битрейта (включая `FLAC` в MP4-контейнере), вшивание тегов по реальной сигнатуре файла и загрузка обложек CDN Яндекс Музыки.
+- Устранены подвисания интерфейса на Desktop при смене треков, а также ошибки навигации, очереди и восстановления сессии.
 
 Полный список изменений и историю всех версий смотрите в документе **[CHANGELOG.md](CHANGELOG.md)**.
 
@@ -18,13 +31,13 @@
 
 <p align="center">
   <b>Автономный кроссплатформенный аудиоплеер, менеджер локальной медиатеки и загрузчик для Яндекс Музыки (Offline-First)</b><br>
-  Создан на базе <b>Kotlin Multiplatform (KMP)</b> и <b>Compose Multiplatform</b> для Desktop (Linux, Windows, macOS), iOS и Android.
+  Создан на базе <b>Kotlin Multiplatform (KMP)</b> и <b>Compose Multiplatform</b> для Desktop (Linux, Windows, macOS), iOS и Android (+ Android Auto).
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Kotlin-2.4.10-7F52FF.svg?logo=kotlin&logoColor=white" alt="Kotlin">
   <img src="https://img.shields.io/badge/Compose-Multiplatform-4285F4.svg?logo=jetpackcompose&logoColor=white" alt="Compose Multiplatform">
-  <img src="https://img.shields.io/badge/Platforms-Desktop_%7C_iOS_%7C_Android-2ea44f" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platforms-Desktop_%7C_iOS_%7C_Android_%7C_Auto-2ea44f" alt="Platforms">
   <img src="https://img.shields.io/badge/Storage-Offline--First_%7C_Local_Playlists-blue" alt="Offline-First">
   <img src="https://img.shields.io/badge/Sync-YamSync_P2P_%7C_Local_Wi--Fi-success" alt="P2P Sync">
   <img src="https://img.shields.io/badge/Audio-10--Band_EQ_%7C_DSP-orange" alt="Audio Features">  <a href="https://t.me/+5PT1eAkb7CxjYzNi">
@@ -74,7 +87,7 @@
 
 | Платформа | Формат | Описание | Ссылка на загрузку |
 | :--- | :--- | :--- | :--- |
-| 🤖 **Android** | `.apk` | Смартфоны и планшеты (Android 8.0+) | [Скачать APK](https://github.com/audiz/YamSync/releases/latest) |
+| 🤖 **Android** | `.apk` | Смартфоны, планшеты и Android Auto (Android 8.0+) | [Скачать APK](https://github.com/audiz/YamSync/releases/latest) |
 | 🪟 **Windows** | `.msi` / `.exe` | Windows 10 / 11 (x64) | [Скачать для Windows](https://github.com/audiz/YamSync/releases/latest) |
 | 🐧 **Linux** | `.deb` / `.rpm` | Ubuntu, Debian, Fedora, Arch и др. | [Скачать для Linux](https://github.com/audiz/YamSync/releases/latest) |
 | 🍏 **macOS** | `.dmg` | macOS 12+ (Apple Silicon и Intel) | [Скачать DMG](https://github.com/audiz/YamSync/releases/latest) |
@@ -125,9 +138,11 @@ YamSync спроектирован по принципу **Offline-First**: пр
 
 ---
 
-### 🎧 4. Продвинутый аудиоплеер и «Моя Волна»
+### 🎧 4. Продвинутый аудиоплеер, тексты песен и «Моя Волна»
 - **Мгновенный потоковый запуск (Zero-Latency Chunked Streaming):** воспроизведение начинается за 100–200 мс без ожидания полной загрузки файла (на Desktop — локальный кольцевой буфер, на iOS — нативный `AVAssetResourceLoaderDelegate`).
 - **Базовая персональная волна без подписки:** прослушивание бесконечного персонализированного потока «Моя Волна» доступно даже без активной подписки Яндекс Плюс и без авторизации (гостевой режим).
+- **Синхронизированные тексты песен:** загрузка таймированных текстов (локальные `.lrc`, Яндекс Музыка, LRCLIB) с подсветкой активной строки и навигацией по тексту.
+- **Таймер сна:** 3-витковый спиральный таймер от 1 до 180 минут или остановка в конце текущего трека.
 - **Алгоритм True Shuffle (Честное перемешивание):** режим циклического воспроизведения гарантирует, что каждый трек из плейлиста сыграет ровно один раз за цикл без случайных повторов одних и тех же композиций. При завершении круга запускается новый раунд со свежей тасовкой.
 - **Плавная навигация и история:** полнофункциональная история переходов назад/вперед (⏮ / ⏭), предзагрузка следующего трека и защищённая очередь воспроизведения.
 
@@ -135,6 +150,7 @@ YamSync спроектирован по принципу **Offline-First**: пр
 
 ### 🎚️ 5. Профессиональный DSP-эквалайзер и фильтры
 - **10-полосный графический эквалайзер:** амплитуда от -12 дБ до +12 дБ для частот 31 Гц, 63 Гц, 125 Гц, 250 Гц, 500 Гц, 1 кГц, 2 кГц, 4 кГц, 8 кГц, 16 кГц.
+- **ViPER Bass & Dynamic Bass + Peak Limiter:** психоакустический синтез суб-гармоник, динамическое усиление низких частот и защита от клиппинга.
 - **Фильтры среза частот (Cut Filters):**
   - **Low-Cut (HPF):** отсечение нежелательного суб-басового гула и разгрузка динамиков.
   - **High-Cut (LPF):** устранение высокочастотного шипения и чрезмерной резкости.
@@ -143,14 +159,15 @@ YamSync спроектирован по принципу **Offline-First**: пр
 
 ---
 
-### 🖥️ 6. Системная интеграция и мультиплатформа
+### 🖥️ 6. Системная интеграция, Android Auto и мультиплатформа
+- **Android Auto:** нативный каталог медиатеки («Моя Волна», «Медиатека», «Скачанное», «Мне нравится», «Плейлисты», «История», «Очередь»), голосовой поиск, обложки через `AutoArtworkContentProvider` и быстрые действия плеера на головном устройстве автомобиля.
 - **Аппаратные клавиши и медиавиджеты ОС:**
   - Linux MPRIS (управление с панели задач, клавиатуры и локскрина).
   - Windows SMTC (системный оверлей громкости и управления воспроизведением).
   - iOS Now Playing Info Center и Remote Command Center (управление с экрана блокировки и Dynamic Island).
-  - Android MediaSession (полнофункциональное уведомление и экран блокировки).
+  - Android MediaSession / Media3 `MediaLibraryService` (полнофункциональное уведомление и экран блокировки).
 - **Deep Links (`yamsync://`):** запуск воспроизведения треков по ссылкам формата `yamsync://track/<id>` из мессенджеров, заметок и браузера.
-- **Material Design 3:** адаптивный интерфейс для планшетов, мобильных и настольных экранов с поддержкой Светлой и Тёмной тем.
+- **Liquid Glass & Material Design 3:** опциональное оформление «жидкого стекла» на базе Haze с живым шейдерным фоном и классический Material 3, с поддержкой Светлой и Тёмной тем.
 
 ---
 
@@ -177,10 +194,11 @@ https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabb9da7144e67
 
 YamSync нативно интегрирован в мультимедийные интерфейсы всех поддерживаемых платформ:
 - **Аппаратные клавиши управления:** клавиши `Play/Pause`, `Next`, `Previous`, `Mute` на клавиатурах, гарнитурах и Bluetooth-наушниках работают из коробки.
+- **Android Auto:** управление каталогом, очередью и действиями плеера (лайк, дизлайк, офлайн-сохранение, shuffle) на экране автомобиля.
 - **Linux:** интеграция по стандарту **MPRIS2** (системный трей, апплеты панелей GNOME / KDE и экран блокировки).
 - **Windows:** системный медиаоверлей **SMTC** (System Media Transport Controls) с обложкой трека и кнопками навигации.
 - **iOS:** нативный **Now Playing Info Center** и **Remote Command Center** (управление с экрана блокировки, Dynamic Island и Apple Watch).
-- **Android:** уведомление медиасессии с кнопками управления и виджетом на экране блокировки.
+- **Android:** уведомление медиасессии Media3 с кнопками управления и виджетом на экране блокировки.
 
 ---
 
@@ -239,14 +257,14 @@ YamSync нативно интегрирован в мультимедийные 
 ## 🛠 Стек технологий
 
 - **Язык:** [Kotlin 2.x](https://kotlinlang.org/)
-- **UI:** [Compose Multiplatform](https://www.jetbrains.com/lp/compose-multiplatform/) (Material 3)
+- **UI:** [Compose Multiplatform](https://www.jetbrains.com/lp/compose-multiplatform/) (Material 3, Haze Liquid Glass, AGSL Shaders)
 - **Сетевой слой:** Ktor Client, OkHttp, Kotlinx Serialization, Ynison WebSocket
 - **P2P синхронизация:** встроенный легковесный HTTP/REST движок, Diff Engine, генератор QR-кодов (ZXing)
 - **Аудио-движки:**
   - **Desktop (JVM):** JavaFX Media + программный fallback (JLayer / JFlac) + IIR DSP фильтры
   - **iOS:** Apple AVFoundation (`AVPlayer`, `AVAssetResourceLoaderDelegate`), `MediaToolbox`
-  - **Android:** Android MediaPlayer / ExoPlayer, Storage Access Framework (SAF)
-- **Системные сервисы:** Linux MPRIS2 (D-Bus), Windows SystemMediaTransportControls, iOS MediaPlayer framework, Android MediaSession
+  - **Android:** AndroidX Media3 ExoPlayer & `MediaLibraryService`, Storage Access Framework (SAF)
+- **Системные сервисы:** Android Auto, Linux MPRIS2 (D-Bus), Windows SystemMediaTransportControls, iOS MediaPlayer framework
 
 ---
 
@@ -311,16 +329,16 @@ YamSync нативно интегрирован в мультимедийные 
 
 ## 📁 Структура проекта
 
-- **`:core`** — сетевой клиент, работа с API Яндекс Музыки, модели данных и кросс-модульное логирование.
+- **`:core`** — сетевой клиент, работа с API Яндекс Музыки, тексты песен (`LyricsClient`), детекция ИИ-контента (`SloplessClient`), модели данных и кросс-модульное логирование.
 - **`:shared`** — единая бизнес-логика, архитектура, Compose UI экраны и компоненты:
-  - `commonMain` — кроссплатформенный UI, менеджер локальных и облачных плейлистов (`PlaylistManager`), P2P движок синхронизации (`YamSyncManager`), менеджер очереди и True Shuffle (`PlaybackQueueManager`), 10-полосный DSP-эквалайзер, Deep Link обработчик.
+  - `commonMain` — кроссплатформенный UI (включая дизайн-систему `Liquid Glass`, `SyncedLyricsView`, `SleepTimerDialog`, `AiBadge`), менеджер локальных и облачных плейлистов (`PlaylistManager`), P2P движок синхронизации (`YamSyncManager`), менеджер очереди и True Shuffle (`PlaybackQueueManager`), 10-полосный DSP-эквалайзер + ViPER DSP, таймер сна (`SleepTimer`), ИИ-маркировка (`AiLabelingManager`), Deep Link обработчик.
   - `jvmMain` — десктопная реализация аудио (JavaFX), системная интеграция (Linux MPRIS, Windows SMTC).
   - `iosMain` — iOS плеер на `AVPlayer`, чанковый потоковый стриминг (`AudioResourceLoaderDelegate`), iOS Share Sheet.
-  - `androidMain` — интеграция с Android MediaSession, мост Storage Access Framework (`AndroidFilePickerBridge`).
-  - `jvmAndAndroidMain` — общее файловое хранилище музыки (`MusicStorage`), парсер аудио-заголовков и обложек (`AudioHeaderParser`).
+  - `androidMain` — интеграция с Android Media3 (`MediaPlaybackService`, `AudioPlayer.android.kt`), модули Android Auto (`auto/AutoMediaTreeProvider`, `PackageValidator`, `AutoArtworkContentProvider`, `AndroidMediaRuntime`, `AutoLogger`), мост Storage Access Framework (`AndroidFilePickerBridge`).
+  - `jvmAndAndroidMain` — общее файловое хранилище музыки (`MusicStorage`), парсер аудио-заголовков и обложек (`AudioHeaderParser`), потоковое тегирование (`StreamingAudioTagger`).
 - **`:desktopApp`** — точка входа и конфигуратор сборки дистрибутивов ПК.
 - **`:iosApp`** — нативное iOS приложение на Swift/SwiftUI, перехватчик `yamsync://` URL.
-- **`:androidApp`** — точка входа, конфигурация Android Application и манифест.
+- **`:androidApp`** — точка входа (`YamSyncApplication`, `MainActivity`), конфигурация Android Auto (`automotive_app_desc.xml`) и манифест.
 
 ---
 
@@ -331,11 +349,13 @@ YamSync нативно интегрирован в мультимедийные 
 - [x] 📁 Системный выбор папок хранения на всех платформах (включая Android Storage Access Framework)
 - [x] 🔀 Алгоритм True Shuffle без повтора треков за цикл
 - [x] 🌊 «Моя Волна» без обязательной платной подписки (гостевой режим)
-- [ ] 🎤 Синхронизированные тексты песен (Lyrics / Караоке в реальном времени)
+- [x] 💎 Оформление Liquid Glass (Haze + AGSL-шейдеры) и Android Predictive Back
+- [x] 🎤 Синхронизированные тексты песен (Lyrics / Караоке в реальном времени)
+- [x] ⏱️ Таймер сна (Sleep Timer)
+- [x] 🤖 Маркировка ИИ-контента (интеграция с Slopless)
+- [x] 🚗 Поддержка Android Auto (Apple CarPlay — в планах)
 - [ ] 📊 Скробблинг истории прослушиваний в Last.fm
 - [ ] 🎙️ Раздел подкастов и аудиокниг
-- [ ] 🚗 Поддержка Android Auto и Apple CarPlay
-- [ ] ⏱️ Таймер сна (Sleep Timer)
 
 ---
 

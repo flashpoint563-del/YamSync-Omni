@@ -1,7 +1,6 @@
 package io.github.audiz.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -41,7 +40,8 @@ actual fun DesktopVolumeControl(
     modifier: Modifier,
     buttonSize: Dp,
     bottomPlayerPadding: Dp,
-    hoverDelayMs: Long
+    hoverDelayMs: Long,
+    iconTint: Color?
 ) {
     var isPopupOpen by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
@@ -49,6 +49,7 @@ actual fun DesktopVolumeControl(
     val coroutineScope = rememberCoroutineScope()
     var hoverJob by remember { mutableStateOf<Job?>(null) }
     var lastNonZeroVolume by remember { mutableStateOf(0.7f) }
+    val isDarkTheme = isAppThemeDark()
 
     if (volume > 0.001f) {
         lastNonZeroVolume = volume
@@ -101,7 +102,7 @@ actual fun DesktopVolumeControl(
             Icon(
                 imageVector = icon,
                 contentDescription = "Volume",
-                tint = if (isPopupOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = if (isPopupOpen) MaterialTheme.colorScheme.primary else (iconTint ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)),
                 modifier = Modifier.size(buttonSize * 0.85f)
             )
         }
@@ -120,39 +121,29 @@ actual fun DesktopVolumeControl(
                 },
                 properties = PopupProperties(focusable = false)
             ) {
-                ElevatedCard(
-                    shape = RoundedCornerShape(22.dp),
-                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 8.dp),
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
-                    ),
-                    modifier = Modifier
-                        .width(cardWidth)
-                        .height(185.dp)
-                        .border(
-                            width = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            shape = RoundedCornerShape(22.dp)
-                        )
-                        .onPointerEvent(PointerEventType.Scroll) { event ->
-                            val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-                            if (deltaY != 0f) {
-                                event.changes.forEach { it.consume() }
-                                val step = -deltaY.coerceIn(-5f, 5f) * 0.02f
-                                onVolumeChange((volume + step).coerceIn(0f, 1f))
-                            }
+                val cardModifier = Modifier
+                    .width(cardWidth)
+                    .height(185.dp)
+                    .onPointerEvent(PointerEventType.Scroll) { event ->
+                        val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                        if (deltaY != 0f) {
+                            event.changes.forEach { it.consume() }
+                            val step = -deltaY.coerceIn(-5f, 5f) * 0.02f
+                            onVolumeChange((volume + step).coerceIn(0f, 1f))
                         }
-                        .onPointerEvent(PointerEventType.Enter) {
-                            isHoveredOnCard = true
+                    }
+                    .onPointerEvent(PointerEventType.Enter) {
+                        isHoveredOnCard = true
+                    }
+                    .onPointerEvent(PointerEventType.Exit) {
+                        isHoveredOnCard = false
+                        hoverJob?.cancel()
+                        if (!isDragging) {
+                            isPopupOpen = false
                         }
-                        .onPointerEvent(PointerEventType.Exit) {
-                            isHoveredOnCard = false
-                            hoverJob?.cancel()
-                            if (!isDragging) {
-                                isPopupOpen = false
-                            }
-                        }
-                ) {
+                    }
+
+                val popupContent: @Composable () -> Unit = {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -213,6 +204,18 @@ actual fun DesktopVolumeControl(
                                 modifier = Modifier.size(buttonSize * 0.75f)
                             )
                         }
+                    }
+                }
+
+                LiquidGlassDarkThemeOverlay {
+                    Box(
+                        modifier = cardModifier.liquidGlassOpticalSurface(
+                            cornerRadius = 22.dp,
+                            variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                            isDarkTheme = isDarkTheme
+                        )
+                    ) {
+                        popupContent()
                     }
                 }
             }

@@ -158,4 +158,81 @@ class PlaybackManagerUpNextTest {
             saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, previousShuffle.orEmpty())
         }
     }
+
+    @Test
+    fun coverSwipePrevSwitchesTrackImmediatelyInsteadOfRestarting() {
+        fixture { manager ->
+            manager.setInitialTrack(b)
+            manager.seekTo(15_000L)
+
+            // Кнопка «Предыдущий» (allowRestartCurrent = true) после 5 сек перематывает трек в начало
+            manager.playPrevTrack(allowRestartCurrent = true)
+            assertEquals(0L, manager.positionMs)
+            assertEquals(b.id, manager.trackId)
+            assertFalse(manager.isPrevLoading)
+            assertTrue(manager.queueManager.forwardHistory.isEmpty())
+        }
+
+        fixture { manager ->
+            manager.setInitialTrack(b)
+            manager.seekTo(15_000L)
+
+            // Свайп по обложке (allowRestartCurrent = false) сразу переключает на предыдущий трек
+            manager.playPrevTrack(allowRestartCurrent = false)
+            assertEquals(15_000L, manager.positionMs)
+            assertTrue(manager.isPrevLoading)
+            assertEquals(listOf(b.id), manager.queueManager.forwardHistory)
+        }
+    }
+
+    @Test
+    fun coverSwipePrevInWaveModePassesAllowRestartFalse() {
+        val prevWaveCalls = mutableListOf<Boolean>()
+        val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())
+        val waveBridge = object : WavePlaybackBridge {
+            override val isWaveMode: Boolean = true
+            override val waveTracks: List<FullTrackInfo> = listOf(a, b)
+            override val waveCurrentIndex: Int = 1
+            override fun playWaveTrack(index: Int, source: io.github.audiz.TrackPlaySource, crossfadeMs: Long) = Unit
+            override fun playNextWaveTrack(crossfadeMs: Long) = Unit
+            override fun playPrevWaveTrack(allowRestart: Boolean) {
+                prevWaveCalls += allowRestart
+            }
+            override fun onWaveTrackFinished(crossfadeMs: Long) = Unit
+            override fun loadInitialWave(autoPlay: Boolean, source: io.github.audiz.TrackPlaySource) = Unit
+            override fun resumeOrLoadWave(autoPlay: Boolean, source: io.github.audiz.TrackPlaySource) = Unit
+            override fun getNextWaveTrackCandidate(): FullTrackInfo? = null
+        }
+        val manager = PlaybackManager(
+            scope = scope,
+            repository = MusicRepository(),
+            localTrackResolver = LocalTrackResolver { "" },
+            queueSource = object : PlaybackQueueSource {
+                override fun getLoadedTracks(): List<FullTrackInfo> = emptyList()
+                override fun getSearchTracks(): List<FullTrackInfo> = emptyList()
+                override suspend fun loadMoreTracks(): Boolean = false
+            },
+            queueManager = PlaybackQueueManager(),
+            waveBridge = waveBridge,
+            getSelectedQuality = { "1" },
+            isRecordToDisk = { false },
+            onTrackSavedToDisk = {},
+            onError = {}
+        )
+        try {
+            manager.setInitialTrack(b)
+            manager.seekTo(15_000L)
+
+            manager.playPrevTrack(allowRestartCurrent = false)
+            assertEquals(listOf(false), prevWaveCalls)
+            assertEquals(15_000L, manager.positionMs)
+
+            manager.playPrevTrack(allowRestartCurrent = true)
+            assertEquals(listOf(false), prevWaveCalls)
+            assertEquals(0L, manager.positionMs)
+        } finally {
+            manager.release()
+            scope.cancel()
+        }
+    }
 }

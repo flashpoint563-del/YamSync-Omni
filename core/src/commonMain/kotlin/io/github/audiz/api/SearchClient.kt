@@ -195,6 +195,15 @@ class SearchClient(
         if (response.status.value !in 200..299) {
             throw IllegalStateException("Ошибка получения информации о треках (HTTP ${response.status.value})")
         }
-        return response.body()
+        val rawResponse: YandexTracksDetailsResponse = response.body()
+        val mappedResults = rawResponse.result.map { track ->
+            if (track.coverUri.isNullOrBlank()) {
+                val resolvedCover = track.effectiveCoverUri
+                if (!resolvedCover.isNullOrBlank()) track.copy(coverUri = resolvedCover) else track
+            } else {
+                track
+            }
+        }
+        return rawResponse.copy(result = mappedResults)
     }
 }

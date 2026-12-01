@@ -6,6 +6,7 @@ import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
 /**
@@ -17,15 +18,66 @@ class PlaylistsClient(
 ) {
     private val client get() = context.client
     private val playlistJson get() = context.json
+    private val apiHosts = listOf("api.music.yandex.ru", "api.music.yandex.net")
 
     private fun HttpRequestBuilder.applyAuthHeaders() {
         with(context) { applyAuthHeaders() }
     }
 
+    private suspend fun postWithHostFallback(
+        path: String,
+        block: HttpRequestBuilder.() -> Unit = {}
+    ): HttpResponse? {
+        var lastResponse: HttpResponse? = null
+        for (host in apiHosts) {
+            try {
+                val url = "https://$host$path"
+                val response = client.post(url) {
+                    applyAuthHeaders()
+                    block()
+                }
+                if (response.status.value in 200..299) {
+                    return response
+                }
+                lastResponse = response
+                println("PlaylistsClient: $host вернул HTTP ${response.status} для $path, пробуем фолбэк...")
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                println("PlaylistsClient: Ошибка запроса к $host$path: ${e.message}")
+            }
+        }
+        return lastResponse
+    }
+
+    private suspend fun getWithHostFallback(
+        path: String,
+        block: HttpRequestBuilder.() -> Unit = {}
+    ): HttpResponse? {
+        var lastResponse: HttpResponse? = null
+        for (host in apiHosts) {
+            try {
+                val url = "https://$host$path"
+                val response = client.get(url) {
+                    applyAuthHeaders()
+                    block()
+                }
+                if (response.status.value in 200..299) {
+                    return response
+                }
+                lastResponse = response
+                println("PlaylistsClient: $host вернул HTTP ${response.status} для GET $path, пробуем фолбэк...")
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                println("PlaylistsClient: Ошибка GET запроса к $host$path: ${e.message}")
+            }
+        }
+        return lastResponse
+    }
+
     /**
      * ❤️ Добавить трек в избранное (лайк)
-     * POST https://api.music.yandex.ru/users/{userId}/likes/tracks/add?track-id={cleanKey}
-     * Фолбэк: POST https://api.music.yandex.ru/users/{userId}/likes/tracks/add-multiple (с track-ids)
+     * POST /users/{userId}/likes/tracks/add?track-id={cleanKey}
+     * Фолбэк: POST /users/{userId}/likes/tracks/add-multiple (с track-ids) и резервный хост .net
      */
     suspend fun likeTrack(trackIdWithAlbum: String): Boolean {
         val userId = context.getUserId()
@@ -37,34 +89,25 @@ class PlaylistsClient(
         val albumPart = trackIdWithAlbum.removePrefix("local:").substringAfter(":", "").toLongOrNull()
         val trackKey = if (albumPart != null && albumPart > 0) "$cleanTrackId:$albumPart" else cleanTrackId
 
-        val url = "https://api.music.yandex.ru/users/$userId/likes/tracks/add"
-        return try {
-            val response: HttpResponse = client.post(url) {
-                applyAuthHeaders()
-                parameter("track-id", trackKey)
-            }
-            if (response.status.value in 200..299) {
-                println("PlaylistsClient: Лайк отправлен (POST $url?track-id=$trackKey) -> статус ${response.status}")
-                true
-            } else {
-                val fallbackUrl = "https://api.music.yandex.ru/users/$userId/likes/tracks/add-multiple"
-                val fallbackResponse: HttpResponse = client.post(fallbackUrl) {
-                    applyAuthHeaders()
-                    parameter("track-ids", cleanTrackId)
-                }
-                println("PlaylistsClient: Фолбэк лайка (POST $fallbackUrl?track-ids=$cleanTrackId) -> статус ${fallbackResponse.status}")
-                fallbackResponse.status.value in 200..299
-            }
-        } catch (e: Exception) {
-            println("PlaylistsClient: Ошибка при отправке лайка: ${e.message}")
-            false
+        val addResp = postWithHostFallback("/users/$userId/likes/tracks/add") {
+            parameter("track-id", trackKey)
         }
+        if (addResp != null && addResp.status.value in 200..299) {
+            println("PlaylistsClient: Лайк отправлен (track-id=$trackKey) -> статус ${addResp.status}")
+            return true
+        }
+        val multiResp = postWithHostFallback("/users/$userId/likes/tracks/add-multiple") {
+            parameter("track-ids", cleanTrackId)
+        }
+        val ok = multiResp != null && multiResp.status.value in 200..299
+        println("PlaylistsClient: Фолбэк лайка (add-multiple?track-ids=$cleanTrackId) -> статус ${multiResp?.status}")
+        return ok
     }
 
     /**
      * 💔 Удалить трек из избранного
-     * POST https://api.music.yandex.ru/users/{userId}/likes/tracks/remove?track-ids={cleanTrackId}
-     * Фолбэк: POST https://api.music.yandex.ru/users/{userId}/likes/tracks/{cleanTrackId}/remove
+     * POST /users/{userId}/likes/tracks/remove?track-ids={cleanTrackId}
+     * Фолбэк: POST /users/{userId}/likes/tracks/{cleanTrackId}/remove и резервный хост .net
      */
     suspend fun unlikeTrack(trackIdWithAlbum: String): Boolean {
         val userId = context.getUserId()
@@ -73,41 +116,23 @@ class PlaylistsClient(
             return false
         }
         val cleanTrackId = trackIdWithAlbum.removePrefix("local:").substringBefore(":")
-        val removeUrl = "https://api.music.yandex.ru/users/$userId/likes/tracks/remove"
-        return try {
-            val response: HttpResponse = client.post(removeUrl) {
-                applyAuthHeaders()
-                parameter("track-ids", cleanTrackId)
-                parameter("track-id", cleanTrackId)
-            }
-            if (response.status.value in 200..299) {
-                println("PlaylistsClient: Лайк снят (POST $removeUrl?track-ids=$cleanTrackId) -> статус ${response.status}")
-                true
-            } else {
-                val pathUrl = "https://api.music.yandex.ru/users/$userId/likes/tracks/$cleanTrackId/remove"
-                val pathResponse: HttpResponse = client.post(pathUrl) {
-                    applyAuthHeaders()
-                }
-                println("PlaylistsClient: Фолбэк снятия лайка (POST $pathUrl) -> статус ${pathResponse.status}")
-                pathResponse.status.value in 200..299
-            }
-        } catch (e: Exception) {
-            println("PlaylistsClient: Ошибка при снятии лайка: ${e.message}")
-            try {
-                val pathUrl = "https://api.music.yandex.ru/users/$userId/likes/tracks/$cleanTrackId/remove"
-                val pathResponse: HttpResponse = client.post(pathUrl) {
-                    applyAuthHeaders()
-                }
-                pathResponse.status.value in 200..299
-            } catch (_: Exception) {
-                false
-            }
+        val removeResp = postWithHostFallback("/users/$userId/likes/tracks/remove") {
+            parameter("track-ids", cleanTrackId)
+            parameter("track-id", cleanTrackId)
         }
+        if (removeResp != null && removeResp.status.value in 200..299) {
+            println("PlaylistsClient: Лайк снят (track-ids=$cleanTrackId) -> статус ${removeResp.status}")
+            return true
+        }
+        val pathResp = postWithHostFallback("/users/$userId/likes/tracks/$cleanTrackId/remove")
+        val ok = pathResp != null && pathResp.status.value in 200..299
+        println("PlaylistsClient: Фолбэк снятия лайка ($cleanTrackId/remove) -> статус ${pathResp?.status}")
+        return ok
     }
 
     /**
      * 💔 Добавить трек в дизлайки
-     * POST https://api.music.yandex.ru/users/{userId}/dislikes/tracks/add?track-id={trackKey}
+     * POST /users/{userId}/dislikes/tracks/add?track-id={trackKey}
      */
     suspend fun dislikeTrack(trackIdWithAlbum: String): Boolean {
         val userId = context.getUserId()
@@ -119,33 +144,25 @@ class PlaylistsClient(
         val albumPart = trackIdWithAlbum.removePrefix("local:").substringAfter(":", "").toLongOrNull()
         val trackKey = if (albumPart != null && albumPart > 0) "$cleanTrackId:$albumPart" else cleanTrackId
 
-        val url = "https://api.music.yandex.ru/users/$userId/dislikes/tracks/add"
-        return try {
-            val response: HttpResponse = client.post(url) {
-                applyAuthHeaders()
-                parameter("track-id", trackKey)
-            }
-            if (response.status.value in 200..299) {
-                println("PlaylistsClient: Дизлайк отправлен (POST $url?track-id=$trackKey) -> статус ${response.status}")
-                true
-            } else {
-                val fallbackResponse: HttpResponse = client.post(url) {
-                    applyAuthHeaders()
-                    parameter("track-id", cleanTrackId)
-                }
-                println("PlaylistsClient: Фолбэк дизлайка (POST $url?track-id=$cleanTrackId) -> статус ${fallbackResponse.status}")
-                fallbackResponse.status.value in 200..299
-            }
-        } catch (e: Exception) {
-            println("PlaylistsClient: Ошибка при отправке дизлайка: ${e.message}")
-            false
+        val addResp = postWithHostFallback("/users/$userId/dislikes/tracks/add") {
+            parameter("track-id", trackKey)
         }
+        if (addResp != null && addResp.status.value in 200..299) {
+            println("PlaylistsClient: Дизлайк отправлен (track-id=$trackKey) -> статус ${addResp.status}")
+            return true
+        }
+        val fallbackResp = postWithHostFallback("/users/$userId/dislikes/tracks/add") {
+            parameter("track-id", cleanTrackId)
+        }
+        val ok = fallbackResp != null && fallbackResp.status.value in 200..299
+        println("PlaylistsClient: Фолбэк дизлайка (track-id=$cleanTrackId) -> статус ${fallbackResp?.status}")
+        return ok
     }
 
     /**
      * 🤍 Снять дизлайк с трека
-     * POST https://api.music.yandex.ru/users/{userId}/dislikes/tracks/remove?track-ids={cleanTrackId}
-     * Фолбэк: POST https://api.music.yandex.ru/users/{userId}/dislikes/tracks/{cleanTrackId}/remove
+     * POST /users/{userId}/dislikes/tracks/remove?track-ids={cleanTrackId}
+     * Фолбэк: POST /users/{userId}/dislikes/tracks/{cleanTrackId}/remove
      */
     suspend fun undislikeTrack(trackIdWithAlbum: String): Boolean {
         val userId = context.getUserId()
@@ -154,35 +171,57 @@ class PlaylistsClient(
             return false
         }
         val cleanTrackId = trackIdWithAlbum.removePrefix("local:").substringBefore(":")
-        val removeUrl = "https://api.music.yandex.ru/users/$userId/dislikes/tracks/remove"
+        val removeResp = postWithHostFallback("/users/$userId/dislikes/tracks/remove") {
+            parameter("track-ids", cleanTrackId)
+            parameter("track-id", cleanTrackId)
+        }
+        if (removeResp != null && removeResp.status.value in 200..299) {
+            println("PlaylistsClient: Дизлайк снят (track-ids=$cleanTrackId) -> статус ${removeResp.status}")
+            return true
+        }
+        val pathResp = postWithHostFallback("/users/$userId/dislikes/tracks/$cleanTrackId/remove")
+        val ok = pathResp != null && pathResp.status.value in 200..299
+        println("PlaylistsClient: Фолбэк снятия дизлайка ($cleanTrackId/remove) -> статус ${pathResp?.status}")
+        return ok
+    }
+
+    /**
+     * 🚫 Получить список ID дизлайкнутых треков аккаунта
+     * GET /users/{userId}/dislikes/tracks
+     */
+    suspend fun getDislikedTrackIds(): List<String> {
+        val userId = context.getUserId() ?: return emptyList()
         return try {
-            val response: HttpResponse = client.post(removeUrl) {
-                applyAuthHeaders()
-                parameter("track-ids", cleanTrackId)
-                parameter("track-id", cleanTrackId)
-            }
-            if (response.status.value in 200..299) {
-                println("PlaylistsClient: Дизлайк снят (POST $removeUrl?track-ids=$cleanTrackId) -> статус ${response.status}")
-                true
-            } else {
-                val pathUrl = "https://api.music.yandex.ru/users/$userId/dislikes/tracks/$cleanTrackId/remove"
-                val pathResponse: HttpResponse = client.post(pathUrl) {
-                    applyAuthHeaders()
+            val response = getWithHostFallback("/users/$userId/dislikes/tracks") ?: return emptyList()
+            if (response.status.value !in 200..299) return emptyList()
+            val rawText = response.bodyAsText()
+            val root = playlistJson.parseToJsonElement(rawText).jsonObject
+            val resultElem = root["result"] ?: return emptyList()
+            val tracksArray: JsonArray = when (resultElem) {
+                is JsonArray -> resultElem
+                is JsonObject -> {
+                    resultElem["library"]?.jsonObject?.get("tracks")?.jsonArray
+                        ?: resultElem["tracks"]?.jsonArray
+                        ?: JsonArray(emptyList())
                 }
-                println("PlaylistsClient: Фолбэк снятия дизлайка (POST $pathUrl) -> статус ${pathResponse.status}")
-                pathResponse.status.value in 200..299
+                else -> JsonArray(emptyList())
             }
+            tracksArray.mapNotNull { elem ->
+                when (elem) {
+                    is JsonPrimitive -> elem.content.removePrefix("local:").substringBefore(":").takeIf { it.isNotBlank() }
+                    is JsonObject -> {
+                        val rawId = elem["id"]?.jsonPrimitive?.content
+                            ?: elem["trackId"]?.jsonPrimitive?.content
+                            ?: elem["track"]?.jsonObject?.get("id")?.jsonPrimitive?.content
+                        rawId?.removePrefix("local:")?.substringBefore(":")?.takeIf { it.isNotBlank() }
+                    }
+                    else -> null
+                }
+            }.distinct()
         } catch (e: Exception) {
-            println("PlaylistsClient: Ошибка при снятии дизлайка: ${e.message}")
-            try {
-                val pathUrl = "https://api.music.yandex.ru/users/$userId/dislikes/tracks/$cleanTrackId/remove"
-                val pathResponse: HttpResponse = client.post(pathUrl) {
-                    applyAuthHeaders()
-                }
-                pathResponse.status.value in 200..299
-            } catch (_: Exception) {
-                false
-            }
+            if (e is CancellationException) throw e
+            println("PlaylistsClient: Ошибка загрузки списка дизлайков: ${e.message}")
+            emptyList()
         }
     }
 
@@ -236,8 +275,16 @@ class PlaylistsClient(
                 try {
                     val fullTrack = playlistJson.decodeFromJsonElement(FullTrackInfo.serializer(), trackElem)
                     val effectiveId = if (fullTrack.id.isNotBlank()) fullTrack.id else (id ?: "")
+                    val directCoverUri = trackElem["coverUri"]?.jsonPrimitive?.content
+                        ?: trackElem["ogImage"]?.jsonPrimitive?.content
+                        ?: (trackElem["albums"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonObject)?.get("coverUri")?.jsonPrimitive?.content }
+                    val resolvedTrack = if (fullTrack.coverUri.isNullOrBlank() && !directCoverUri.isNullOrBlank()) {
+                        fullTrack.copy(id = effectiveId, coverUri = directCoverUri)
+                    } else if (fullTrack.id.isBlank()) {
+                        fullTrack.copy(id = effectiveId)
+                    } else fullTrack
                     if (effectiveId.isNotBlank()) {
-                        richTracks.add(if (fullTrack.id.isBlank()) fullTrack.copy(id = effectiveId) else fullTrack)
+                        richTracks.add(resolvedTrack)
                     }
                 } catch (e: Exception) {
                     println("PlaylistsClient: Не удалось распарсить rich-трек: ${e.message}")
@@ -309,8 +356,16 @@ class PlaylistsClient(
                 try {
                     val fullTrack = playlistJson.decodeFromJsonElement(FullTrackInfo.serializer(), trackElem)
                     val effectiveId = if (fullTrack.id.isNotBlank()) fullTrack.id else (id ?: "")
+                    val directCoverUri = trackElem["coverUri"]?.jsonPrimitive?.content
+                        ?: trackElem["ogImage"]?.jsonPrimitive?.content
+                        ?: (trackElem["albums"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonObject)?.get("coverUri")?.jsonPrimitive?.content }
+                    val resolvedTrack = if (fullTrack.coverUri.isNullOrBlank() && !directCoverUri.isNullOrBlank()) {
+                        fullTrack.copy(id = effectiveId, coverUri = directCoverUri)
+                    } else if (fullTrack.id.isBlank()) {
+                        fullTrack.copy(id = effectiveId)
+                    } else fullTrack
                     if (effectiveId.isNotBlank()) {
-                        richTracks.add(if (fullTrack.id.isBlank()) fullTrack.copy(id = effectiveId) else fullTrack)
+                        richTracks.add(resolvedTrack)
                     }
                 } catch (e: Exception) {
                     println("PlaylistsClient: Не удалось распарсить rich-трек: ${e.message}")

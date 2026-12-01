@@ -1,6 +1,5 @@
 package io.github.audiz.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -13,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
@@ -31,10 +31,12 @@ actual fun DesktopVolumeControl(
     modifier: Modifier,
     buttonSize: Dp,
     bottomPlayerPadding: Dp,
-    hoverDelayMs: Long
+    hoverDelayMs: Long,
+    iconTint: Color?
 ) {
     var isPopupOpen by remember { mutableStateOf(false) }
     var lastNonZeroVolume by remember { mutableStateOf(0.7f) }
+    val isDarkTheme = isAppThemeDark()
 
     if (volume > 0.001f) {
         lastNonZeroVolume = volume
@@ -66,7 +68,7 @@ actual fun DesktopVolumeControl(
             Icon(
                 imageVector = icon,
                 contentDescription = "Громкость",
-                tint = if (isPopupOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = if (isPopupOpen) MaterialTheme.colorScheme.primary else (iconTint ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)),
                 modifier = Modifier.size(buttonSize * 0.85f)
             )
         }
@@ -84,21 +86,7 @@ actual fun DesktopVolumeControl(
                 },
                 properties = PopupProperties(focusable = false)
             ) {
-                ElevatedCard(
-                    shape = RoundedCornerShape(22.dp),
-                    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 8.dp),
-                    colors = CardDefaults.elevatedCardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
-                    ),
-                    modifier = Modifier
-                        .width(cardWidth)
-                        .height(185.dp)
-                        .border(
-                            width = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            shape = RoundedCornerShape(22.dp)
-                        )
-                ) {
+                val popupContent: @Composable () -> Unit = {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -152,6 +140,21 @@ actual fun DesktopVolumeControl(
                                 modifier = Modifier.size(buttonSize * 0.75f)
                             )
                         }
+                    }
+                }
+
+                LiquidGlassDarkThemeOverlay {
+                    Box(
+                        modifier = Modifier
+                            .width(cardWidth)
+                            .height(185.dp)
+                            .liquidGlassOpticalSurface(
+                                cornerRadius = 22.dp,
+                                variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                                isDarkTheme = isDarkTheme
+                            )
+                    ) {
+                        popupContent()
                     }
                 }
             }

@@ -530,6 +530,90 @@ class MusicStorageTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun testYandexTrackIndexWriteThroughCacheAndClear() {
+        val tempDir = File.createTempFile("yandex_index_cache_test", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            val file1 = File(tempDir, "Artist A/Song 1.mp3").apply {
+                parentFile.mkdirs()
+                writeBytes("dummy1".toByteArray())
+            }
+            val file2 = File(tempDir, "Artist B/Song 2.mp3").apply {
+                parentFile.mkdirs()
+                writeBytes("dummy2".toByteArray())
+            }
+
+            assertTrue(loadYandexTrackIndex(tempDir.absolutePath).isEmpty())
+
+            registerYandexTrackFile(tempDir.absolutePath, file1.absolutePath, "1001")
+            registerYandexTrackFile(tempDir.absolutePath, file2.absolutePath, "2002")
+
+            val loaded = loadYandexTrackIndex(tempDir.absolutePath)
+            assertEquals("1001", loaded[file1.absolutePath.replace('\\', '/')])
+            assertEquals("2002", loaded[file2.absolutePath.replace('\\', '/')])
+
+            unregisterYandexTrackFile(tempDir.absolutePath, file1.absolutePath)
+            val afterUnregister = loadYandexTrackIndex(tempDir.absolutePath)
+            assertTrue(!afterUnregister.containsKey(file1.absolutePath.replace('\\', '/')))
+            assertEquals("2002", afterUnregister[file2.absolutePath.replace('\\', '/')])
+
+            clearAllDownloadedMusic(tempDir.absolutePath)
+            assertTrue(loadYandexTrackIndex(tempDir.absolutePath).isEmpty())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testParallelFolderScanAndDiskCache() {
+        val tempDir = File.createTempFile("parallel_folder_scan_test", "").apply {
+            delete()
+            mkdirs()
+        }
+        val cacheBase = File.createTempFile("parallel_folder_cache_base", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            // Создаём > 8 подпапок для активации параллельного сканирования
+            for (i in 1..12) {
+                val artistDir = File(tempDir, "Artist $i")
+                artistDir.mkdirs()
+                val audio = File(artistDir, "Artist $i — Track $i.mp3")
+                audio.writeBytes(byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x44.toByte()))
+                if (i == 1) {
+                    File(artistDir, "folder.jpg").writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()))
+                }
+            }
+
+            val scanned = scanDownloadedTracks(tempDir.absolutePath)
+            assertEquals(12, scanned.size)
+            assertTrue(isFolderScanRecentlyVerified(tempDir.absolutePath))
+
+            saveFolderScanCache(cacheBase.absolutePath, tempDir.absolutePath, scanned)
+            val cached = loadFolderScanCache(cacheBase.absolutePath, tempDir.absolutePath)
+            assertEquals(scanned.size, cached.size)
+            assertEquals(scanned.map { it.id }, cached.map { it.id })
+
+            // После инвалидации глобального кэша повторная загрузка с диска всё равно работает, а verified становится false
+            io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+            assertTrue(!isFolderScanRecentlyVerified(tempDir.absolutePath))
+            val reloadedFromDisk = loadFolderScanCache(cacheBase.absolutePath, tempDir.absolutePath)
+            assertEquals(12, reloadedFromDisk.size)
+
+            // Проверка приоритетного поиска обложки в папке за 1 listFiles()
+            val artist1Track = File(tempDir, "Artist 1/Artist 1 — Track 1.mp3")
+            val foundCover = io.github.audiz.util.AudioHeaderParser.findFolderCoverFile(artist1Track)
+            assertEquals("folder.jpg", foundCover?.name)
+        } finally {
+            tempDir.deleteRecursively()
+            cacheBase.deleteRecursively()
+        }
+    }
 }
 
 

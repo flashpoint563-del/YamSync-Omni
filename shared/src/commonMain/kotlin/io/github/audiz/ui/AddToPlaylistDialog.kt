@@ -3,7 +3,9 @@ package io.github.audiz.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -106,30 +107,39 @@ fun AddToPlaylistDialog(
     var dragOffsetY by remember { mutableStateOf(0f) }
     val animatedOffsetY = remember { Animatable(0f) }
 
+    val isDarkTheme = isAppThemeDark()
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             val isCompact = maxWidth < 380.dp
             val horizontalPadding = if (isCompact) 10.dp else 12.dp
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                elevation = CardDefaults.cardElevation(8.dp),
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .heightIn(max = 720.dp)
-                    .fillMaxHeight()
-                    .offset { IntOffset(0, (dragOffsetY + animatedOffsetY.value).roundToInt()) }
-            ) {
+            val sheetModifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .heightIn(max = 720.dp)
+                .fillMaxHeight()
+                .offset { IntOffset(0, (dragOffsetY + animatedOffsetY.value).roundToInt()) }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+
+            val sheetBody: @Composable () -> Unit = {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -164,70 +174,12 @@ fun AddToPlaylistDialog(
                                 )
                             }
                     ) {
-                        // Полоска-индикатор (Drag Handle)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp, bottom = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(36.dp)
-                                    .height(4.dp)
-                                    .background(
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                        shape = RoundedCornerShape(2.dp)
-                                    )
-                            )
-                        }
-
-                        // Заголовок
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Text(
-                                    text = "Добавить в плейлист",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .pointerHoverIcon(PointerIcon.Hand)
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Закрыть")
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Информация о треке
-                        Text(
-                            text = "${track.artists.joinToString { it.name }} — ${track.title}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        GlassDialogHeader(
+                            title = "Добавить в плейлист",
+                            subtitle = "${track.artists.joinToString { it.name }} — ${track.title}",
+                            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                            showDragHandle = true,
+                            onDismiss = onDismiss
                         )
                     }
 
@@ -253,39 +205,19 @@ fun AddToPlaylistDialog(
                             onClick = { viewModel.addToUpNext(track); onDismiss() }
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                 // Переключатель вкладок: Локальные / Яндекс Музыка
-                TabRow(
-                    selectedTabIndex = selectedTab,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp)),
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                ) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = {
-                                selectedTab = index
-                                saveAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB, index.toString())
-                            },
-                            text = {
-                                Text(
-                                    text = title,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            modifier = Modifier.height(40.dp).pointerHoverIcon(PointerIcon.Hand)
-                        )
+                GlassSegmentedControl(
+                    labels = tabs,
+                    selectedIndex = selectedTab,
+                    onSelect = { index ->
+                        selectedTab = index
+                        saveAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB, index.toString())
                     }
-                }
+                )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 if (selectedTab == 0) {
                     // ==================== 💾 ВКЛАДКА: ЛОКАЛЬНЫЕ ПЛЕЙЛИСТЫ ====================
@@ -294,32 +226,35 @@ fun AddToPlaylistDialog(
                         onCreate = { isCreatingLocal = !isCreatingLocal }
                     )
                     if (isCreatingLocal) {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
+                            GlassTextField(
                                 value = newLocalTitle,
                                 onValueChange = { newLocalTitle = it },
-                                placeholder = { Text("Название плейлиста") },
+                                placeholder = "Название плейлиста",
                                 singleLine = true,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp)
+                                modifier = Modifier.weight(1f)
                             )
-                            IconButton(
+                            GlassIconAction(
+                                icon = Icons.Filled.Check,
+                                contentDescription = "Создать",
+                                size = 40.dp,
+                                enabled = newLocalTitle.isNotBlank(),
+                                tint = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
                                 onClick = {
                                     if (newLocalTitle.isNotBlank()) {
                                         val created = viewModel.createLocalPlaylist(newLocalTitle)
                                         viewModel.addTrackToLocalPlaylist(created.id, track)
                                         onDismiss()
                                     }
-                                },
-                                enabled = newLocalTitle.isNotBlank(),
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-                            ) {
-                                Icon(Icons.Filled.Check, contentDescription = "Создать", tint = MaterialTheme.colorScheme.primary)
-                            }
+                                }
+                            )
                         }
                     }
 
@@ -337,7 +272,7 @@ fun AddToPlaylistDialog(
                             text = "У вас пока нет локальных плейлистов.\nСоздайте первый!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            textAlign = TextAlign.Center
                         )
                     }
                 } else {
@@ -352,12 +287,17 @@ fun AddToPlaylistDialog(
                                 val isAlreadyIn = viewModel.isTrackInLocalPlaylist(playlist, track)
 
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = if (isAlreadyIn) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.065f)
                                     },
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        if (isAlreadyIn) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                                        else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.13f)
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .pointerHoverIcon(PointerIcon.Hand)
@@ -373,7 +313,7 @@ fun AddToPlaylistDialog(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -406,26 +346,22 @@ fun AddToPlaylistDialog(
                                         if (isAlreadyIn) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
                                                     text = "В плейлисте",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
-                                                IconButton(
+                                                GlassIconAction(
+                                                    icon = Icons.Filled.DeleteOutline,
+                                                    contentDescription = "Убрать из плейлиста",
+                                                    size = 28.dp,
+                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
                                                     onClick = {
                                                         viewModel.removeTrackFromLocalPlaylist(playlist.id, track)
-                                                    },
-                                                    modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.DeleteOutline,
-                                                        contentDescription = "Убрать из плейлиста",
-                                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
+                                                    }
+                                                )
                                             }
                                         }
                                     }
@@ -464,19 +400,19 @@ fun AddToPlaylistDialog(
                         onCreate = { isCreatingYandex = !isCreatingYandex }
                     )
                     if (isCreatingYandex) {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedTextField(
+                            GlassTextField(
                                 value = newYandexTitle,
                                 onValueChange = { newYandexTitle = it },
-                                placeholder = { Text("Название плейлиста") },
+                                placeholder = "Название плейлиста",
                                 singleLine = true,
                                 enabled = !isActionInProgress,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp)
+                                modifier = Modifier.weight(1f)
                             )
                             if (isActionInProgress) {
                                 CircularProgressIndicator(
@@ -484,7 +420,14 @@ fun AddToPlaylistDialog(
                                     strokeWidth = 2.dp
                                 )
                             } else {
-                                IconButton(
+                                GlassIconAction(
+                                    icon = Icons.Filled.Check,
+                                    contentDescription = "Создать",
+                                    size = 40.dp,
+                                    enabled = newYandexTitle.isNotBlank() && !isActionInProgress,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
                                     onClick = {
                                         if (newYandexTitle.isNotBlank()) {
                                             isActionInProgress = true
@@ -499,12 +442,8 @@ fun AddToPlaylistDialog(
                                                 }
                                             }
                                         }
-                                    },
-                                    enabled = newYandexTitle.isNotBlank() && !isActionInProgress,
-                                    modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-                                ) {
-                                    Icon(Icons.Filled.Check, contentDescription = "Создать", tint = MaterialTheme.colorScheme.primary)
-                                }
+                                    }
+                                )
                             }
                         }
                     }
@@ -569,12 +508,17 @@ fun AddToPlaylistDialog(
                                     }
 
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = if (isAlreadyIn) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                            androidx.compose.ui.graphics.Color.White.copy(alpha = 0.065f)
                                         },
+                                        border = BorderStroke(
+                                            0.75.dp,
+                                            if (isAlreadyIn) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                                            else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.13f)
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .pointerHoverIcon(if (isActionInProgress) PointerIcon.Default else PointerIcon.Hand)
@@ -601,7 +545,7 @@ fun AddToPlaylistDialog(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -635,14 +579,19 @@ fun AddToPlaylistDialog(
                                             if (isAlreadyIn) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
                                                     Text(
                                                         text = "В плейлисте",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.primary
                                                     )
-                                                    IconButton(
+                                                    GlassIconAction(
+                                                        icon = Icons.Filled.DeleteOutline,
+                                                        contentDescription = "Убрать из плейлиста",
+                                                        size = 28.dp,
+                                                        enabled = !isActionInProgress,
+                                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
                                                         onClick = {
                                                             isActionInProgress = true
                                                             viewModel.removeTrackFromYandexPlaylist(playlist, track) { success ->
@@ -651,17 +600,8 @@ fun AddToPlaylistDialog(
                                                                     yandexPlaylistsWithTrack[kind] = false
                                                                 }
                                                             }
-                                                        },
-                                                        enabled = !isActionInProgress,
-                                                        modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.DeleteOutline,
-                                                            contentDescription = "Убрать из плейлиста",
-                                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
+                                                        }
+                                                    )
                                                 }
                                             }
                                         }
@@ -704,13 +644,13 @@ fun AddToPlaylistDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f),
-                            modifier = Modifier.fillMaxWidth()
+                        GlassSectionCard(
+                            cornerRadius = 16.dp,
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                            contentPadding = PaddingValues(14.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -736,33 +676,26 @@ fun AddToPlaylistDialog(
                             }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
+                        GlassSectionCard(
+                            cornerRadius = 16.dp,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                            ) {
-                                Text(
-                                    text = "Имя файла по умолчанию:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = defaultFileName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = "Имя файла по умолчанию:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = defaultFileName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
-                        Button(
+                        GlassPrimaryButton(
                             onClick = {
                                 val savePath = pickSaveFile(defaultFileName)
                                 if (!savePath.isNullOrBlank()) {
@@ -777,8 +710,6 @@ fun AddToPlaylistDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .pointerHoverIcon(PointerIcon.Hand),
-                            shape = RoundedCornerShape(12.dp)
                         ) {
                             if (isSavingToFile) {
                                 CircularProgressIndicator(
@@ -798,7 +729,18 @@ fun AddToPlaylistDialog(
                 }
             }
         }
-    }
+            LiquidGlassDarkThemeOverlay {
+                Box(
+                    modifier = sheetModifier.liquidGlassOpticalSurface(
+                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
+                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
+                ) {
+                    sheetBody()
+                }
+            }
+}
 }
 }
 
@@ -811,29 +753,38 @@ private fun QueueActionRow(
     onClick: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val rowShape = RoundedCornerShape(14.dp)
     val background = if (highlighted) {
-        Modifier.background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), accent.copy(alpha = 0.05f))))
+        Modifier.background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.06f))))
     } else Modifier
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .clip(rowShape)
+            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.065f))
             .then(background)
+            .border(
+                0.75.dp,
+                if (highlighted) accent.copy(alpha = 0.40f) else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f),
+                rowShape
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
-            .heightIn(min = 40.dp)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .heightIn(min = 42.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
-            modifier = Modifier.size(22.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(if (highlighted) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.size(24.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (highlighted) accent.copy(alpha = 0.18f)
+                    else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f)
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
         }
         Text(
             text = title,
@@ -859,13 +810,15 @@ private fun PlaylistSectionHeader(title: String, enabled: Boolean = true, onCrea
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        FilledTonalIconButton(
-            onClick = onCreate,
+        GlassIconAction(
+            icon = Icons.Filled.Add,
+            contentDescription = "Создать плейлист",
+            size = 34.dp,
             enabled = enabled,
-            modifier = Modifier.size(36.dp).pointerHoverIcon(PointerIcon.Hand),
-            shape = RoundedCornerShape(10.dp)
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = "Создать плейлист", modifier = Modifier.size(20.dp))
-        }
+            tint = MaterialTheme.colorScheme.primary,
+            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+            onClick = onCreate
+        )
     }
 }

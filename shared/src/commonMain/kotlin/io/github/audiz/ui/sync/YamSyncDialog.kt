@@ -1,12 +1,11 @@
 package io.github.audiz.ui.sync
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -14,6 +13,14 @@ import io.github.audiz.acquireSyncScreenWakeLock
 import io.github.audiz.models.YamSyncDiffState
 import io.github.audiz.sync.YamSyncManager
 import io.github.audiz.ui.BackHandler
+import io.github.audiz.ui.GlassDivider
+import io.github.audiz.ui.GlassDragHandle
+import io.github.audiz.ui.GlassSegmentedControl
+import io.github.audiz.ui.LiquidGlassDarkThemeOverlay
+import io.github.audiz.ui.LiquidGlassTokens
+import io.github.audiz.ui.LiquidGlassVariant
+import io.github.audiz.ui.isAppThemeDark
+import io.github.audiz.ui.liquidGlassOpticalSurface
 
 /**
  * ⚡ Главный диалог управления P2P Wi-Fi синхронизацией YamSync
@@ -21,6 +28,7 @@ import io.github.audiz.ui.BackHandler
 @Composable
 fun YamSyncDialog(
     syncManager: YamSyncManager,
+    @Suppress("UNUSED_PARAMETER") designStyle: io.github.audiz.ui.AppDesignStyle = io.github.audiz.ui.AppDesignStyle.LIQUID_GLASS,
     onDismiss: () -> Unit
 ) {
     val keepScreenAwake = syncManager.isConnected
@@ -37,6 +45,11 @@ fun YamSyncDialog(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
                 .padding(horizontal = 12.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -44,35 +57,33 @@ fun YamSyncDialog(
             val dialogWidth = if (isCompact) maxWidth else minOf(maxWidth - 24.dp, 580.dp)
             val dialogHeight = if (isCompact) maxHeight else minOf(maxHeight - 24.dp, 680.dp)
 
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .width(dialogWidth)
-                    .height(dialogHeight)
-                    .clip(RoundedCornerShape(20.dp))
-            ) {
+            val isDarkTheme = isAppThemeDark()
+
+            val dialogContent: @Composable () -> Unit = {
                 var selectedTabIndex by remember { mutableIntStateOf(0) }
 
                 Column(modifier = Modifier.fillMaxSize()) {
+                    GlassDragHandle()
+
                     // 1. Шапка: устройство и статус соединения
                     YamSyncDialogHeader(syncManager = syncManager, onDismiss = onDismiss)
 
                     // 2. Вкладки: Связь • Плейлисты • Треки
                     val playlistsCount = syncManager.playlistDiffs.count { it.state != YamSyncDiffState.IDENTICAL }
                     val tracksCount = syncManager.missingFiles.size
-                    SyncSegmentedControl(
-                        options = listOf(
+                    GlassSegmentedControl(
+                        labels = listOf(
                             "Связь",
                             if (playlistsCount > 0) "Плейлисты · $playlistsCount" else "Плейлисты",
                             if (tracksCount > 0) "Треки · $tracksCount" else "Треки"
                         ),
                         selectedIndex = selectedTabIndex,
                         onSelect = { selectedTabIndex = it },
+                        weightByLength = true,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassDivider()
 
                     // 3. Содержимое активной вкладки
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -82,6 +93,27 @@ fun YamSyncDialog(
                             2 -> YamSyncFilesTab(syncManager = syncManager)
                         }
                     }
+                }
+            }
+
+            val innerModifier = Modifier
+                .width(dialogWidth)
+                .height(dialogHeight)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+
+            LiquidGlassDarkThemeOverlay {
+                Box(
+                    modifier = innerModifier.liquidGlassOpticalSurface(
+                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
+                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
+                ) {
+                    dialogContent()
                 }
             }
         }

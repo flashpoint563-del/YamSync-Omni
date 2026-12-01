@@ -6,9 +6,19 @@ import android.os.Environment
 import io.github.audiz.util.AppLogger
 import java.io.File
 
-// 🔥 Контекст для доступа к SharedPreferences (инициализируется при старте приложения)
+// 🔥 Контекст для доступа к SharedPreferences (инициализируется при старте приложения или сервиса)
 object AppContextHolder {
     lateinit var appContext: Context
+
+    fun ensureInitialized(context: Context): Context {
+        val appCtx = context.applicationContext ?: context
+        if (!::appContext.isInitialized) {
+            appContext = appCtx
+        }
+        return appContext
+    }
+
+    fun getOrNull(): Context? = if (::appContext.isInitialized) appContext else null
 
     private const val PREFS_NAME = "MusicDownloaderPrefs"
     private const val SESSION_KEY = "session_cookie"

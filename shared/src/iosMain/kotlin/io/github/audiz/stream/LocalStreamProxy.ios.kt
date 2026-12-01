@@ -23,6 +23,8 @@ actual object LocalStreamProxy {
     @Volatile private var getMusicStoragePathFunc: (() -> String)? = null
     @Volatile private var isRecordToDiskFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
+    @Volatile private var onStreamMetaCallback: ((trackId: String, codec: String, bitrate: Int?, totalSizeBytes: Long) -> Unit)? = null
+    @Volatile private var prepareTaggedAudioFunc: (suspend (trackId: String, title: String, artist: String, extension: String, rawAudioBytes: ByteArray) -> ByteArray)? = null
 
     private val proxyScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val activeDownloadJobs = mutableMapOf<String, Job>()
@@ -31,7 +33,10 @@ actual object LocalStreamProxy {
         repository: MusicRepository,
         getMusicStoragePath: () -> String,
         isRecordToDisk: () -> Boolean,
-        onTrackSaved: ((trackId: String, filePath: String) -> Unit)?
+        onTrackSaved: ((trackId: String, filePath: String) -> Unit)?,
+        onStreamMeta: ((trackId: String, codec: String, bitrate: Int?, totalSizeBytes: Long) -> Unit)?,
+        prepareTaggedAudio: (suspend (trackId: String, title: String, artist: String, extension: String, rawAudioBytes: ByteArray) -> ByteArray)?,
+        prepareTagMetadata: (suspend (trackId: String) -> AudioTagMetadata?)?
     ) {
         stateLock.lock()
         try {
@@ -39,6 +44,8 @@ actual object LocalStreamProxy {
             this.getMusicStoragePathFunc = getMusicStoragePath
             this.isRecordToDiskFunc = isRecordToDisk
             this.onTrackSavedCallback = onTrackSaved
+            this.onStreamMetaCallback = onStreamMeta
+            this.prepareTaggedAudioFunc = prepareTaggedAudio
             this.isStarted = true
             CoreLogger.i("LocalStreamProxy", "iOS LocalStreamProxy активирован (AVAssetResourceLoaderDelegate)")
         } finally {
@@ -100,6 +107,7 @@ actual object LocalStreamProxy {
             trackId = trackId,
             quality = quality,
             onMetaLoaded = { meta ->
+                onStreamMetaCallback?.invoke(trackId, meta.codec, meta.bitrate, meta.totalSizeBytes)
                 if (isRecordToDiskFunc?.invoke() == true) {
                     triggerBackgroundSave(meta, trackId, quality, title, artist)
                 }
@@ -183,9 +191,17 @@ actual object LocalStreamProxy {
                 }
 
                 if (isActive && mutableData.length.toLong() == totalSize) {
-                    val bytes = ByteArray(totalSize.toInt())
-                    bytes.usePinned { pinned ->
+                    val rawBytes = ByteArray(totalSize.toInt())
+                    rawBytes.usePinned { pinned ->
                         mutableData.getBytes(pinned.addressOf(0), length = totalSize.toULong())
+                    }
+                    val bytes = try {
+                        prepareTaggedAudioFunc?.invoke(trackId, cleanTitle, cleanArtist, ext, rawBytes) ?: rawBytes
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        CoreLogger.e("LocalStreamProxy", "Ошибка встраивания тегов/обложки: ${e.message}")
+                        rawBytes
                     }
                     saveTrackFile(basePath, cleanArtist, fullFileName, bytes)
                     CoreLogger.i("LocalStreamProxy", "Трек успешно сохранен на диск в фоне: $finalPath")

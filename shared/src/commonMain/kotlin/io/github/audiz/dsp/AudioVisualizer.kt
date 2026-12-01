@@ -251,4 +251,25 @@ object AudioVisualizer {
     fun getLevelsForDisplay(isPlaying: Boolean): FloatArray {
         return fiveBand.getLevelsForDisplay(isPlaying)
     }
+
+    /**
+     * ✨ Безопасное чтение энергий 5 полос для фоновых визуальных эффектов без вмешательства в физику баров
+     */
+    fun peekTargetBands(isPlaying: Boolean): FloatArray {
+        return fiveBand.peekTargetBands(isPlaying)
+    }
+
+    /**
+     * 🔊 Читает энергии 5 полос с защёлкой пика низких частот для «Жидких красок».
+     */
+    fun consumeFluidBassBands(isPlaying: Boolean): FloatArray {
+        return fiveBand.consumeFluidBassAndTargetBands(isPlaying)
+    }
+
+    /**
+     * 🌊 Текущий сглаженный фактор темпа трека (0..1) из 25-полосного анализатора
+     */
+    fun currentPaceFactor(): Float {
+        return twentyFiveBand.paceFactor
+    }
 }

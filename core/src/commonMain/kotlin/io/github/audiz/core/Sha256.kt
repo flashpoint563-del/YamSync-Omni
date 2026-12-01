@@ -25,6 +25,17 @@ internal object Sha256 {
     }
 
     fun digest(bytes: ByteArray): String {
+        val raw = digestBytes(bytes)
+        val result = StringBuilder(64)
+        for (b in raw) {
+            val v = b.toInt() and 0xFF
+            result.append("0123456789abcdef"[v ushr 4])
+            result.append("0123456789abcdef"[v and 0x0F])
+        }
+        return result.toString()
+    }
+
+    fun digestBytes(bytes: ByteArray): ByteArray {
         val messageLen = bytes.size.toLong()
         val numBlocks = (((messageLen + 8) ushr 6) + 1).toInt()
         val paddedLen = numBlocks shl 6
@@ -100,14 +111,42 @@ internal object Sha256 {
             h7 += h
         }
 
-        val result = StringBuilder(64)
-        for (h in intArrayOf(h0, h1, h2, h3, h4, h5, h6, h7)) {
-            val hex = (h.toLong() and 0xFFFFFFFFL).toString(16)
-            for (pad in 0 until (8 - hex.length)) {
-                result.append('0')
-            }
-            result.append(hex)
+        val out = ByteArray(32)
+        val state = intArrayOf(h0, h1, h2, h3, h4, h5, h6, h7)
+        for (i in state.indices) {
+            val v = state[i]
+            val base = i * 4
+            out[base] = ((v ushr 24) and 0xFF).toByte()
+            out[base + 1] = ((v ushr 16) and 0xFF).toByte()
+            out[base + 2] = ((v ushr 8) and 0xFF).toByte()
+            out[base + 3] = (v and 0xFF).toByte()
         }
-        return result.toString()
+        return out
+    }
+}
+
+internal object HmacSha256 {
+    private const val BLOCK_SIZE = 64
+
+    fun sign(key: ByteArray, message: ByteArray): ByteArray {
+        val normalizedKey = if (key.size > BLOCK_SIZE) Sha256.digestBytes(key) else key
+        val paddedKey = ByteArray(BLOCK_SIZE)
+        normalizedKey.copyInto(paddedKey)
+
+        val innerInput = ByteArray(BLOCK_SIZE + message.size)
+        val outerInput = ByteArray(BLOCK_SIZE + 32)
+        for (i in 0 until BLOCK_SIZE) {
+            val kb = paddedKey[i].toInt() and 0xFF
+            innerInput[i] = (kb xor 0x36).toByte()
+            outerInput[i] = (kb xor 0x5C).toByte()
+        }
+        message.copyInto(innerInput, destinationOffset = BLOCK_SIZE)
+        val innerHash = Sha256.digestBytes(innerInput)
+        innerHash.copyInto(outerInput, destinationOffset = BLOCK_SIZE)
+        return Sha256.digestBytes(outerInput)
+    }
+
+    fun sign(key: String, message: String): ByteArray {
+        return sign(key.encodeToByteArray(), message.encodeToByteArray())
     }
 }

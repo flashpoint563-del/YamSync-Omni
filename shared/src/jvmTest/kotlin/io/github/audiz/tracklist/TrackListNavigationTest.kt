@@ -90,4 +90,86 @@ class TrackListNavigationTest {
         assertEquals(artistNext.id, next()?.id)
     }
 
+    @Test
+    fun nestedBackStackReturnsToLikesPlaylistAcrossMultipleLevels() {
+        val activeQueue = listOf("queue-track")
+        val likes = listOf("like-1", "like-2")
+        val artist = listOf("artist-1")
+        val album = listOf("album-1")
+        val navigation = TrackListNavigation(activeQueue)
+
+        navigation.browse(likes, LastPlaybackSession(type = LastPlaybackType.YANDEX_LIKES, title = "Мне нравится"))
+        assertFalse(navigation.hasParent)
+
+        navigation.push(artist, artistSession("42"))
+        assertSame(artist, navigation.displayed)
+        assertTrue(navigation.hasParent)
+
+        navigation.push(
+            album,
+            LastPlaybackSession(type = LastPlaybackType.ALBUM, albumId = 100L, title = "Альбом")
+        )
+        assertSame(album, navigation.displayed)
+        assertTrue(navigation.hasParent)
+
+        val poppedAlbum = navigation.popPreview()
+        assertEquals(true, poppedAlbum?.returnToParent)
+        assertSame(album, poppedAlbum?.closed)
+        assertSame(artist, navigation.displayed)
+        assertTrue(navigation.hasParent)
+
+        val poppedArtist = navigation.popPreview()
+        assertEquals(true, poppedArtist?.returnToParent)
+        assertSame(artist, poppedArtist?.closed)
+        assertSame(likes, navigation.displayed)
+        assertFalse(navigation.hasParent)
+        assertTrue(navigation.isPreview)
+
+        val poppedLikes = navigation.popPreview()
+        assertEquals(false, poppedLikes?.returnToParent)
+        assertSame(likes, poppedLikes?.closed)
+        assertSame(activeQueue, navigation.displayed)
+        assertFalse(navigation.isPreview)
+    }
+
+    @Test
+    fun pushingFromActiveLikesReturnsToActiveLikesOnBack() {
+        val likes = listOf("like-1", "like-2")
+        val artist = listOf("artist-1")
+        val navigation = TrackListNavigation(listOf("old"))
+
+        navigation.browse(likes, LastPlaybackSession(type = LastPlaybackType.YANDEX_LIKES, title = "Мне нравится"))
+        navigation.selectTrack()
+        assertSame(likes, navigation.active)
+        assertFalse(navigation.isPreview)
+
+        navigation.push(artist, artistSession("42"))
+        assertTrue(navigation.hasParent)
+        assertSame(artist, navigation.displayed)
+        assertSame(likes, navigation.active)
+
+        val popped = navigation.popPreview()
+        assertEquals(true, popped?.returnToParent)
+        assertSame(artist, popped?.closed)
+        assertSame(likes, navigation.displayed)
+        assertFalse(navigation.isPreview)
+        assertFalse(navigation.hasParent)
+    }
+
+    @Test
+    fun selectTrackWithDiscardedReturnsPreviousActiveAndIntermediatePreviews() {
+        val initialActive = listOf("old-active")
+        val likes = listOf("like-1")
+        val artist = listOf("artist-1")
+        val navigation = TrackListNavigation(initialActive)
+
+        navigation.browse(likes, LastPlaybackSession(type = LastPlaybackType.YANDEX_LIKES, title = "Мне нравится"))
+        navigation.push(artist, artistSession("42"))
+
+        val selected = navigation.selectTrackWithDiscarded()
+        assertEquals(artistSession("42"), selected?.session)
+        assertEquals(listOf(initialActive, likes), selected?.discarded)
+        assertSame(artist, navigation.active)
+        assertFalse(navigation.isPreview)
+    }
 }

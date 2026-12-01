@@ -1,10 +1,10 @@
 package io.github.audiz.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Wifi
@@ -12,13 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.audiz.SearchViewModel
@@ -37,7 +31,10 @@ fun PlaylistsDialog(
     onOpenSync: (() -> Unit)? = null
 ) {
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("💾 Локальные", "☁️ Яндекс")
+    val tabs = listOf(
+        GlassSegmentOption("Локальные", icon = Icons.Filled.Folder),
+        GlassSegmentOption("Яндекс", icon = Icons.Filled.Cloud)
+    )
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var showAddSourceDialog by remember { mutableStateOf(false) }
@@ -49,159 +46,83 @@ fun PlaylistsDialog(
     var playlistToDelete by remember { mutableStateOf<LocalPlaylist?>(null) }
     var yandexPlaylistToRename by remember { mutableStateOf<PlaylistInfo?>(null) }
 
+    val isDarkTheme = isAppThemeDark()
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            elevation = CardDefaults.cardElevation(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 12.dp)
-                .fillMaxHeight(0.92f)
-        ) {
+        val bodyContent: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(14.dp)
+                    .padding(16.dp)
             ) {
                 // Верхняя шапка: переключается в режим Проводника по папке
                 if (browsingFolderSource != null) {
                     val src = browsingFolderSource!!
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    viewModel.resetBrowsedFolder()
-                                    onDismiss()
-                                },
-                                modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
+                    GlassDialogHeader(
+                        title = src.name,
+                        subtitle = "Проводник по папкам и трекам",
+                        leadingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Filled.Home, contentDescription = "Домой")
-                            }
-                            IconButton(
-                                onClick = {
-                                    browsingFolderSource = null
-                                    viewModel.activeBrowsedFolderSource = null
-                                    viewModel.activeBrowsedFolderPath = null
-                                },
-                                modifier = Modifier.size(32.dp).pointerHoverIcon(PointerIcon.Hand)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад к медиатеке")
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = src.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                GlassIconAction(
+                                    icon = Icons.Filled.Home,
+                                    contentDescription = "Домой",
+                                    size = 32.dp,
+                                    onClick = {
+                                        viewModel.resetBrowsedFolder()
+                                        onDismiss()
+                                    }
                                 )
-                                Text(
-                                    text = "📁 Проводник по папкам и трекам",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                GlassIconAction(
+                                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Назад к медиатеке",
+                                    size = 32.dp,
+                                    onClick = {
+                                        browsingFolderSource = null
+                                        viewModel.activeBrowsedFolderSource = null
+                                        viewModel.activeBrowsedFolderPath = null
+                                    }
                                 )
                             }
-                        }
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Filled.Close, contentDescription = "Закрыть")
-                        }
-                    }
+                        },
+                        onDismiss = onDismiss
+                    )
                 } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.LibraryMusic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Медиатека",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Локальные коллекции и Яндекс Музыка",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlassDialogHeader(
+                        title = "Медиатека",
+                        subtitle = "Локальные коллекции и Яндекс Музыка",
+                        icon = Icons.Filled.LibraryMusic,
+                        trailingContent = {
                             if (onOpenSync != null) {
-                                IconButton(onClick = onOpenSync, modifier = Modifier.size(32.dp)) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Wifi,
-                                        contentDescription = "Синхронизация YamSync",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                                GlassIconAction(
+                                    icon = Icons.Filled.Wifi,
+                                    contentDescription = "Синхронизация YamSync",
+                                    size = 32.dp,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                                    onClick = onOpenSync
+                                )
                             }
-                            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Filled.Close, contentDescription = "Закрыть")
-                            }
-                        }
-                    }
+                        },
+                        onDismiss = onDismiss
+                    )
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Вкладки
-                    TabRow(
-                        selectedTabIndex = selectedTab,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                    ) {
-                        tabs.forEachIndexed { index, title ->
-                            Tab(
-                                selected = selectedTab == index,
-                                onClick = { selectedTab = index },
-                                text = {
-                                    Text(
-                                        text = title,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontSize = 12.sp,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-                            )
-                        }
-                    }
+                    GlassSegmentedControl(
+                        options = tabs,
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it }
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Контент вкладок или Проводника
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -248,6 +169,21 @@ fun PlaylistsDialog(
                         }
                     }
                 }
+            }
+        }
+        LiquidGlassDarkThemeOverlay {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                    .fillMaxHeight(0.92f)
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
+                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
+            ) {
+                bodyContent()
             }
         }
     }

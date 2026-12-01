@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,7 +71,7 @@ fun ThinVerticalSlider(
                 .width(barWidth)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(barWidth / 2))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(Color.White.copy(alpha = 0.22f))
         ) {
             // Активная заполненная часть (снизу вверх)
             Box(
@@ -95,5 +96,6 @@ expect fun DesktopVolumeControl(
     modifier: Modifier = Modifier,
     buttonSize: Dp = 28.dp,
     bottomPlayerPadding: Dp = 0.dp,
-    hoverDelayMs: Long = 120L
+    hoverDelayMs: Long = 120L,
+    iconTint: Color? = null
 )

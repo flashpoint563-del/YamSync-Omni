@@ -35,14 +35,10 @@ import androidx.compose.material.icons.automirrored.filled.VolumeMute
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -307,93 +303,38 @@ fun FavoriteButton(
 fun DislikeButton(
     isDisliked: Boolean,
     modifier: Modifier = Modifier,
-    isDownloadedOrLocal: Boolean = false,
     size: Dp = 28.dp,
     onClick: () -> Unit
 ) {
-    var showConfirmDialog by remember { mutableStateOf(false) }
-
-    val tint = if (isDisliked || isDownloadedOrLocal) {
+    val tint = if (isDisliked) {
         MaterialTheme.colorScheme.error
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
     }
-    val icon = if (isDisliked) Icons.Filled.Delete else Icons.Filled.DeleteOutline
 
     Box(
         modifier = modifier
             .size(size)
+            .clip(CircleShape)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = {
-                    if (isDownloadedOrLocal) {
-                        onClick()
-                    } else {
-                        showConfirmDialog = true
-                    }
-                }
+                onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = icon,
-            contentDescription = if (isDownloadedOrLocal) {
-                "Удалить файл с диска"
-            } else if (isDisliked) {
-                "Не нравится"
-            } else {
-                "Дизлайк"
-            },
+            imageVector = Icons.Filled.HeartBroken,
+            contentDescription = if (isDisliked) "Убрать дизлайк" else "Дизлайк",
             tint = tint,
-            modifier = Modifier.size(size * 0.85f)
-        )
-    }
-
-    if (!isDownloadedOrLocal && showConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showConfirmDialog = false },
-            title = {
-                Text(
-                    text = if (isDisliked) "Убрать из корзины?" else "Не рекомендовать этот трек?",
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = if (isDisliked) {
-                        "Вы уверены, что хотите продолжить и вернуть этот трек в рекомендации?"
-                    } else {
-                        "Вы уверены, что хотите продолжить? Этот трек больше не будет воспроизводиться в Моей Волне."
-                    }
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showConfirmDialog = false
-                        onClick()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isDisliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        contentColor = if (isDisliked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onError
-                    )
-                ) {
-                    Text("Продолжить")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) {
-                    Text("Отмена")
-                }
-            }
+            modifier = Modifier.size(size * 0.78f)
         )
     }
 }
 
 /** 3-state repeat cycle: off -> all -> one -> off. */
-enum class RepeatMode3 { OFF, ALL, ONE }
+typealias RepeatMode3 = io.github.audiz.player.RepeatMode3
 
 @Composable
 fun RepeatButton(
@@ -510,16 +451,18 @@ fun NowPlayingIndicator(
     barSpacing: Dp = 1.6.dp,
     maxHeight: Dp = 16.dp
 ) {
-    var frame by remember { mutableStateOf(AudioVisualizer.advanceFrame(0.016f, isPlaying)) }
+    val isObscured = LocalBackdropObscured.current
+    val effectivePlaying = isPlaying && !isObscured
+    val frameState = remember { mutableStateOf(AudioVisualizer.advanceFrame(0.016f, effectivePlaying)) }
 
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) {
-            frame = AudioVisualizer.advanceFrame(0.016f, false)
+    LaunchedEffect(effectivePlaying) {
+        if (!effectivePlaying) {
+            frameState.value = AudioVisualizer.advanceFrame(0.016f, false)
         } else {
             val ticker = DecorFrameTicker()
             while (isActive) {
                 ticker.awaitFrame { _, dt ->
-                    frame = AudioVisualizer.advanceFrame(dt.coerceIn(0.005f, 0.05f), true)
+                    frameState.value = AudioVisualizer.advanceFrame(dt.coerceIn(0.005f, 0.05f), true)
                 }
             }
         }
@@ -530,6 +473,7 @@ fun NowPlayingIndicator(
     Canvas(
         modifier = modifier.size(width = totalWidth, height = maxHeight)
     ) {
+        val frame = frameState.value
         val maxH = size.height
         val w = barWidth.toPx()
         val spacing = barSpacing.toPx()
@@ -573,15 +517,29 @@ fun NowPlayingIndicator(
 // Quality chip — HQ / LQ + bitrate в виде стильной единой капсулы
 // =========================================================
 
+internal fun formatBitrateKbps(bitrateKbps: Int?): String? {
+    val value = bitrateKbps?.takeIf { it > 0 } ?: return null
+    return "${value}k"
+}
+
+internal fun formatAudioQualityLabel(bitrateKbps: Int?, audioFormat: String?): String? {
+    val formatText = audioFormat?.trim()?.takeIf { it.isNotEmpty() }?.uppercase()
+    val bitrateText = formatBitrateKbps(bitrateKbps)
+    return listOfNotNull(formatText, bitrateText).joinToString(" • ").takeIf { it.isNotEmpty() }
+}
+
 @Composable
 fun QualityChip(
     bitrateKbps: Int,
     modifier: Modifier = Modifier,
+    audioFormat: String? = null,
     size: Dp = 28.dp,
     height: Dp = size,
     hqThreshold: Int = 256
 ) {
-    val isHq = bitrateKbps >= hqThreshold
+    val cleanFormat = audioFormat?.trim()?.takeIf { it.isNotEmpty() }?.uppercase()
+    val isLossless = cleanFormat in setOf("FLAC", "WAV", "ALAC")
+    val isHq = isLossless || bitrateKbps >= hqThreshold
     val containerColor = if (isHq) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
     } else {
@@ -598,7 +556,7 @@ fun QualityChip(
         MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
     }
 
-    val bitrateText = if (bitrateKbps >= 1000) "${bitrateKbps / 1000}M" else "${bitrateKbps}k"
+    val bitrateText = formatBitrateKbps(bitrateKbps)
 
     Box(
         modifier = modifier
@@ -621,23 +579,44 @@ fun QualityChip(
                 maxLines = 1,
                 softWrap = false
             )
-            Text(
-                text = "•",
-                color = contentColor.copy(alpha = 0.5f),
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
-            )
-            Text(
-                text = bitrateText,
-                color = contentColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.2.sp,
-                maxLines = 1,
-                softWrap = false
-            )
+            if (cleanFormat != null) {
+                Text(
+                    text = "•",
+                    color = contentColor.copy(alpha = 0.5f),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = cleanFormat,
+                    color = contentColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (bitrateText != null) {
+                Text(
+                    text = "•",
+                    color = contentColor.copy(alpha = 0.5f),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = bitrateText,
+                    color = contentColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
@@ -654,6 +633,8 @@ fun TopBarIconButton(
     size: Dp = 36.dp,
     outlined: Boolean = false,
     isLoading: Boolean = false,
+    borderColor: Color = MaterialTheme.colorScheme.outline,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit
 ) {
     if (outlined) {
@@ -662,6 +643,8 @@ fun TopBarIconButton(
             contentDescription = contentDescription,
             size = size,
             shape = RoundedCornerShape(10.dp),
+            borderColor = borderColor,
+            contentColor = contentColor,
             modifier = modifier,
             isLoading = isLoading,
             onClick = onClick
@@ -672,6 +655,7 @@ fun TopBarIconButton(
             contentDescription = contentDescription,
             size = size,
             shape = RoundedCornerShape(10.dp),
+            contentColor = contentColor,
             modifier = modifier,
             onClick = onClick
         )

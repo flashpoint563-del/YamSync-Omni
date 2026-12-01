@@ -1,5 +1,10 @@
 package io.github.audiz.player
 
+import io.github.audiz.models.TrackOrigin
+
+/** 3-state repeat cycle: off -> all -> one -> off. */
+enum class RepeatMode3 { OFF, ALL, ONE }
+
 /**
  * 🎵 Единая модель состояния пользовательского интерфейса аудиоплеера (UDF).
  * Консолидирует все свойства воспроизведения, метаданных и статусов трека.
@@ -17,8 +22,11 @@ data class PlayerUiState(
     val volume: Float = 1f,
     val crossfadeSeconds: Int = 0,
     val bitrate: Int? = null,
+    val audioFormat: String? = null,
     val isHQ: Boolean = false,
     val isShuffle: Boolean = false,
+    val repeatMode: RepeatMode3 = RepeatMode3.OFF,
+    val trackOrigin: TrackOrigin = TrackOrigin.YANDEX_ONLINE,
     val isNextLoading: Boolean = false,
     val isPrevLoading: Boolean = false,
     val isPlayLoading: Boolean = false,
@@ -27,5 +35,6 @@ data class PlayerUiState(
     val isSavedToDisk: Boolean = false,
     val isSavingToDisk: Boolean = false,
     val isWaveMode: Boolean = false,
-    val currentWaveTitle: String? = null
+    val currentWaveTitle: String? = null,
+    val sleepTimer: SleepTimerState = SleepTimerState()
 )

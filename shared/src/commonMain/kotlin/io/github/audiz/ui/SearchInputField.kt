@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -49,6 +48,7 @@ fun SearchInputField(
     isLoading: Boolean,
     onClear: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     modifier: Modifier = Modifier,
     loadSuggestions: suspend (String) -> List<SearchSuggestion> = { emptyList() },
     onSuggestionClick: (SearchSuggestion) -> Unit = {}
@@ -93,15 +93,29 @@ fun SearchInputField(
 
     var isCompactState by remember { mutableStateOf(false) }
 
+    val isDarkTheme = isAppThemeDark()
+    val fieldShape = RoundedCornerShape(16.dp)
+    val glassPrimaryText = if (isDarkTheme) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF0F172A)
+    val glassSecondaryText = if (isDarkTheme) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.72f) else androidx.compose.ui.graphics.Color(0xFF334155)
+
     val inputField: @Composable RowScope.() -> Unit = {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(42.dp)
-                .border(
-                    width = if (isFocused || isLink) 1.5.dp else 1.dp,
-                    color = if (isLink) MaterialTheme.colorScheme.primary else if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                    shape = RoundedCornerShape(12.dp)
+                .height(44.dp)
+                .liquidGlassOpticalSurface(
+                    cornerRadius = 16.dp,
+                    variant = LiquidGlassVariant.OPTICAL_GLASS,
+                    isDarkTheme = isDarkTheme
+                )
+                .then(
+                    if (isFocused || isLink) {
+                        Modifier.border(
+                            1.25.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                            fieldShape
+                        )
+                    } else Modifier
                 )
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -109,7 +123,7 @@ fun SearchInputField(
             Icon(
                 imageVector = if (isLink) Icons.Filled.Link else Icons.Filled.Search,
                 contentDescription = if (isLink) "Ссылка на трек" else "Поиск",
-                tint = if (isLink || isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = if (isLink || isFocused) MaterialTheme.colorScheme.primary else glassSecondaryText,
                 modifier = Modifier.size(18.dp)
             )
 
@@ -121,12 +135,12 @@ fun SearchInputField(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Поиск: трек, артист или ссылка (yamsync://)...",
+                        text = "Поиск: трек, артист, альбом",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         softWrap = false,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        color = glassSecondaryText
                     )
                 }
 
@@ -158,7 +172,7 @@ fun SearchInputField(
                     },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = glassPrimaryText
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     interactionSource = interactionSource,
@@ -194,7 +208,7 @@ fun SearchInputField(
                     Icon(
                         imageVector = Icons.Filled.ContentPaste,
                         contentDescription = "Вставить из буфера",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        tint = glassSecondaryText,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -217,7 +231,7 @@ fun SearchInputField(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Очистить поиск",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = glassPrimaryText,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -226,67 +240,97 @@ fun SearchInputField(
     }
 
     val searchButton: @Composable (Modifier) -> Unit = { buttonModifier ->
-        run {
-            Button(
-                onClick = handleSearch,
-                enabled = query.isNotBlank() && !isLoading,
-                modifier = buttonModifier
-                    .height(42.dp)
-                    .pointerHoverIcon(PointerIcon.Hand),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(12.dp)
+        val enabled = query.isNotBlank() && !isLoading
+        val primaryTint = MaterialTheme.colorScheme.primary
+        val pillShape = RoundedCornerShape(16.dp)
+        val tintOverlay = primaryTint.copy(
+            alpha = if (enabled) (if (isDarkTheme) 0.24f else 0.18f) else 0.06f
+        )
+        val pillBorderColor = if (enabled) {
+            primaryTint.copy(alpha = if (isDarkTheme) 0.50f else 0.40f)
+        } else {
+            androidx.compose.ui.graphics.Color.White.copy(alpha = if (isDarkTheme) 0.12f else 0.35f)
+        }
+        val labelTint = if (enabled) glassPrimaryText else glassSecondaryText.copy(alpha = 0.55f)
+        Box(
+            modifier = buttonModifier
+                .height(44.dp)
+                .liquidGlassOpticalSurface(
+                    cornerRadius = 16.dp,
+                    variant = LiquidGlassVariant.OPTICAL_GLASS,
+                    isDarkTheme = isDarkTheme
+                )
+                .background(tintOverlay, pillShape)
+                .border(0.85.dp, pillBorderColor, pillShape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = handleSearch)
+                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                .padding(horizontal = 15.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = primaryTint
+                    )
+                } else {
                     Icon(
                         imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
                         contentDescription = null,
+                        tint = if (enabled) primaryTint else labelTint,
                         modifier = Modifier.size(16.dp)
                     )
-                    Text(
-                        text = when {
-                            isLoading -> "Загрузка..."
-                            isLink -> "Включить"
-                            else -> "Найти"
-                        },
-                        style = MaterialTheme.typography.labelLarge
-                    )
                 }
+                Text(
+                    text = when {
+                        isLoading -> "Загрузка..."
+                        isLink -> "Включить"
+                        else -> "Найти"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = labelTint
+                )
             }
         }
-
     }
 
     val trailingButton: @Composable () -> Unit = {
         if (isFocused) {
-            IconButton(
-                onClick = {
-                    keyboardController?.hide()
-                    focusManager.clearFocus()
-                },
+            Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = CircleShape
+                    .size(44.dp)
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = 16.dp,
+                        variant = LiquidGlassVariant.OPTICAL_GLASS,
+                        isDarkTheme = isDarkTheme
                     )
-                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(role = Role.Button) {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    }
+                    .pointerHoverIcon(PointerIcon.Hand),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "Скрыть клавиатуру",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = glassPrimaryText,
                     modifier = Modifier.size(20.dp)
                 )
             }
         } else if (onSettingsClick != null) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                    .size(44.dp)
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = 16.dp,
+                        variant = LiquidGlassVariant.OPTICAL_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
                     .clickable(role = Role.Button) {
                         keyboardController?.hide()
                         focusManager.clearFocus()
@@ -298,7 +342,7 @@ fun SearchInputField(
                 Icon(
                     imageVector = Icons.Filled.Settings,
                     contentDescription = "Настройки",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = glassPrimaryText,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -319,18 +363,46 @@ fun SearchInputField(
                 if (!isMobile || !isFocused || query.isNotBlank()) searchButton(Modifier)
                 trailingButton()
             } else if (query.isNotBlank()) {
-                FilledIconButton(
-                    onClick = handleSearch,
-                    enabled = !isLoading,
+                val enabled = !isLoading
+                val primaryTint = MaterialTheme.colorScheme.primary
+                val btnShape = RoundedCornerShape(16.dp)
+                Box(
                     modifier = Modifier
-                        .size(42.dp)
-                        .pointerHoverIcon(PointerIcon.Hand)
+                        .size(44.dp)
+                        .liquidGlassOpticalSurface(
+                            cornerRadius = 16.dp,
+                            variant = LiquidGlassVariant.OPTICAL_GLASS,
+                            isDarkTheme = isDarkTheme
+                        )
+                        .background(
+                            primaryTint.copy(
+                                alpha = if (enabled) (if (isDarkTheme) 0.24f else 0.18f) else 0.08f
+                            ),
+                            btnShape
+                        )
+                        .border(
+                            0.85.dp,
+                            primaryTint.copy(alpha = if (enabled) (if (isDarkTheme) 0.50f else 0.40f) else 0.18f),
+                            btnShape
+                        )
+                        .clickable(enabled = enabled, role = Role.Button, onClick = handleSearch)
+                        .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
-                        contentDescription = if (isLink) "Включить" else "Найти",
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = primaryTint
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
+                            contentDescription = if (isLink) "Включить" else "Найти",
+                            tint = glassPrimaryText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             } else {
                 trailingButton()

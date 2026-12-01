@@ -29,15 +29,19 @@ object AudioMetadataTagger {
         val ext = extension.lowercase().trimStart('.')
 
         return try {
+            // Сначала проверяем реальную сигнатуру контейнера (т.к. flac-mp4 / he-aac приходят в MP4-обёртке ftyp)
             when {
-                ext == "mp3" || isMp3Header(audioBytes) -> {
-                    embedId3v2(audioBytes, title, artist, album, year, coverBytes)
-                }
-                ext == "flac" || isFlacHeader(audioBytes) -> {
+                isFlacHeader(audioBytes) -> {
                     embedFlac(audioBytes, title, artist, album, year, coverBytes)
                 }
-                (ext in setOf("m4a", "mp4", "aac")) && isMp4Header(audioBytes) -> {
+                isMp4Header(audioBytes) -> {
                     embedM4a(audioBytes, title, artist, album, year, coverBytes)
+                }
+                isMp3Header(audioBytes) || ext == "mp3" -> {
+                    embedId3v2(audioBytes, title, artist, album, year, coverBytes)
+                }
+                ext == "flac" -> {
+                    embedFlac(audioBytes, title, artist, album, year, coverBytes)
                 }
                 ext == "aac" -> {
                     // Raw ADTS AAC поток поддерживает добавление ID3v2 в начало файла
@@ -58,7 +62,7 @@ object AudioMetadataTagger {
     // 🎵 MP3 / ID3v2.3 TAGGING
     // =========================================================================
 
-    private fun isMp3Header(data: ByteArray): Boolean {
+    internal fun isMp3Header(data: ByteArray): Boolean {
         if (data.size < 3) return false
         if (data[0] == 'I'.code.toByte() && data[1] == 'D'.code.toByte() && data[2] == '3'.code.toByte()) {
             return true
@@ -66,8 +70,7 @@ object AudioMetadataTagger {
         return data.size >= 2 && data[0] == 0xFF.toByte() && (data[1].toInt() and 0xE0) == 0xE0
     }
 
-    private fun embedId3v2(
-        audioBytes: ByteArray,
+    internal fun buildId3v2TagBytes(
         title: String?,
         artist: String?,
         album: String?,
@@ -103,7 +106,7 @@ object AudioMetadataTagger {
 
         val tagPayload = frames.toByteArray()
         if (tagPayload.isEmpty()) {
-            return audioBytes
+            return ByteArray(0)
         }
 
         val tagBuilder = ByteArrayBuilder(10 + tagPayload.size)
@@ -123,25 +126,40 @@ object AudioMetadataTagger {
         tagBuilder.write((tagSize and 0x7F).toByte())
 
         tagBuilder.write(tagPayload)
+        return tagBuilder.toByteArray()
+    }
 
-        // Пропускаем старый ID3v2 заголовок, если он уже присутствовал в аудио
-        var audioOffset = 0
-        if (audioBytes.size >= 10 &&
-            audioBytes[0] == 'I'.code.toByte() &&
-            audioBytes[1] == 'D'.code.toByte() &&
-            audioBytes[2] == '3'.code.toByte()
+    internal fun parseOldId3v2TagSize(headerBytes: ByteArray): Int {
+        if (headerBytes.size >= 10 &&
+            headerBytes[0] == 'I'.code.toByte() &&
+            headerBytes[1] == 'D'.code.toByte() &&
+            headerBytes[2] == '3'.code.toByte()
         ) {
-            val oldTagSize = ((audioBytes[6].toInt() and 0x7F) shl 21) or
-                    ((audioBytes[7].toInt() and 0x7F) shl 14) or
-                    ((audioBytes[8].toInt() and 0x7F) shl 7) or
-                    (audioBytes[9].toInt() and 0x7F)
-            val fullOldHeader = 10 + oldTagSize
-            if (fullOldHeader in 10..audioBytes.size) {
-                audioOffset = fullOldHeader
-            }
+            val oldTagSize = ((headerBytes[6].toInt() and 0x7F) shl 21) or
+                ((headerBytes[7].toInt() and 0x7F) shl 14) or
+                ((headerBytes[8].toInt() and 0x7F) shl 7) or
+                (headerBytes[9].toInt() and 0x7F)
+            return 10 + oldTagSize
+        }
+        return 0
+    }
+
+    private fun embedId3v2(
+        audioBytes: ByteArray,
+        title: String?,
+        artist: String?,
+        album: String?,
+        year: String?,
+        coverBytes: ByteArray?
+    ): ByteArray {
+        val id3Bytes = buildId3v2TagBytes(title, artist, album, year, coverBytes)
+        if (id3Bytes.isEmpty()) {
+            return audioBytes
         }
 
-        val id3Bytes = tagBuilder.toByteArray()
+        val fullOldHeader = parseOldId3v2TagSize(audioBytes)
+        val audioOffset = if (fullOldHeader in 10..audioBytes.size) fullOldHeader else 0
+
         val remainingAudioSize = audioBytes.size - audioOffset
         val result = ByteArray(id3Bytes.size + remainingAudioSize)
         id3Bytes.copyInto(result, 0)
@@ -204,7 +222,7 @@ object AudioMetadataTagger {
     // 🎼 FLAC TAGGING (METADATA_BLOCK_PICTURE & VORBIS_COMMENT)
     // =========================================================================
 
-    private fun isFlacHeader(data: ByteArray): Boolean {
+    internal fun isFlacHeader(data: ByteArray): Boolean {
         return data.size >= 4 &&
                 data[0] == 'f'.code.toByte() &&
                 data[1] == 'L'.code.toByte() &&
@@ -290,7 +308,7 @@ object AudioMetadataTagger {
         return out.toByteArray()
     }
 
-    private fun buildFlacVorbisComment(
+    internal fun buildFlacVorbisComment(
         title: String?,
         artist: String?,
         album: String?,
@@ -316,7 +334,7 @@ object AudioMetadataTagger {
         return out.toByteArray()
     }
 
-    private fun buildFlacPicture(coverBytes: ByteArray): ByteArray {
+    internal fun buildFlacPicture(coverBytes: ByteArray): ByteArray {
         val isPng = isPngImage(coverBytes)
         val mime = if (isPng) "image/png" else "image/jpeg"
         val mimeBytes = mime.encodeToByteArray()
@@ -346,10 +364,47 @@ object AudioMetadataTagger {
     // 🎧 M4A / MP4 CONTAINER TAGGING (moov.udta.meta.ilst.covr)
     // =========================================================================
 
-    private fun isMp4Header(data: ByteArray): Boolean {
+    internal fun isMp4Header(data: ByteArray): Boolean {
         if (data.size < 12) return false
         return data[4] == 'f'.code.toByte() && data[5] == 't'.code.toByte() &&
                 data[6] == 'y'.code.toByte() && data[7] == 'p'.code.toByte()
+    }
+
+    internal fun rebuildM4aMoovBox(
+        oldMoovBytes: ByteArray,
+        oldMoovHeaderSize: Int,
+        hasMdatAfterMoov: Boolean,
+        title: String?,
+        artist: String?,
+        album: String?,
+        year: String?,
+        coverBytes: ByteArray?
+    ): ByteArray {
+        val moovChildren = parseMp4Boxes(oldMoovBytes, oldMoovHeaderSize, oldMoovBytes.size)
+        val newUdtaPayload = buildM4aUdtaBox(title, artist, album, year, coverBytes)
+
+        val newMoovPayloadBuilder = ByteArrayBuilder()
+        for (child in moovChildren) {
+            if (child.type != "udta") {
+                newMoovPayloadBuilder.write(oldMoovBytes, child.offset, child.size)
+            }
+        }
+        newMoovPayloadBuilder.write(newUdtaPayload)
+
+        val newMoovPayload = newMoovPayloadBuilder.toByteArray()
+        val newMoovSize = 8 + newMoovPayload.size
+        val newMoovBuilder = ByteArrayBuilder(newMoovSize)
+        writeInt32Be(newMoovSize, newMoovBuilder)
+        newMoovBuilder.write("moov".encodeToByteArray())
+        newMoovBuilder.write(newMoovPayload)
+
+        val newMoovBytes = newMoovBuilder.toByteArray()
+        val delta = newMoovBytes.size - oldMoovBytes.size
+
+        if (delta != 0 && hasMdatAfterMoov) {
+            adjustChunkOffsets(newMoovBytes, delta)
+        }
+        return newMoovBytes
     }
 
     private fun embedM4a(
@@ -364,39 +419,18 @@ object AudioMetadataTagger {
         val moovBox = rootBoxes.firstOrNull { it.type == "moov" } ?: return audioBytes
         val mdatBox = rootBoxes.firstOrNull { it.type == "mdat" }
 
-        val moovStart = moovBox.offset
-        val moovEnd = moovBox.offset + moovBox.size
-        val moovHeaderSize = moovBox.headerSize
-
-        // Дочерние боксы внутри moov
-        val moovChildren = parseMp4Boxes(audioBytes, moovStart + moovHeaderSize, moovEnd)
-
-        // Строим новый бокс udta с метаданными и обложкой
-        val newUdtaPayload = buildM4aUdtaBox(title, artist, album, year, coverBytes)
-
-        // Собираем новое содержимое moov: сохраняем все боксы кроме старого udta, затем добавляем новый udta
-        val newMoovPayloadBuilder = ByteArrayBuilder()
-        for (child in moovChildren) {
-            if (child.type != "udta") {
-                newMoovPayloadBuilder.write(audioBytes, child.offset, child.size)
-            }
-        }
-        newMoovPayloadBuilder.write(newUdtaPayload)
-
-        val newMoovPayload = newMoovPayloadBuilder.toByteArray()
-        val newMoovSize = 8 + newMoovPayload.size
-        val newMoovBuilder = ByteArrayBuilder(newMoovSize)
-        writeInt32Be(newMoovSize, newMoovBuilder)
-        newMoovBuilder.write("moov".encodeToByteArray())
-        newMoovBuilder.write(newMoovPayload)
-
-        val newMoovBytes = newMoovBuilder.toByteArray()
+        val oldMoovBytes = audioBytes.copyOfRange(moovBox.offset, moovBox.offset + moovBox.size)
+        val newMoovBytes = rebuildM4aMoovBox(
+            oldMoovBytes = oldMoovBytes,
+            oldMoovHeaderSize = moovBox.headerSize,
+            hasMdatAfterMoov = mdatBox != null && moovBox.offset < mdatBox.offset,
+            title = title,
+            artist = artist,
+            album = album,
+            year = year,
+            coverBytes = coverBytes
+        )
         val delta = newMoovBytes.size - moovBox.size
-
-        // Если moov расположен ДО mdat, сдвиг mdat требует коррекции chunk offset таблиц (stco / co64)
-        if (delta != 0 && mdatBox != null && moovBox.offset < mdatBox.offset) {
-            adjustChunkOffsets(newMoovBytes, delta)
-        }
 
         // Собираем итоговый MP4 файл
         val result = ByteArrayBuilder(audioBytes.size + delta)
@@ -614,14 +648,14 @@ object AudioMetadataTagger {
         out.write((v and 0xFF).toByte())
     }
 
-    private fun readInt32Be(data: ByteArray, offset: Int): Int {
+    internal fun readInt32Be(data: ByteArray, offset: Int): Int {
         return ((data[offset].toInt() and 0xFF) shl 24) or
                 ((data[offset + 1].toInt() and 0xFF) shl 16) or
                 ((data[offset + 2].toInt() and 0xFF) shl 8) or
                 (data[offset + 3].toInt() and 0xFF)
     }
 
-    private fun readInt64Be(data: ByteArray, offset: Int): Long {
+    internal fun readInt64Be(data: ByteArray, offset: Int): Long {
         var result = 0L
         for (i in 0 until 8) {
             result = (result shl 8) or (data[offset + i].toLong() and 0xFFL)

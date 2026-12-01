@@ -3,7 +3,6 @@ package io.github.audiz.ui.playlists
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +21,12 @@ import io.github.audiz.launchAudioOrPlaylistFilePicker
 import io.github.audiz.launchDirectoryPicker
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PlaylistInfo
+import io.github.audiz.ui.AppAlertDialog
+import io.github.audiz.ui.GlassChip
+import io.github.audiz.ui.GlassDangerButton
+import io.github.audiz.ui.GlassPrimaryButton
+import io.github.audiz.ui.GlassSecondaryButton
+import io.github.audiz.ui.GlassTextField
 
 /**
  * 📁 Диалог добавления локального источника музыки (папка, аудиофайл или M3U).
@@ -36,20 +41,17 @@ internal fun AddSourceDialog(
     var sourceError by remember { mutableStateOf<String?>(null) }
     val clipboardManager = LocalClipboardManager.current
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.CreateNewFolder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
         title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CreateNewFolder,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text("Источник музыки", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
+            Text("Источник музыки", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -66,26 +68,16 @@ internal fun AddSourceDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         presets.forEach { (label, path) ->
-                            Surface(
+                            GlassChip(
+                                label = label,
+                                selected = sourcePathInput == path,
                                 onClick = {
                                     sourcePathInput = path
                                     val folderName = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
                                     sourceCustomName = if (folderName.isNotBlank()) folderName else label.substringAfter(' ').trim()
                                     sourceError = null
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (sourcePathInput == path) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (sourcePathInput == path) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                                }
+                            )
                         }
                     }
                 }
@@ -95,7 +87,7 @@ internal fun AddSourceDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        GlassSecondaryButton(
                             onClick = {
                                 launchDirectoryPicker { picked ->
                                     if (!picked.isNullOrBlank()) {
@@ -106,16 +98,15 @@ internal fun AddSourceDialog(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).pointerHoverIcon(PointerIcon.Hand)
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Выбрать папку", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
 
-                        OutlinedButton(
+                        GlassSecondaryButton(
                             onClick = {
                                 launchAudioOrPlaylistFilePicker { picked ->
                                     if (!picked.isNullOrBlank()) {
@@ -126,9 +117,8 @@ internal fun AddSourceDialog(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).pointerHoverIcon(PointerIcon.Hand)
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Filled.Audiotrack, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -137,14 +127,14 @@ internal fun AddSourceDialog(
                     }
                 }
 
-                OutlinedTextField(
+                GlassTextField(
                     value = sourcePathInput,
                     onValueChange = {
                         sourcePathInput = it
                         sourceError = null
                     },
-                    label = { Text("Путь к папке или файлу") },
-                    placeholder = { Text("/home/user/Music или C:\\Music\\song.mp3") },
+                    label = "Путь к папке или файлу",
+                    placeholder = "/home/user/Music или C:\\Music\\song.mp3",
                     singleLine = true,
                     trailingIcon = {
                         IconButton(
@@ -155,21 +145,19 @@ internal fun AddSourceDialog(
                                     sourceError = null
                                 }
                             },
-                            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+                            modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)
                         ) {
-                            Icon(Icons.Filled.ContentPaste, contentDescription = "Вставить из буфера")
+                            Icon(Icons.Filled.ContentPaste, contentDescription = "Вставить из буфера", modifier = Modifier.size(18.dp))
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
+                    }
                 )
 
-                OutlinedTextField(
+                GlassTextField(
                     value = sourceCustomName,
                     onValueChange = { sourceCustomName = it },
-                    label = { Text("Название источника (необязательно)") },
-                    placeholder = { Text("Моя папка, Любимый альбом...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Название источника (необязательно)",
+                    placeholder = "Моя папка, Любимый альбом...",
+                    singleLine = true
                 )
 
                 val error = sourceError ?: viewModel.localMediaStatusMessage
@@ -183,7 +171,7 @@ internal fun AddSourceDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
                 onClick = {
                     val path = sourcePathInput.trim()
                     if (path.isNotBlank()) {
@@ -204,7 +192,7 @@ internal fun AddSourceDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            GlassSecondaryButton(onClick = onDismiss) {
                 Text("Отмена")
             }
         }
@@ -222,31 +210,30 @@ internal fun CreatePlaylistDialog(
     var title by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Новый локальный плейлист") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                GlassTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Название") },
-                    placeholder = { Text("Например: В дорогу, Любимый рок...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Название",
+                    placeholder = "Например: В дорогу, Любимый рок...",
+                    singleLine = true
                 )
-                OutlinedTextField(
+                GlassTextField(
                     value = desc,
                     onValueChange = { desc = it },
-                    label = { Text("Описание (необязательно)") },
+                    label = "Описание (необязательно)",
+                    placeholder = "Заметка о коллекции",
                     singleLine = false,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
+                    maxLines = 3
                 )
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
                 onClick = {
                     if (title.isNotBlank()) {
                         onCreate(title.trim(), desc.trim())
@@ -258,7 +245,7 @@ internal fun CreatePlaylistDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            GlassSecondaryButton(onClick = onDismiss) {
                 Text("Отмена")
             }
         }
@@ -276,20 +263,19 @@ internal fun RenameLocalPlaylistDialog(
 ) {
     var title by remember { mutableStateOf(playlist.title) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Переименовать плейлист") },
         text = {
-            OutlinedTextField(
+            GlassTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Новое название") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                label = "Новое название",
+                singleLine = true
             )
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
                 onClick = {
                     if (title.isNotBlank()) {
                         onConfirm(title.trim())
@@ -301,7 +287,7 @@ internal fun RenameLocalPlaylistDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            GlassSecondaryButton(onClick = onDismiss) {
                 Text("Отмена")
             }
         }
@@ -317,14 +303,14 @@ internal fun DeletePlaylistConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
                 imageVector = Icons.Filled.DeleteForever,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(26.dp)
             )
         },
         title = {
@@ -348,22 +334,15 @@ internal fun DeletePlaylistConfirmDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                ),
-                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+            GlassDangerButton(
+                solid = true,
+                onClick = onConfirm
             ) {
                 Text("Удалить")
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
-            ) {
+            GlassSecondaryButton(onClick = onDismiss) {
                 Text("Отмена")
             }
         }
@@ -382,20 +361,19 @@ internal fun RenameYandexPlaylistDialog(
     var title by remember { mutableStateOf(playlist.title) }
     var isRenaming by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = {
             if (!isRenaming) onDismiss()
         },
         title = { Text("Переименовать плейлист Яндекс") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                GlassTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Новое название") },
+                    label = "Новое название",
                     singleLine = true,
-                    enabled = !isRenaming,
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = !isRenaming
                 )
                 if (isRenaming) {
                     Row(
@@ -414,7 +392,7 @@ internal fun RenameYandexPlaylistDialog(
             }
         },
         confirmButton = {
-            Button(
+            GlassPrimaryButton(
                 onClick = {
                     if (title.isNotBlank()) {
                         isRenaming = true
@@ -427,7 +405,7 @@ internal fun RenameYandexPlaylistDialog(
             }
         },
         dismissButton = {
-            TextButton(
+            GlassSecondaryButton(
                 onClick = onDismiss,
                 enabled = !isRenaming
             ) {
