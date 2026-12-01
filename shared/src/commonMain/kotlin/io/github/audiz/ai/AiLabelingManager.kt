@@ -172,9 +172,12 @@ class AiLabelingManager(
                         )
                     }
                     withContext(Dispatchers.Main.immediate) {
-                        if (artistAiStates[cleanId] != isAi) {
+                        val prev = artistAiStates[cleanId]
+                        if (prev != isAi) {
                             artistAiStates[cleanId] = isAi
-                            onAiStateChanged?.invoke()
+                            if (prev == true || isAi) {
+                                onAiStateChanged?.invoke()
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -219,9 +222,12 @@ class AiLabelingManager(
                         )
                     }
                     withContext(Dispatchers.Main.immediate) {
-                        if (trackAiStates[cleanId] != isAi) {
+                        val prev = trackAiStates[cleanId]
+                        if (prev != isAi) {
                             trackAiStates[cleanId] = isAi
-                            onAiStateChanged?.invoke()
+                            if (prev == true || isAi) {
+                                onAiStateChanged?.invoke()
+                            }
                         }
                     }
                 } catch (e: CancellationException) {

@@ -4,6 +4,18 @@
 
 ---
 
+## [1.1.1] - 2026-12-01
+
+### 🚗 Исправления и оптимизация Android Auto
+- **Исправлено подключение Android Auto (`MediaBrowserService`):**
+  - В `PackageValidator` разрешена внутренняя системная связка Media3 (`android.media.session.MediaController`, `android.media.browse.MediaBrowserService`, `android.intent.action.MEDIA_BUTTON`) с `uid < 0` при `onGetSession`/`onBind`, что устранило проблему пустого экрана при запуске приложения на головном устройстве (`binder=null`). Внешние клиенты по-прежнему проверяются в `onConnect` по пакету и UID.
+- **Устранена лавина повторных обновлений каталога при AI-проверке:**
+  - В `AiLabelingManager` уведомление `onAiStateChanged` теперь срабатывает только при фактическом изменении итогового AI-статуса трека или исполнителя (без срабатывания на переходы `null -> false`).
+  - В `MediaPlaybackService` добавлен дебаунс `notifyChildrenChanged` (600 мс) и фильтрация статических категорий каталога (`yamsync_root`, `tab:wave`, `tab:library`, `tab:offline`, `lib:personal`, `lib:playlists`, `offline:local_playlists`, `offline:sources`).
+  - В `AutoMediaTreeProvider` добавлен кратковременный TTL-кэш (15 сек) для загруженных коллекций, исключающий лишние повторные запросы к API и диску при обновлении AI-меток.
+
+---
+
 ## [1.0.12-re] - 2026-12-01
 
 ### 🚗 Поддержка Android Auto и Media3 MediaLibraryService

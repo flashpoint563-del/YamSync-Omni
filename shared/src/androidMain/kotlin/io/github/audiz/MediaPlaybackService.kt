@@ -106,12 +106,28 @@ class MediaPlaybackService : MediaLibraryService() {
                 else -> MediaServiceActionOutcome.START_FOREGROUND
             }
         }
+
+        fun shouldNotifyParentOnAiChange(parentId: String): Boolean {
+            return when (parentId) {
+                AutoMediaTreeProvider.ROOT_ID,
+                AutoMediaTreeProvider.TAB_WAVE,
+                AutoMediaTreeProvider.TAB_LIBRARY,
+                AutoMediaTreeProvider.TAB_OFFLINE,
+                AutoMediaTreeProvider.LIB_PERSONAL,
+                AutoMediaTreeProvider.LIB_PLAYLISTS,
+                AutoMediaTreeProvider.OFFLINE_LOCAL_PLAYLISTS,
+                AutoMediaTreeProvider.OFFLINE_SOURCES -> false
+                else -> true
+            }
+        }
     }
 
     private var librarySession: MediaLibrarySession? = null
     private var sessionPlayer: YamSessionPlayer? = null
     private var treeProvider: AutoMediaTreeProvider? = null
     private val subscribedParents = ConcurrentHashMap.newKeySet<String>()
+    private val mainHandler = android.os.Handler(Looper.getMainLooper())
+    private val notifyParentsRunnable = Runnable { notifySubscribedParentsChangedNow() }
     private var lastCustomLayoutSignature: String = ""
 
     override fun onCreate() {
@@ -158,7 +174,7 @@ class MediaPlaybackService : MediaLibraryService() {
         }
         AndroidMediaRuntime.onAiStateChanged = {
             refreshSessionAndLayout()
-            notifySubscribedParentsChanged()
+            scheduleNotifySubscribedParentsChanged()
         }
         AutoLogger.i("Service", "MediaLibrarySession успешно создан")
     }
@@ -220,6 +236,7 @@ class MediaPlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         AutoLogger.i("Service", "MediaPlaybackService.onDestroy()")
+        mainHandler.removeCallbacks(notifyParentsRunnable)
         AndroidMediaRuntime.onPlaybackStateChanged = null
         AndroidMediaRuntime.onAiStateChanged = null
         subscribedParents.clear()
@@ -251,9 +268,15 @@ class MediaPlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun notifySubscribedParentsChanged() {
+    private fun scheduleNotifySubscribedParentsChanged() {
+        mainHandler.removeCallbacks(notifyParentsRunnable)
+        mainHandler.postDelayed(notifyParentsRunnable, 600L)
+    }
+
+    private fun notifySubscribedParentsChangedNow() {
         val session = librarySession ?: return
         for (parentId in subscribedParents) {
+            if (!shouldNotifyParentOnAiChange(parentId)) continue
             try {
                 session.notifyChildrenChanged(parentId, Int.MAX_VALUE, null)
             } catch (t: Throwable) {

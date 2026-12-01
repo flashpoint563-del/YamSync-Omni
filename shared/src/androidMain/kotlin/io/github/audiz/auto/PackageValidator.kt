@@ -45,6 +45,12 @@ object PackageValidator {
         "com.example.android.mediabrowserservice"
     )
 
+    private val LEGACY_INTERNAL_CONTROLLERS = setOf(
+        "android.media.session.MediaController",
+        "android.media.browse.MediaBrowserService",
+        "android.intent.action.MEDIA_BUTTON"
+    )
+
     /**
      * Чистая (unit-testable) проверка клиента по метаданным пакета и UID.
      */
@@ -60,6 +66,10 @@ object PackageValidator {
         val pkg = packageName?.trim().orEmpty()
         if (pkg.isEmpty()) {
             return ValidationDecision(allowed = false, reason = "empty_package")
+        }
+
+        if (uid < 0 && pkg in LEGACY_INTERNAL_CONTROLLERS) {
+            return ValidationDecision(allowed = true, reason = "legacy_internal_controller")
         }
 
         if (uid == myUid || pkg == myPackageName || hasSignatureMatchWithSelf) {

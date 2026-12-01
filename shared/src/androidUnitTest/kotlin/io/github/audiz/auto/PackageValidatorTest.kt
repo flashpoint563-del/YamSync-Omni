@@ -133,4 +133,29 @@ class PackageValidatorTest {
         )
         assertFalse(releaseTest.allowed)
     }
+
+    @Test
+    fun allowsLegacyInternalControllerOnlyWithUnknownUid() {
+        val legacyInternal = PackageValidator.evaluateCaller(
+            packageName = "android.media.session.MediaController",
+            uid = -1,
+            myUid = myUid,
+            myPackageName = myPkg,
+            isSystemOrUpdatedSystemApp = false,
+            isDebuggableBuild = false
+        )
+        assertTrue(legacyInternal.allowed)
+        assertEquals("legacy_internal_controller", legacyInternal.reason)
+
+        val spoofedWithRealUid = PackageValidator.evaluateCaller(
+            packageName = "android.media.session.MediaController",
+            uid = 10500,
+            myUid = myUid,
+            myPackageName = myPkg,
+            isSystemOrUpdatedSystemApp = false,
+            isDebuggableBuild = false
+        )
+        assertFalse(spoofedWithRealUid.allowed)
+        assertEquals("untrusted_caller", spoofedWithRealUid.reason)
+    }
 }

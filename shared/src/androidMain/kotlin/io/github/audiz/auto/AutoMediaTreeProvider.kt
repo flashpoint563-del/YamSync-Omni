@@ -47,9 +47,11 @@ class AutoMediaTreeProvider(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val cachedCollections = ConcurrentHashMap<String, List<FullTrackInfo>>()
+    private val cachedCollectionTimestamps = ConcurrentHashMap<String, Long>()
     private val cachedSearchResults = ConcurrentHashMap<String, List<MediaItem>>()
 
     companion object {
+        private const val COLLECTION_CACHE_TTL_MS = 15_000L
         const val ROOT_ID = "yamsync_root"
         const val TAB_WAVE = "tab:wave"
         const val TAB_LIBRARY = "tab:library"
@@ -952,7 +954,11 @@ class AutoMediaTreeProvider(
         ctxKey: String,
         forceRefresh: Boolean
     ): List<FullTrackInfo> {
-        if (!forceRefresh) {
+        val isLiveDynamicList = ctxKey == "queue" || ctxKey == "wave"
+        val now = System.currentTimeMillis()
+        val cachedAt = cachedCollectionTimestamps[ctxKey] ?: 0L
+        val isCacheFresh = !isLiveDynamicList && (now - cachedAt) < COLLECTION_CACHE_TTL_MS
+        if (!forceRefresh || isCacheFresh) {
             cachedCollections[ctxKey]?.let { return it }
         }
         val repo = vm.repositoryForAuto()
@@ -1019,6 +1025,7 @@ class AutoMediaTreeProvider(
         }
 
         cachedCollections[ctxKey] = tracks
+        cachedCollectionTimestamps[ctxKey] = System.currentTimeMillis()
         return tracks
     }
 
