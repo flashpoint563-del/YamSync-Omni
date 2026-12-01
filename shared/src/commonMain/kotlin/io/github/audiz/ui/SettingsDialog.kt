@@ -1146,7 +1146,7 @@ fun SettingsDialog(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Звезда на GitHub помогает развитию YamSync Omni",
+                                    text = "Звезда на GitHub помогает развитию Omni",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.65f)
                                 )

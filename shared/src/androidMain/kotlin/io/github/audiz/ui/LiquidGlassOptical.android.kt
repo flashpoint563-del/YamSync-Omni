@@ -470,9 +470,9 @@ private class AndroidLiquidGlassNode(
 
         layer.clip = false
         layer.record(size = IntSize(layerW, layerH)) {
+            drawRect(fallbackBg)
             if (s < 0.999f) {
                 scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
-                    drawRect(fallbackBg)
                     translate(
                         left = marginPx + area.positionOnScreen.x - positionOnScreen.x,
                         top = marginPx + area.positionOnScreen.y - positionOnScreen.y
@@ -481,7 +481,6 @@ private class AndroidLiquidGlassNode(
                     }
                 }
             } else {
-                drawRect(fallbackBg)
                 translate(
                     left = marginPx + area.positionOnScreen.x - positionOnScreen.x,
                     top = marginPx + area.positionOnScreen.y - positionOnScreen.y

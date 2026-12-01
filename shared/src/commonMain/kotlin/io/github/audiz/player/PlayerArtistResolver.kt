@@ -22,21 +22,30 @@ private fun isUsableAlbumTitle(title: String): Boolean {
         !trimmed.startsWith("На диске", ignoreCase = true)
 }
 
-/** Восстанавливает ID исполнителя, если плеер получил только имя из локального файла или поиска. */
-internal suspend fun resolvePlayerArtist(
+/** Восстанавливает всех исполнителей трека с валидными ID для перехода в профиль или выбора из нескольких. */
+internal suspend fun resolvePlayerArtists(
     track: FullTrackInfo,
-    fallbackName: String,
+    fallbackName: String = "",
     getTrackDetails: suspend (String) -> FullTrackInfo?,
     searchArtists: suspend (String) -> List<ArtistInfo>
-): FullArtistInfo? {
-    track.artists.firstOrNull { it.id > 0 }?.let { return it }
+): List<FullArtistInfo> {
+    val directValid = track.artists.filter { it.id > 0L }.distinctBy { it.id }
     val yandexId = track.resolvedYandexTrackId()
-    if (yandexId != null) {
-        getTrackDetails(yandexId)?.artists?.firstOrNull { it.id > 0 }?.let { return it }
+    val needsDetailsEnrichment = yandexId != null && (track.artists.isEmpty() || track.artists.any { it.id <= 0L })
+    if (needsDetailsEnrichment) {
+        val remoteArtists = try {
+            getTrackDetails(yandexId)?.artists?.filter { it.id > 0L }?.distinctBy { it.id }.orEmpty()
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            emptyList()
+        }
+        if (remoteArtists.isNotEmpty()) {
+            return remoteArtists
+        }
     }
-    val rawName = track.artists.firstOrNull { isUsableArtistName(it.name.trim()) }?.name?.trim()
-        ?: fallbackName.trim()
-    if (!isUsableArtistName(rawName)) return null
+    if (directValid.isNotEmpty()) {
+        return directValid
+    }
 
     suspend fun findExact(candidate: String): FullArtistInfo? {
         if (!isUsableArtistName(candidate)) return null
@@ -46,14 +55,40 @@ internal suspend fun resolvePlayerArtist(
         return FullArtistInfo(id = artist.id.toLong(), name = artist.name)
     }
 
-    findExact(rawName)?.let { return it }
+    val namedArtists = track.artists
+        .map { it.name.trim() }
+        .filter { isUsableArtistName(it) }
+        .distinctBy { it.lowercase() }
+
+    if (namedArtists.size > 1) {
+        val resolved = namedArtists.mapNotNull { name -> findExact(name) }.distinctBy { it.id }
+        if (resolved.isNotEmpty()) return resolved
+    }
+
+    val rawName = namedArtists.firstOrNull() ?: fallbackName.trim()
+    if (!isUsableArtistName(rawName)) return emptyList()
+
+    findExact(rawName)?.let { return listOf(it) }
 
     val primaryCandidate = rawName.substringBefore(',').trim()
     if (primaryCandidate != rawName) {
-        findExact(primaryCandidate)?.let { return it }
+        findExact(primaryCandidate)?.let { return listOf(it) }
     }
-    return null
+    return emptyList()
 }
+
+/** Восстанавливает ID исполнителя, если плеер получил только имя из локального файла или поиска. */
+internal suspend fun resolvePlayerArtist(
+    track: FullTrackInfo,
+    fallbackName: String,
+    getTrackDetails: suspend (String) -> FullTrackInfo?,
+    searchArtists: suspend (String) -> List<ArtistInfo>
+): FullArtistInfo? = resolvePlayerArtists(
+    track = track,
+    fallbackName = fallbackName,
+    getTrackDetails = getTrackDetails,
+    searchArtists = searchArtists
+).firstOrNull()
 
 /** Восстанавливает ID и название альбома по метаданным трека, деталям Яндекс Музыки или поиску. */
 internal suspend fun resolvePlayerAlbum(

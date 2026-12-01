@@ -69,6 +69,15 @@ class MusicRepository(
     suspend fun getTrackIds(artistId: String): YandexArtistTrackIdsResponse =
         searchClient.getTrackIds(artistId)
 
+    suspend fun getArtistBriefInfo(artistId: String): ArtistBriefInfo =
+        searchClient.getArtistBriefInfo(artistId)
+
+    suspend fun getArtistPopularTracks(artistId: String, page: Int = 0, pageSize: Int = 50): ArtistTracksPage =
+        searchClient.getArtistPopularTracks(artistId, page, pageSize)
+
+    suspend fun getArtistAlbums(artistId: String, page: Int = 0, pageSize: Int = 50): List<ArtistAlbumItem> =
+        searchClient.getArtistAlbums(artistId, page, pageSize)
+
     suspend fun getTracksDetails(trackIds: List<String>): YandexTracksDetailsResponse =
         searchClient.getTracksDetails(trackIds)
 
@@ -85,6 +94,9 @@ class MusicRepository(
 
     suspend fun getPlaylistWithTracksByUidKind(uid: Long, kind: Long): Pair<List<String>, List<FullTrackInfo>> =
         playlistsClient.getPlaylistWithTracksByUidKind(uid, kind)
+
+    suspend fun getAlbumDetailsWithTracks(albumId: Long): AlbumDetailsWithTracks =
+        playlistsClient.getAlbumDetailsWithTracks(albumId)
 
     suspend fun getAlbumWithTracks(albumId: Long): Pair<List<String>, List<FullTrackInfo>> =
         playlistsClient.getAlbumWithTracks(albumId)

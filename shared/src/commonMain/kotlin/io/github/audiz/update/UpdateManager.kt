@@ -50,9 +50,16 @@ class UpdateManager(
     suspend fun checkForUpdates() = checkMutex.withLock {
         val cached = withContext(DispatcherIO) {
             val version = readConfig(AppConfigKeys.KNOWN_LATEST_VERSION)?.takeIf { it.isNotBlank() }
-            val url = readConfig(AppConfigKeys.KNOWN_LATEST_RELEASE_URL)?.takeIf { it.isNotBlank() } ?: RELEASES_PAGE
-            val checkedAt = readConfig(AppConfigKeys.LAST_UPDATE_CHECK_AT)?.toLongOrNull()
-            Triple(version?.let { UpdateInfo(it, url) }, checkedAt, now())
+            val rawUrl = readConfig(AppConfigKeys.KNOWN_LATEST_RELEASE_URL)?.takeIf { it.isNotBlank() }
+            val isStaleUpstream = rawUrl?.contains("github.com/yamsync/YamSync", ignoreCase = true) == true ||
+                rawUrl?.contains("github.com/audiz/YamSync", ignoreCase = true) == true
+            if (isStaleUpstream) {
+                Triple(null, null, now())
+            } else {
+                val url = rawUrl ?: RELEASES_PAGE
+                val checkedAt = readConfig(AppConfigKeys.LAST_UPDATE_CHECK_AT)?.toLongOrNull()
+                Triple(version?.let { UpdateInfo(it, url) }, checkedAt, now())
+            }
         }
         val (known, checkedAt, timestamp) = cached
         publish(known)
@@ -97,7 +104,7 @@ class UpdateManager(
         try {
             val response = client.get(LATEST_RELEASE_API) {
                 header("Accept", "application/vnd.github+json")
-                header("User-Agent", "YamSync")
+                header("User-Agent", "Omni")
                 timeout { requestTimeoutMillis = REQUEST_TIMEOUT_MS }
             }
             if (!response.status.isSuccess()) return@withContext null
@@ -115,8 +122,8 @@ class UpdateManager(
     }
 
     companion object {
-        const val RELEASES_PAGE = "https://github.com/yamsync/YamSync/releases/latest"
-        private const val LATEST_RELEASE_API = "https://api.github.com/repos/yamsync/YamSync/releases/latest"
+        const val RELEASES_PAGE = "https://github.com/flashpoint563-del/YamSync-Omni/releases/latest"
+        private const val LATEST_RELEASE_API = "https://api.github.com/repos/flashpoint563-del/YamSync-Omni/releases/latest"
         internal const val CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
         private const val RETRY_INTERVAL_MS = 60 * 60 * 1000L
         private const val REQUEST_TIMEOUT_MS = 8_000L

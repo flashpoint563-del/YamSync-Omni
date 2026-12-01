@@ -172,4 +172,43 @@ class TrackListNavigationTest {
         assertSame(artist, navigation.active)
         assertFalse(navigation.isPreview)
     }
+
+    @Test
+    fun artistProfilePushesPopularTracksAndAlbumThenPopsBackToProfile() {
+        val activeQueue = listOf("queue-track")
+        val profile = listOf("profile-screen")
+        val popularTracks = listOf("pop-1", "pop-2")
+        val album = listOf("album-1", "album-2")
+        val navigation = TrackListNavigation(activeQueue)
+
+        navigation.browse(
+            profile,
+            LastPlaybackSession(type = LastPlaybackType.ARTIST_PROFILE, artistId = "42", artistName = "Artist", title = "Artist")
+        )
+        assertFalse(navigation.hasParent)
+
+        navigation.push(
+            popularTracks,
+            LastPlaybackSession(type = LastPlaybackType.ARTIST, artistId = "42", artistName = "Artist", title = "Популярные: Artist")
+        )
+        assertSame(popularTracks, navigation.displayed)
+        assertTrue(navigation.hasParent)
+
+        val poppedPopular = navigation.popPreview()
+        assertEquals(true, poppedPopular?.returnToParent)
+        assertSame(profile, navigation.displayed)
+        assertFalse(navigation.hasParent)
+
+        navigation.push(
+            album,
+            LastPlaybackSession(type = LastPlaybackType.ALBUM, albumId = 555L, title = "Album")
+        )
+        assertSame(album, navigation.displayed)
+        assertTrue(navigation.hasParent)
+
+        val poppedAlbum = navigation.popPreview()
+        assertEquals(true, poppedAlbum?.returnToParent)
+        assertSame(profile, navigation.displayed)
+        assertTrue(navigation.isPreview)
+    }
 }

@@ -239,6 +239,75 @@ data class FullAlbumInfo(
     val coverUri: String? = null
 )
 
+enum class AlbumReleaseType(val apiValue: String) {
+    ALBUM("album"),
+    SINGLE("single"),
+    COMPILATION("compilation"),
+    OTHER("other");
+
+    companion object {
+        fun fromApi(raw: String?): AlbumReleaseType = when (raw?.trim()?.lowercase()) {
+            null, "", "album" -> ALBUM
+            "single" -> SINGLE
+            "compilation" -> COMPILATION
+            else -> OTHER
+        }
+    }
+}
+
+@Serializable
+data class ArtistAlbumItem(
+    val id: Long,
+    val title: String,
+    val year: Int? = null,
+    val trackCount: Int = 0,
+    val genre: String? = null,
+    val coverUri: String? = null,
+    val type: String? = null,
+    val artists: List<FullArtistInfo> = emptyList()
+) {
+    val releaseType: AlbumReleaseType
+        get() = AlbumReleaseType.fromApi(type)
+}
+
+@Serializable
+data class ArtistBriefInfo(
+    val id: String,
+    val name: String,
+    val coverUri: String? = null,
+    val genres: List<String> = emptyList(),
+    val trackCount: Int? = null,
+    val directAlbumsCount: Int? = null,
+    val likesCount: Int? = null,
+    val popularTracks: List<FullTrackInfo> = emptyList(),
+    val albums: List<ArtistAlbumItem> = emptyList()
+)
+
+@Serializable
+data class ArtistTracksPage(
+    val tracks: List<FullTrackInfo> = emptyList(),
+    val page: Int = 0,
+    val perPage: Int = 50,
+    val total: Int? = null
+) {
+    val hasMore: Boolean
+        get() = if (total != null) {
+            (page + 1) * perPage < total && tracks.isNotEmpty()
+        } else {
+            tracks.size >= perPage
+        }
+}
+
+data class AlbumDetailsWithTracks(
+    val album: FullAlbumInfo,
+    val artists: List<FullArtistInfo> = emptyList(),
+    val volumes: List<List<FullTrackInfo>> = emptyList(),
+    val allIds: List<String> = emptyList()
+) {
+    val flatTracks: List<FullTrackInfo>
+        get() = volumes.flatten()
+}
+
 @Serializable
 data class YandexTrackDownloadInfoResponse(
     val downloadInfo: DownloadInfo

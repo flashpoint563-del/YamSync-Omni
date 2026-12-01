@@ -58,10 +58,10 @@ fun main(args: Array<String>) {
                                     val html = """
                                         <!DOCTYPE html>
                                         <html>
-                                        <head><meta charset="utf-8"><title>YamSync Omni</title></head>
+                                        <head><meta charset="utf-8"><title>Omni</title></head>
                                         <body style="background:#18181b;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:90vh;margin:0;">
                                           <div style="background:#27272a;padding:28px 40px;border-radius:16px;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,0.4);">
-                                            <h2 style="margin:0 0 10px 0;color:#22c55e;">▶️ Воспроизведение в YamSync Omni</h2>
+                                            <h2 style="margin:0 0 10px 0;color:#22c55e;">▶️ Воспроизведение в Omni</h2>
                                             <p style="margin:0;color:#a1a1aa;">Трек отправлен в плеер. Эту вкладку можно закрыть.</p>
                                           </div>
                                           <script>setTimeout(function(){ window.close(); }, 1200);</script>
@@ -159,7 +159,7 @@ fun main(args: Array<String>) {
                 exitApplication()
                 exitProcess(0)
             },
-            title = "YamSync Omni",
+            title = "Omni",
             icon = painterResource("icon.png")
         ) {
             DisposableEffect(window) {
@@ -211,7 +211,7 @@ private fun registerLinuxDesktopSchemeIfNeeded() {
         val content = """
             [Desktop Entry]
             Name=Omni
-            Comment=YamSync Omni Music Player
+            Comment=Omni Music Player
             Exec=$scriptPath %u
             Icon=$iconPath
             Terminal=false

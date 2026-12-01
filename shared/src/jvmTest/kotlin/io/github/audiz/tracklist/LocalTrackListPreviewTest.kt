@@ -259,6 +259,33 @@ class LocalTrackListPreviewTest {
                     isDownloadedTracksScreen = true
                 )
             )
+            assertTrue(
+                shouldShowTracksScreen(
+                    isTracksListVisible = true,
+                    hasLoadedTracks = false,
+                    isLoading = false,
+                    isDownloadedTracksScreen = false,
+                    isArtistProfileScreen = true
+                )
+            )
+            assertTrue(
+                shouldShowTracksScreen(
+                    isTracksListVisible = true,
+                    hasLoadedTracks = false,
+                    isLoading = false,
+                    isDownloadedTracksScreen = false,
+                    isAlbumScreen = true
+                )
+            )
+            assertTrue(
+                shouldShowTracksScreen(
+                    isTracksListVisible = true,
+                    hasLoadedTracks = false,
+                    isLoading = false,
+                    isDownloadedTracksScreen = false,
+                    hasArtistProfileError = true
+                )
+            )
             withContext(Dispatchers.Main) { coordinator.dispose() }
         } finally { fixture.close() }
     }

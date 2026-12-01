@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material3.*
@@ -834,9 +835,25 @@ fun LiquidGlassFullPlayerSheet(
                     },
                     modifier = Modifier.weight(1f).padding(end = 12.dp)
                 ) { (title, artist) ->
-                    Column {
-                        val openAlbum = actions.onOpenAlbum?.takeIf { state.hasTrackCandidate }
-                        val openArtist = actions.onOpenArtist?.takeIf { state.hasTrackCandidate }
+                    val openTrackDetails = actions.onOpenAlbum?.takeIf { state.hasTrackCandidate }
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .then(
+                                if (openTrackDetails != null) {
+                                    Modifier
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { openTrackDetails() }
+                                        )
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(vertical = 2.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -848,22 +865,8 @@ fun LiquidGlassFullPlayerSheet(
                                     fontSize = 22.sp,
                                     color = contentColor
                                 ),
-                                enableCopy = openAlbum == null,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .then(
-                                        if (openAlbum != null) {
-                                            Modifier
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = { openAlbum() }
-                                                )
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
+                                enableCopy = openTrackDetails == null,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             if (fullPlayerAiStatus.isAiTrack) {
                                 AiContentBadge(
@@ -875,7 +878,7 @@ fun LiquidGlassFullPlayerSheet(
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = if (artist.isNotBlank()) artist else "Яндекс Музыка",
@@ -886,27 +889,21 @@ fun LiquidGlassFullPlayerSheet(
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .then(
-                                        if (openArtist != null) {
-                                            Modifier
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = { openArtist() }
-                                                )
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             if (fullPlayerAiStatus.isAiArtist) {
                                 AiContentBadge(
                                     description = "ИИ-исполнитель (Slopless)",
                                     onPlayerSurface = true,
                                     compact = true
+                                )
+                            }
+                            if (openTrackDetails != null) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Открыть альбом и исполнителей",
+                                    tint = subtitleColor.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }

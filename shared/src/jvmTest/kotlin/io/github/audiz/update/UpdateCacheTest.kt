@@ -95,4 +95,15 @@ class UpdateCacheTest {
         assertFailsWith<CancellationException> { f.manager.checkForUpdates() }
         assertNull(f.config[AppConfigKeys.LAST_UPDATE_CHECK_AT])
     }
+
+    @Test fun staleUpstreamRepoCacheIsIgnoredAndRefreshed() = runBlocking {
+        val f = Fixture().apply {
+            cache(version = "9.9.9", age = 0L)
+            config[AppConfigKeys.KNOWN_LATEST_RELEASE_URL] = "https://github.com/yamsync/YamSync/releases/tag/v9.9.9"
+        }
+        f.manager.checkForUpdates()
+        assertEquals(1, f.requests)
+        assertEquals("1.2.0", f.manager.availableUpdate?.version)
+        assertEquals("https://example.test/releases/1.2.0", f.config[AppConfigKeys.KNOWN_LATEST_RELEASE_URL])
+    }
 }

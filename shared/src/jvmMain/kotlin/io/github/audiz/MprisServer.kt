@@ -36,7 +36,7 @@ class MprisServer(
     private val serialCounter = AtomicInteger(1)
 
     // Текущее состояние медиаплеера
-    @Volatile private var trackTitle = "YamSync"
+    @Volatile private var trackTitle = "Omni"
     @Volatile private var artistName = ""
     @Volatile private var albumName = ""
     @Volatile private var durationMicrosec = 0L
@@ -52,7 +52,7 @@ class MprisServer(
     private fun resolveDesktopEntry(): String {
         try {
             val userHome = System.getProperty("user.home") ?: ""
-            val candidateNames = listOf("yamsync", "YamSync", "YaMusicD", "yamusic", "io.github.audiz.YandexMusicDownloader")
+            val candidateNames = listOf("omni", "Omni", "yamsync", "YamSync", "YaMusicD", "yamusic", "io.github.audiz.YandexMusicDownloader")
             for (name in candidateNames) {
                 val p1 = Path.of(userHome, ".local/share/applications/$name.desktop")
                 if (Files.exists(p1)) return name
@@ -392,7 +392,7 @@ class MprisServer(
                             "Volume" -> writer.writeVariant("d") { it.writeDouble(volume.toDouble()) }
                             "Position" -> writer.writeVariant("x") { it.writeInt64(positionMicrosec) }
                             "Rate", "MinimumRate", "MaximumRate" -> writer.writeVariant("d") { it.writeDouble(1.0) }
-                            "Identity" -> writer.writeVariant("s") { it.writeString("YamSync") }
+                            "Identity" -> writer.writeVariant("s") { it.writeString("Omni") }
                             "DesktopEntry" -> writer.writeVariant("s") { it.writeString(desktopEntryName) }
                             "CanQuit", "CanRaise", "CanControl", "CanPlay", "CanPause", "CanSeek", "CanGoNext", "CanGoPrevious" -> {
                                 writer.writeVariant("b") { it.writeBoolean(true) }
@@ -431,7 +431,7 @@ class MprisServer(
                                 props.writeDictEntry("CanQuit", "b") { it.writeBoolean(true) }
                                 props.writeDictEntry("CanRaise", "b") { it.writeBoolean(true) }
                                 props.writeDictEntry("HasTrackList", "b") { it.writeBoolean(false) }
-                                props.writeDictEntry("Identity", "s") { it.writeString("YamSync") }
+                                props.writeDictEntry("Identity", "s") { it.writeString("Omni") }
                                 props.writeDictEntry("DesktopEntry", "s") { it.writeString(desktopEntryName) }
                                 props.writeDictEntry("SupportedUriSchemes", "as") {
                                     it.writeArray(4) { arr -> arr.writeString("yamsync") }

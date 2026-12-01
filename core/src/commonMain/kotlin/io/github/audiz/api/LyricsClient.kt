@@ -614,7 +614,7 @@ class LyricsClient(
     }
 
     companion object {
-        private const val EXTERNAL_USER_AGENT = "YamSync/1.0 (https://github.com/Audiz/YamSync)"
+        private const val EXTERNAL_USER_AGENT = "Omni/1.0 (https://github.com/flashpoint563-del/YamSync-Omni)"
         private const val YANDEX_LYRICS_SIGN_KEY = "p93jhgh689SBReK6ghtw62"
         private const val LRCLIB_GET_URL = "https://lrclib.net/api/get"
         private const val LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"

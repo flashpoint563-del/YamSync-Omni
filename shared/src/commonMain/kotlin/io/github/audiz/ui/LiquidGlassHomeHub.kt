@@ -1,8 +1,13 @@
 package io.github.audiz.ui
 
-import androidx.compose.animation.*
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -18,17 +23,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import io.github.audiz.SearchViewModel
 import io.github.audiz.TracksListOrigin
 import io.github.audiz.isPlatformPickerSupported
@@ -36,16 +46,18 @@ import io.github.audiz.models.CustomMediaSource
 import io.github.audiz.models.LastPlaybackSession
 import io.github.audiz.models.LocalPlaylist
 import io.github.audiz.models.PersonalPlaylistItemData
+import io.github.audiz.models.effectiveCoverUri
 import io.github.audiz.pickDirectory
 import io.github.audiz.sync.YamSyncConnectionState
+import kotlin.math.max
 
 /**
- * 🍏 Главный экран в стиле Apple Music (Liquid Glass):
+ * 🍏 Главный экран в стиле Apple Music (Bento Liquid Glass):
+ * - Фоновое живое амбиент-свечение, которое преломляется через оптические стеклянные плитки.
  * - Крупный заголовок «Главная» (Large Title) в эстетике iOS.
- * - Вертикальный герой-постер «Моя Волна» (Featured Card) с сочным градиентом и воспроизведением.
- * - Чистые постеры персональных подборок без тяжелых серых контейнеров вокруг.
- * - Минималистичные стеклянные капсулы быстрого доступа.
- * - Чистый, воздушный лейаут с сохранением всех 100% функций.
+ * - Асимметричная Bento-сетка: Hero-плитка «Моя Волна» + цветные стеклянные виджеты быстрого доступа.
+ * - Контекстный блок «Продолжить воспроизведение» сразу под Bento-сеткой.
+ * - Чистые постеры персональных подборок «Для вас сегодня» и локальная медиатека с добавлением папок.
  */
 @Composable
 fun LiquidGlassHomeHub(
@@ -57,287 +69,512 @@ fun LiquidGlassHomeHub(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val backdropHazeState = remember { HazeState() }
+    val isDarkTheme = isAppThemeDark()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
-    ) {
+    val isWaveActive = viewModel.isWaveMode && (viewModel.playerIsPlaying || viewModel.playerIsPaused)
+    val ambientCoverUri = if (isWaveActive) {
+        viewModel.activeWaveTrack?.effectiveCoverUri ?: viewModel.playerCoverUri
+    } else {
+        viewModel.playerCoverUri
+    }
+    val ambientCoverBitmap = rememberCoverBitmap(ambientCoverUri, size = 128)
+    val ambientPalette = remember(ambientCoverBitmap, ambientCoverUri) {
+        extractAmbilightPalette(ambientCoverBitmap, ambientCoverUri)
+    }
+
+    val targetPrimaryGlow = ambientPalette?.left?.takeIf { it != Color.Transparent }
+        ?: LiquidGlassTokens.LiquidAccentPink
+    val targetSecondaryGlow = ambientPalette?.right?.takeIf { it != Color.Transparent }
+        ?: LiquidGlassTokens.LiquidAccentPurple
+
+    val primaryGlow by animateColorAsState(
+        targetValue = targetPrimaryGlow,
+        animationSpec = tween(durationMillis = 700),
+        label = "homeAmbientPrimary"
+    )
+    val secondaryGlow by animateColorAsState(
+        targetValue = targetSecondaryGlow,
+        animationSpec = tween(durationMillis = 700),
+        label = "homeAmbientSecondary"
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
         // ==================================================
-        // 1. ЗАГОЛОВОК СТРАНИЦЫ (iOS LARGE TITLE)
+        // 0. ОПТИЧЕСКАЯ ПОДЛОЖКА (ИСТОЧНИК ДЛЯ HAZE / AGSL ПРЕЛОМЛЕНИЯ)
         // ==================================================
-        Row(
+        LiquidHomeAmbientBackdrop(
+            primaryGlow = primaryGlow,
+            secondaryGlow = secondaryGlow,
+            isDarkTheme = isDarkTheme,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = topPadding)
-                .padding(horizontal = 4.dp)
-                .padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .matchParentSize()
+                .hazeSource(state = backdropHazeState)
+        )
+
+        // ==================================================
+        // 1. ОСНОВНОЙ ПРОКРУЧИВАЕМЫЙ BENTO-КОНТЕНТ
+        // ==================================================
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Text(
-                text = "Главная",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.5).sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
+            // 1. Заголовок страницы (iOS Large Title)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = topPadding)
+                    .padding(horizontal = 4.dp)
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Главная",
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
 
-        // ==================================================
-        // 2. ВЕРТИКАЛЬНЫЕ ГЕРОЙ-ПОСТЕРЫ: «МОЯ ВОЛНА» (FEATURED HERO CARDS)
-        // ==================================================
-        LiquidWaveHeroSection(
-            viewModel = viewModel,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // ==================================================
-        // 3. СЕКЦИЯ: БЫСТРЫЙ ДОСТУП (СТЕКЛЯННЫЕ КАПСУЛЫ)
-        // ==================================================
-        LiquidQuickAccessSection(
-            viewModel = viewModel,
-            onOpenMediaLibrary = onOpenMediaLibrary,
-            onOpenDevices = onOpenDevices,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // ==================================================
-        // 4. ПРОДОЛЖИТЬ ВОСПРОИЗВЕДЕНИЕ (ЕСЛИ ЕСТЬ СЕССИЯ)
-        // ==================================================
-        val lastSession = viewModel.playbackSessionManager.currentSession
-        if (lastSession != null && !viewModel.playerIsPlaying) {
-            LiquidResumeSessionCard(
-                session = lastSession,
-                onResume = { viewModel.resumeLastSession(lastSession) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // ==================================================
-        // 5. ПЕРСОНАЛЬНЫЕ ПОДБОРКИ (ЧИСТЫЕ ПОСТЕРЫ APPLE MUSIC)
-        // ==================================================
-        if (viewModel.personalPlaylists.isNotEmpty()) {
-            LiquidPersonalPlaylistsSection(
-                items = viewModel.personalPlaylists,
-                onSelect = { item ->
-                    val playlist = item.playlist!!
-                    if (playlist.playlistUuid.isNotBlank()) {
-                        viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
-                    } else {
-                        viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // ==================================================
-        // 6. МОИ ПАПКИ И ЛОКАЛЬНЫЕ ПЛЕЙЛИСТЫ
-        // ==================================================
-        if (viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() || isPlatformPickerSupported) {
-            LiquidLocalLibrarySection(
-                localPlaylists = viewModel.localPlaylists,
-                customSources = viewModel.customMediaSources,
-                onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
-                onOpenFolder = { path, name, src ->
-                    viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
-                },
-                onAddFolder = {
-                    val picked = pickDirectory()
-                    if (!picked.isNullOrBlank()) {
-                        viewModel.addCustomSource(picked)
-                    }
-                },
+            // 2. Асимметричная Bento-сетка: «Моя Волна» + «Быстрый доступ»
+            BentoHeroAndQuickSection(
+                viewModel = viewModel,
+                primaryGlow = primaryGlow,
+                secondaryGlow = secondaryGlow,
+                backdropHazeState = backdropHazeState,
+                isDarkTheme = isDarkTheme,
                 onOpenMediaLibrary = onOpenMediaLibrary,
+                onOpenDevices = onOpenDevices,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // 3. Продолжить воспроизведение (поднято сразу под Bento-сетку)
+            val lastSession = viewModel.playbackSessionManager.currentSession
+            if (lastSession != null && !viewModel.playerIsPlaying) {
+                LiquidResumeSessionCard(
+                    session = lastSession,
+                    backdropHazeState = backdropHazeState,
+                    isDarkTheme = isDarkTheme,
+                    onResume = { viewModel.resumeLastSession(lastSession) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // 4. Персональные подборки (чистые постеры Apple Music)
+            if (viewModel.personalPlaylists.isNotEmpty()) {
+                LiquidPersonalPlaylistsSection(
+                    items = viewModel.personalPlaylists,
+                    onSelect = { item ->
+                        val playlist = item.playlist!!
+                        if (playlist.playlistUuid.isNotBlank()) {
+                            viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
+                        } else {
+                            viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // 5. Мои папки и локальные плейлисты
+            if (viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() || isPlatformPickerSupported) {
+                LiquidLocalLibrarySection(
+                    localPlaylists = viewModel.localPlaylists,
+                    customSources = viewModel.customMediaSources,
+                    backdropHazeState = backdropHazeState,
+                    isDarkTheme = isDarkTheme,
+                    onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
+                    onOpenFolder = { path, name, src ->
+                        viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
+                    },
+                    onAddFolder = {
+                        val picked = pickDirectory()
+                        if (!picked.isNullOrBlank()) {
+                            viewModel.addCustomSource(picked)
+                        }
+                    },
+                    onOpenMediaLibrary = onOpenMediaLibrary,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
 
 // ============================================================================
-// 🌊 ГЕРОЙ-ПОСТЕР «МОЯ ВОЛНА» (FEATURED HERO POSTER)
+// 🌌 ЖИВОЕ АМБИЕНТ-СВЕЧЕНИЕ ЗА СТЕКЛЯННОЙ BENTO-СЕТКОЙ
 // ============================================================================
 
 @Composable
-private fun LiquidWaveHeroSection(
+private fun LiquidHomeAmbientBackdrop(
+    primaryGlow: Color,
+    secondaryGlow: Color,
+    isDarkTheme: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val primaryAlpha = if (isDarkTheme) 0.28f else 0.18f
+    val secondaryAlpha = if (isDarkTheme) 0.22f else 0.14f
+    val accentAlpha = if (isDarkTheme) 0.14f else 0.09f
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        val radiusPrimary = max(w * 0.62f, 220f)
+        val radiusSecondary = max(w * 0.56f, 200f)
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    primaryGlow.copy(alpha = primaryAlpha),
+                    primaryGlow.copy(alpha = primaryAlpha * 0.35f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.24f, h * 0.18f),
+                radius = radiusPrimary
+            ),
+            radius = radiusPrimary,
+            center = Offset(w * 0.24f, h * 0.18f)
+        )
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    secondaryGlow.copy(alpha = secondaryAlpha),
+                    secondaryGlow.copy(alpha = secondaryAlpha * 0.3f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.78f, h * 0.24f),
+                radius = radiusSecondary
+            ),
+            radius = radiusSecondary,
+            center = Offset(w * 0.78f, h * 0.24f)
+        )
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF38BDF8).copy(alpha = accentAlpha),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.50f, h * 0.44f),
+                radius = w * 0.55f
+            ),
+            radius = w * 0.55f,
+            center = Offset(w * 0.50f, h * 0.44f)
+        )
+    }
+}
+
+// ============================================================================
+// 🪟 БАЗОВАЯ ПЛИТКА BENTO LIQUID GLASS (С РЕАЛЬНЫМ ОПТИЧЕСКИМ ПРЕЛОМЛЕНИЕМ)
+// ============================================================================
+
+@Composable
+private fun BentoGlassTile(
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 20.dp,
+    tintColor: Color? = null,
+    tintAlpha: Float = if (isDarkTheme) 0.16f else 0.11f,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.968f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "bentoPressScale"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .liquidGlassOpticalSurface(
+                cornerRadius = cornerRadius,
+                variant = LiquidGlassVariant.OPTICAL_GLASS,
+                isDarkTheme = isDarkTheme,
+                hazeState = backdropHazeState,
+                captureScale = 0.6f
+            )
+            .then(
+                if (tintColor != null) {
+                    Modifier.background(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                tintColor.copy(alpha = tintAlpha),
+                                tintColor.copy(alpha = tintAlpha * 0.25f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = shape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .pointerHoverIcon(PointerIcon.Hand),
+        content = content
+    )
+}
+
+// ============================================================================
+// 🧩 АСИММЕТРИЧНАЯ BENTO-СЕТКА: «МОЯ ВОЛНА» + «БЫСТРЫЙ ДОСТУП»
+// ============================================================================
+
+@Composable
+private fun BentoHeroAndQuickSection(
     viewModel: SearchViewModel,
+    primaryGlow: Color,
+    secondaryGlow: Color,
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
+    onOpenMediaLibrary: () -> Unit,
+    onOpenDevices: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showThemes by remember { mutableStateOf(false) }
-    val isPlayingWave = viewModel.isWaveMode && viewModel.playerIsPlaying && !viewModel.playerIsPaused
-    val isWaveActive = viewModel.isWaveMode && (viewModel.playerIsPlaying || viewModel.playerIsPaused)
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Подборка для вас",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Все темы >",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = LiquidGlassTokens.LiquidAccentPink
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { showThemes = true }
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-        }
+    val syncState = viewModel.yamSyncManager.connectionState
+    val (devicesStatusColor, devicesSubtitle) = when (syncState) {
+        is YamSyncConnectionState.Connected -> Color(0xFF2DD881) to syncState.peer.name
+        is YamSyncConnectionState.Syncing -> Color(0xFF2DD881) to "Синхр..."
+        is YamSyncConnectionState.Hosting -> Color(0xFFF59E0B) to "Ожидание"
+        is YamSyncConnectionState.Connecting -> Color(0xFFF59E0B) to "Связь..."
+        is YamSyncConnectionState.Disconnected -> Color.White.copy(alpha = if (isDarkTheme) 0.40f else 0.35f) to "Устройства"
+    }
 
-        val handleWaveClick = {
-            if (isWaveActive) {
-                viewModel.togglePlayPauseWave()
-            } else {
-                viewModel.selectWaveTheme()
-            }
-        }
+    val likesCount = viewModel.likedTrackIds.size
+    val likesSubtitle = if (likesCount > 0) "$likesCount треков" else "Любимые треки"
 
-        // Крупный вертикальный постер «Моя Волна» в стиле Apple Music Featured Card
-        GlassBox(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(230.dp),
-            shape = RoundedCornerShape(22.dp),
-            style = GlassStyle.FLOATING_ISLAND,
-            tintColor = Color(0xFFFA2D48),
-            interactivePress = true,
-            onClick = handleWaveClick
-        ) {
-            // Атмосферный градиент-подложка Apple Music Fluid Mesh
-            Box(
+    BoxWithConstraints(modifier = modifier) {
+        val isWide = maxWidth >= 680.dp
+
+        if (isWide) {
+            // 💻 Десктоп / Планшет: 3-колоночная Bento-композиция
+            Row(
                 modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFFFA2D48).copy(alpha = 0.90f),
-                                Color(0xFFE11D48).copy(alpha = 0.85f),
-                                Color(0xFF7C3AED).copy(alpha = 0.80f),
-                                Color(0xFF2563EB).copy(alpha = 0.75f)
-                            )
-                        )
-                    )
-            )
-            // Внутренний оверлей с контентом и кнопкой
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .fillMaxWidth()
+                    .height(210.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Верхний ряд: Бейдж «Яндекс Музыка» + Индикатор волны
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                BentoWaveHeroCard(
+                    viewModel = viewModel,
+                    primaryGlow = primaryGlow,
+                    secondaryGlow = secondaryGlow,
+                    backdropHazeState = backdropHazeState,
+                    isDarkTheme = isDarkTheme,
+                    onOpenThemes = { showThemes = true },
+                    modifier = Modifier
+                        .weight(1.42f)
+                        .fillMaxHeight()
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.25f),
-                        shape = RoundedCornerShape(100.dp),
-                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.3f))
+                    BentoPrimaryActionTile(
+                        title = "Мне нравится",
+                        subtitle = likesSubtitle,
+                        icon = Icons.Filled.Favorite,
+                        accentColor = LiquidGlassTokens.LiquidAccentPink,
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = { viewModel.loadLikesPlaylist() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                    BentoPrimaryActionTile(
+                        title = "Скачанное",
+                        subtitle = "Офлайн-треки",
+                        icon = Icons.Filled.Download,
+                        accentColor = Color(0xFF10B981),
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = { viewModel.loadDownloadedTracksPlaylist() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1.12f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Waves,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "МОЯ ВОЛНА",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp,
-                                    fontSize = 10.sp
-                                ),
-                                color = Color.White
-                            )
-                        }
+                        BentoCompactTile(
+                            title = "Медиатека",
+                            icon = Icons.Filled.LibraryMusic,
+                            accentColor = Color(0xFF38BDF8),
+                            backdropHazeState = backdropHazeState,
+                            isDarkTheme = isDarkTheme,
+                            onClick = onOpenMediaLibrary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        BentoCompactTile(
+                            title = "История",
+                            icon = Icons.Filled.History,
+                            accentColor = Color(0xFFF59E0B),
+                            backdropHazeState = backdropHazeState,
+                            isDarkTheme = isDarkTheme,
+                            onClick = { viewModel.loadHistory() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
                     }
 
-                    if (viewModel.isWaveLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
+                    BentoPrimaryActionTile(
+                        title = "Устройства YamSync",
+                        subtitle = devicesSubtitle,
+                        icon = Icons.Filled.Devices,
+                        accentColor = Color(0xFF2DD4BF),
+                        statusDotColor = devicesStatusColor,
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = onOpenDevices,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        } else {
+            // 📱 Мобильный экран: асимметричный верх (Волна + 2 плитки) и сбалансированный нижний док из 3 плиток
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(216.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BentoWaveHeroCard(
+                        viewModel = viewModel,
+                        primaryGlow = primaryGlow,
+                        secondaryGlow = secondaryGlow,
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onOpenThemes = { showThemes = true },
+                        modifier = Modifier
+                            .weight(1.22f)
+                            .fillMaxHeight()
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        BentoPrimaryActionTile(
+                            title = "Мне нравится",
+                            subtitle = likesSubtitle,
+                            icon = Icons.Filled.Favorite,
+                            accentColor = LiquidGlassTokens.LiquidAccentPink,
+                            backdropHazeState = backdropHazeState,
+                            isDarkTheme = isDarkTheme,
+                            onClick = { viewModel.loadLikesPlaylist() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                        BentoPrimaryActionTile(
+                            title = "Скачанное",
+                            subtitle = "Офлайн-треки",
+                            icon = Icons.Filled.Download,
+                            accentColor = Color(0xFF10B981),
+                            backdropHazeState = backdropHazeState,
+                            isDarkTheme = isDarkTheme,
+                            onClick = { viewModel.loadDownloadedTracksPlaylist() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
                         )
                     }
                 }
 
-                // Нижний блок: Крупный текст и большая круглая кнопка Play
+                // Нижний ряд из 3 стеклянных плиток — без одиноких висячих кнопок
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(92.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Бесконечный поток",
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 23.sp,
-                                color = Color.White
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Персональный микс треков под ваш музыкальный вкус",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // Круглая кнопка Play/Pause в стиле Glass Material
-                    GlassBox(
-                        modifier = Modifier.size(54.dp),
-                        shape = CircleShape,
-                        style = GlassStyle.FLOATING_ISLAND,
-                        borderWidth = 1.dp,
-                        tintColor = Color.White,
-                        interactivePress = true,
-                        onClick = handleWaveClick
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.White),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isPlayingWave) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = "Слушать",
-                                tint = Color.Black,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                    }
+                    BentoCompactTile(
+                        title = "Медиатека",
+                        icon = Icons.Filled.LibraryMusic,
+                        accentColor = Color(0xFF38BDF8),
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = onOpenMediaLibrary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                    BentoCompactTile(
+                        title = "История",
+                        icon = Icons.Filled.History,
+                        accentColor = Color(0xFFF59E0B),
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = { viewModel.loadHistory() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                    BentoCompactTile(
+                        title = "YamSync",
+                        subtitle = if (syncState !is YamSyncConnectionState.Disconnected) devicesSubtitle else null,
+                        icon = Icons.Filled.Devices,
+                        accentColor = Color(0xFF2DD4BF),
+                        statusDotColor = devicesStatusColor,
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = onOpenDevices,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
                 }
             }
         }
@@ -349,162 +586,490 @@ private fun LiquidWaveHeroSection(
 }
 
 // ============================================================================
-// ⚡ СЕКЦИЯ БЫСТРОГО ДОСТУПА: МИНИМАЛИСТИЧНЫЕ СТЕКЛЯННЫЕ КАПСУЛЫ
+// 🌊 HERO-ПЛИТКА «МОЯ ВОЛНА» (С ДИНАМИЧЕСКОЙ ОБЛОЖКОЙ И КНОПКОЙ ТЕМ)
 // ============================================================================
 
 @Composable
-private fun LiquidQuickAccessSection(
+private fun BentoWaveHeroCard(
     viewModel: SearchViewModel,
-    onOpenMediaLibrary: () -> Unit,
-    onOpenDevices: () -> Unit,
+    primaryGlow: Color,
+    secondaryGlow: Color,
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
+    onOpenThemes: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val syncState = viewModel.yamSyncManager.connectionState
-    val devicesStatusColor = when (syncState) {
-        is YamSyncConnectionState.Connected, is YamSyncConnectionState.Syncing -> Color(0xFF2DD881)
-        is YamSyncConnectionState.Hosting, is YamSyncConnectionState.Connecting -> Color(0xFFF59E0B)
-        is YamSyncConnectionState.Disconnected -> Color.White.copy(alpha = 0.35f)
-    }
+    val isPlayingWave = viewModel.isWaveMode && viewModel.playerIsPlaying && !viewModel.playerIsPaused
+    val isWaveActive = viewModel.isWaveMode && (viewModel.playerIsPlaying || viewModel.playerIsPaused)
+    val activeTrack = viewModel.activeWaveTrack
+    val waveCoverUri = if (isWaveActive) (activeTrack?.effectiveCoverUri ?: viewModel.playerCoverUri) else null
+    val waveCoverBitmap = rememberCoverBitmap(waveCoverUri, size = 300)
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Быстрый доступ",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        // Ряд 1: Скачанное + Мне нравится
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            LiquidGlassPillButton(
-                title = "Скачанное",
-                icon = Icons.Filled.Download,
-                iconTint = Color(0xFF10B981),
-                onClick = { viewModel.loadDownloadedTracksPlaylist() },
-                modifier = Modifier.weight(1f)
-            )
-            LiquidGlassPillButton(
-                title = "Мне нравится",
-                icon = Icons.Filled.Favorite,
-                iconTint = LiquidGlassTokens.LiquidAccentPink,
-                onClick = { viewModel.loadLikesPlaylist() },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // Ряд 2: Медиатека + История
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            LiquidGlassPillButton(
-                title = "Медиатека",
-                icon = Icons.Filled.LibraryMusic,
-                iconTint = Color(0xFF38BDF8),
-                onClick = onOpenMediaLibrary,
-                modifier = Modifier.weight(1f)
-            )
-            LiquidGlassPillButton(
-                title = "История",
-                icon = Icons.Filled.History,
-                iconTint = Color(0xFFF59E0B),
-                onClick = { viewModel.loadHistory() },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // Ряд 3: Устройства YamSync
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            LiquidGlassPillButton(
-                title = "Устройства YamSync",
-                icon = Icons.Filled.Devices,
-                iconTint = Color(0xFF2DD4BF),
-                statusDotColor = devicesStatusColor,
-                onClick = onOpenDevices,
-                modifier = Modifier.weight(1f)
-            )
+    val handleWaveClick = {
+        if (isWaveActive) {
+            viewModel.togglePlayPauseWave()
+        } else {
+            viewModel.selectWaveTheme()
         }
     }
-}
 
-@Composable
-private fun LiquidGlassPillButton(
-    title: String,
-    icon: ImageVector,
-    iconTint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    statusDotColor: Color? = null
-) {
-    GlassBox(
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(14.dp),
-        style = GlassStyle.REGULAR,
-        interactivePress = true,
-        onClick = onClick
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "waveHeroScale"
+    )
+
+    val heroTitle = if (isWaveActive && !viewModel.currentWaveTitle.isNullOrBlank()) {
+        viewModel.currentWaveTitle!!
+    } else {
+        "Бесконечный поток"
+    }
+
+    val heroSubtitle = if (isWaveActive && activeTrack != null) {
+        val artists = activeTrack.artists.joinToString { it.name }
+        if (artists.isNotBlank()) "${activeTrack.title} • $artists" else activeTrack.title
+    } else {
+        "Персональный микс под ваш вкус"
+    }
+
+    val heroShape = RoundedCornerShape(22.dp)
+    val meshGradient = if (isWaveActive) {
+        Brush.linearGradient(
+            colors = listOf(
+                primaryGlow.copy(alpha = 0.85f),
+                secondaryGlow.copy(alpha = 0.85f)
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFFFA2D48).copy(alpha = 0.92f),
+                Color(0xFFE11D48).copy(alpha = 0.86f),
+                Color(0xFF7C3AED).copy(alpha = 0.86f),
+                Color(0xFF2563EB).copy(alpha = 0.78f)
+            )
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .liquidGlassOpticalSurface(
+                cornerRadius = 22.dp,
+                variant = LiquidGlassVariant.OPTICAL_GLASS,
+                isDarkTheme = isDarkTheme,
+                hazeState = backdropHazeState,
+                captureScale = 0.6f
+            )
+            .then(
+                if (waveCoverBitmap == null) {
+                    Modifier.background(
+                        brush = meshGradient,
+                        shape = heroShape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = handleWaveClick
+            )
+            .pointerHoverIcon(PointerIcon.Hand)
     ) {
-        Row(
+        // Если волна играет — показываем чистую обложку активного трека с нейтральным затемнением для читаемости
+        if (waveCoverBitmap != null) {
+            Image(
+                bitmap = waveCoverBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(heroShape)
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(heroShape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.16f),
+                                Color.Black.copy(alpha = 0.44f),
+                                Color.Black.copy(alpha = 0.76f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (statusDotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(statusDotColor)
-                )
+            // Верхний ряд: бейдж «МОЯ ВОЛНА» и индикатор загрузки
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.24f),
+                    shape = RoundedCornerShape(100.dp),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.34f))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Waves,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "МОЯ ВОЛНА",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.7.sp,
+                                fontSize = 9.5.sp
+                            ),
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (viewModel.isWaveLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+
+            // Нижний блок: заголовок, активный трек/описание и панель управления
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = heroTitle,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 19.sp,
+                            lineHeight = 22.sp,
+                            color = Color.White
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = heroSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = Color.White.copy(alpha = 0.86f),
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Стеклянная кнопка выбора темы волны
+                    Surface(
+                        color = Color.White.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(100.dp),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100.dp))
+                            .clickable(onClick = onOpenThemes)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Все темы",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = Color.White
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+
+                    // Круглая кнопка Play/Pause
+                    val playInteraction = remember { MutableInteractionSource() }
+                    val playPressed by playInteraction.collectIsPressedAsState()
+                    val playScale by animateFloatAsState(
+                        targetValue = if (playPressed) 0.90f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "wavePlayScale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .graphicsLayer {
+                                scaleX = playScale
+                                scaleY = playScale
+                            }
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = CircleShape,
+                                spotColor = Color.Black.copy(alpha = 0.35f)
+                            )
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = null,
+                                onClick = handleWaveClick
+                            )
+                            .pointerHoverIcon(PointerIcon.Hand),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingWave) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = "Слушать",
+                            tint = Color.Black,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 // ============================================================================
-// 🕒 ПРОДОЛЖИТЬ ВОСПРОИЗВЕДЕНИЕ (APPLE MUSIC RECENTS BANNER)
+// 🎯 ПЛИТКИ BENTO ДЛЯ БЫСТРОГО ДОСТУПА
+// ============================================================================
+
+@Composable
+private fun BentoPrimaryActionTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    statusDotColor: Color? = null
+) {
+    BentoGlassTile(
+        backdropHazeState = backdropHazeState,
+        isDarkTheme = isDarkTheme,
+        onClick = onClick,
+        cornerRadius = 18.dp,
+        tintColor = accentColor,
+        tintAlpha = if (isDarkTheme) 0.18f else 0.12f,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = if (isDarkTheme) 0.24f else 0.16f))
+                        .border(0.75.dp, accentColor.copy(alpha = 0.38f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                if (statusDotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                            .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BentoCompactTile(
+    title: String,
+    icon: ImageVector,
+    accentColor: Color,
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    statusDotColor: Color? = null
+) {
+    BentoGlassTile(
+        backdropHazeState = backdropHazeState,
+        isDarkTheme = isDarkTheme,
+        onClick = onClick,
+        cornerRadius = 18.dp,
+        tintColor = accentColor,
+        tintAlpha = if (isDarkTheme) 0.14f else 0.10f,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = if (isDarkTheme) 0.22f else 0.15f))
+                        .border(0.75.dp, accentColor.copy(alpha = 0.34f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                if (statusDotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                }
+            }
+
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 🕒 ПРОДОЛЖИТЬ ВОСПРОИЗВЕДЕНИЕ (OPTICAL GLASS BANNER)
 // ============================================================================
 
 @Composable
 private fun LiquidResumeSessionCard(
     session: LastPlaybackSession,
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
     onResume: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    GlassBox(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        style = GlassStyle.REGULAR,
-        interactivePress = true,
-        onClick = onResume
+    BentoGlassTile(
+        backdropHazeState = backdropHazeState,
+        isDarkTheme = isDarkTheme,
+        onClick = onResume,
+        cornerRadius = 18.dp,
+        tintColor = LiquidGlassTokens.LiquidAccentPink,
+        tintAlpha = if (isDarkTheme) 0.13f else 0.08f,
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -514,16 +1079,17 @@ private fun LiquidResumeSessionCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.18f)),
+                    .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.18f))
+                    .border(0.75.dp, LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
                     contentDescription = null,
                     tint = LiquidGlassTokens.LiquidAccentPink,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
 
@@ -534,7 +1100,7 @@ private fun LiquidResumeSessionCard(
                     text = "Продолжить: ${session.title ?: "Последний плейлист"}",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 13.5.sp
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -586,7 +1152,7 @@ private fun LiquidResumeSessionCard(
 }
 
 // ============================================================================
-// ✨ ПЕРСОНАЛЬНЫЕ ПОДБОРКИ (ЧИСТЫЕ ПОСТЕРЫ APPLE MUSIC БЕЗ СЕРЫХ РАМОК)
+// ✨ ПЕРСОНАЛЬНЫЕ ПОДБОРКИ («ДЛЯ ВАС СЕГОДНЯ» — ЧИСТЫЕ ПОСТЕРЫ APPLE MUSIC)
 // ============================================================================
 
 @Composable
@@ -596,16 +1162,19 @@ private fun LiquidPersonalPlaylistsSection(
     modifier: Modifier = Modifier
 ) {
     val visibleItems = items.filter { it.playlist?.canOpen == true }
+    if (visibleItems.isEmpty()) return
     val listState = rememberLazyListState()
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Вы недавно слушали",
+                text = "Для вас сегодня",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp
@@ -623,33 +1192,57 @@ private fun LiquidPersonalPlaylistsSection(
             items(visibleItems, key = { it.playlist!!.stableKey }) { item ->
                 val playlist = item.playlist!!
                 val coverBitmap = rememberCoverBitmap(playlist.cover?.uri, size = 300)
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.965f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "personalPosterScale"
+                )
 
                 Column(
                     modifier = Modifier
-                        .width(155.dp)
-                        .clickable { onSelect(item) }
+                        .width(156.dp)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = { onSelect(item) }
+                        )
                         .pointerHoverIcon(PointerIcon.Hand)
                 ) {
-                    // ЧИСТАЯ ОБЛОЖКА БЕЗ СЕРОЙ РАМКИ ВОКРУГ
                     Box(
                         modifier = Modifier
-                            .size(155.dp)
-                            .shadow(elevation = 12.dp, shape = RoundedCornerShape(16.dp), spotColor = Color.Black.copy(alpha = 0.45f))
-                            .clip(RoundedCornerShape(16.dp))
+                            .size(156.dp)
+                            .shadow(
+                                elevation = 14.dp,
+                                shape = RoundedCornerShape(18.dp),
+                                spotColor = Color.Black.copy(alpha = 0.42f)
+                            )
+                            .clip(RoundedCornerShape(18.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(
-                                        Color(0xFF9D4EDD).copy(alpha = 0.6f),
-                                        Color(0xFFFA2D48).copy(alpha = 0.5f)
+                                        Color(0xFF9D4EDD).copy(alpha = 0.65f),
+                                        Color(0xFFFA2D48).copy(alpha = 0.55f)
                                     )
                                 )
                             )
                             .border(
                                 width = 1.dp,
                                 brush = Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.05f))
+                                    listOf(
+                                        Color.White.copy(alpha = 0.42f),
+                                        Color.White.copy(alpha = 0.08f)
+                                    )
                                 ),
-                                shape = RoundedCornerShape(16.dp)
+                                shape = RoundedCornerShape(18.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -699,13 +1292,15 @@ private fun LiquidPersonalPlaylistsSection(
 }
 
 // ============================================================================
-// 📂 МОИ ПАПКИ И ЛОКАЛЬНЫЕ ПЛЕЙЛИСТЫ В СТИЛЕ APPLE MUSIC
+// 📂 МОИ ПАПКИ И ЛОКАЛЬНЫЕ ПЛЕЙЛИСТЫ В СТИЛЕ BENTO LIQUID GLASS
 // ============================================================================
 
 @Composable
 private fun LiquidLocalLibrarySection(
     localPlaylists: List<LocalPlaylist>,
     customSources: List<CustomMediaSource>,
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
     onOpenLocalPlaylist: (LocalPlaylist) -> Unit,
     onOpenFolder: (path: String, name: String, src: CustomMediaSource?) -> Unit,
     onAddFolder: () -> Unit,
@@ -714,7 +1309,9 @@ private fun LiquidLocalLibrarySection(
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -740,45 +1337,70 @@ private fun LiquidLocalLibrarySection(
             )
         }
 
-        // Горизонтальный скролл карточек папок/плейлистов
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 2.dp)
         ) {
             items(customSources, key = { it.id }) { src ->
-                LiquidFolderCard(
+                LiquidLibraryItemCard(
                     title = src.name,
-                    subtitle = src.path.substringAfterLast('/').ifBlank { "Папка" },
+                    subtitle = src.path.substringAfterLast('/').substringAfterLast('\\').ifBlank { "Папка" },
+                    icon = Icons.Filled.Folder,
+                    accentColor = Color(0xFF38BDF8),
+                    backdropHazeState = backdropHazeState,
+                    isDarkTheme = isDarkTheme,
                     onClick = { onOpenFolder(src.path, src.name, src) }
                 )
             }
             items(localPlaylists, key = { it.id }) { playlist ->
-                LiquidPlaylistCard(
+                LiquidLibraryItemCard(
                     title = playlist.title,
                     subtitle = "${playlist.trackPaths.size} треков",
+                    icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                    accentColor = Color(0xFFA78BFA),
+                    backdropHazeState = backdropHazeState,
+                    isDarkTheme = isDarkTheme,
                     onClick = { onOpenLocalPlaylist(playlist) }
                 )
             }
+            if (isPlatformPickerSupported) {
+                item(key = "add_folder_tile") {
+                    LiquidLibraryItemCard(
+                        title = "Добавить папку",
+                        subtitle = "Локальная музыка",
+                        icon = Icons.Filled.Add,
+                        accentColor = Color(0xFF2DD4BF),
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = onAddFolder
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LiquidFolderCard(
+private fun LiquidLibraryItemCard(
     title: String,
     subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    backdropHazeState: HazeState,
+    isDarkTheme: Boolean,
     onClick: () -> Unit
 ) {
-    GlassBox(
+    BentoGlassTile(
+        backdropHazeState = backdropHazeState,
+        isDarkTheme = isDarkTheme,
+        onClick = onClick,
+        cornerRadius = 18.dp,
+        tintColor = accentColor,
+        tintAlpha = if (isDarkTheme) 0.14f else 0.09f,
         modifier = Modifier
-            .width(140.dp)
-            .height(110.dp),
-        shape = RoundedCornerShape(16.dp),
-        style = GlassStyle.REGULAR,
-        tintColor = Color(0xFF38BDF8).copy(alpha = 0.20f),
-        interactivePress = true,
-        onClick = onClick
+            .width(146.dp)
+            .height(112.dp)
     ) {
         Column(
             modifier = Modifier
@@ -790,76 +1412,24 @@ private fun LiquidFolderCard(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF38BDF8).copy(alpha = 0.22f)),
+                    .background(accentColor.copy(alpha = if (isDarkTheme) 0.22f else 0.15f))
+                    .border(0.75.dp, accentColor.copy(alpha = 0.36f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Folder,
+                    imageVector = icon,
                     contentDescription = null,
-                    tint = Color(0xFF38BDF8),
+                    tint = accentColor,
                     modifier = Modifier.size(20.dp)
                 )
             }
             Column {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LiquidPlaylistCard(
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    GlassBox(
-        modifier = Modifier
-            .width(140.dp)
-            .height(110.dp),
-        shape = RoundedCornerShape(16.dp),
-        style = GlassStyle.REGULAR,
-        tintColor = Color(0xFFA78BFA).copy(alpha = 0.20f),
-        interactivePress = true,
-        onClick = onClick
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFA78BFA).copy(alpha = 0.22f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                    contentDescription = null,
-                    tint = Color(0xFFA78BFA),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

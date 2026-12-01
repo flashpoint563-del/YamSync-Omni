@@ -17,7 +17,8 @@ enum class LastPlaybackType {
     YANDEX_LIKES,          // Плейлист «Мне нравится»
     YANDEX_HISTORY,        // Плейлист «История прослушиваний»
     ALBUM,
-    ARTIST                 // Популярные треки артиста
+    ARTIST,                // Популярные треки артиста
+    ARTIST_PROFILE         // Профиль исполнителя (популярные треки + альбомы)
 }
 
 /**

@@ -1,6 +1,5 @@
 package io.github.audiz.ui
 
-//import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -8,22 +7,30 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-//import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.UnfoldMore
@@ -31,20 +38,125 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import io.github.audiz.models.AlbumDetailsWithTracks
+import io.github.audiz.models.FullArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.TrackOrigin
 import io.github.audiz.models.isLocal
+import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.models.resolvedYandexTrackId
+import io.github.audiz.playlist.PlaylistDownloadProgress
+import io.github.audiz.tracklist.TrackListScrollRequest
+
+internal sealed interface AlbumDisplayRow {
+    data class DiscHeader(val discNumber: Int) : AlbumDisplayRow
+    data class TrackRow(
+        val track: FullTrackInfo,
+        val trackNumber: Int?,
+        val lazyKey: String
+    ) : AlbumDisplayRow
+}
+
+internal fun resolveCommonArtist(
+    tracks: List<FullTrackInfo>,
+    suppress: Boolean = false
+): FullArtistInfo? {
+    if (suppress || tracks.isEmpty()) return null
+    val firstArtist = tracks.firstOrNull()?.artists?.firstOrNull() ?: return null
+    return if (tracks.all { t -> t.artists.any { it.name.equals(firstArtist.name, ignoreCase = true) } }) {
+        firstArtist
+    } else null
+}
+
+internal fun buildAlbumDisplayRows(
+    tracks: List<FullTrackInfo>,
+    albumDetails: AlbumDetailsWithTracks?
+): List<AlbumDisplayRow> {
+    return if (albumDetails != null && albumDetails.volumes.size > 1 && albumDetails.flatTracks.isNotEmpty()) {
+        val loadedById = tracks.associateBy { it.resolvedYandexTrackId() ?: it.id }
+        val result = mutableListOf<AlbumDisplayRow>()
+        val usedKeys = mutableSetOf<String>()
+        albumDetails.volumes.forEachIndexed { discIdx, discTracks ->
+            result += AlbumDisplayRow.DiscHeader(discIdx + 1)
+            discTracks.forEachIndexed { trackIdx, volTrack ->
+                val resolved = loadedById[volTrack.resolvedYandexTrackId() ?: volTrack.id] ?: volTrack
+                val key = "${resolved.id}_d${discIdx}_$trackIdx"
+                usedKeys.add(resolved.id)
+                result += AlbumDisplayRow.TrackRow(
+                    track = resolved,
+                    trackNumber = trackIdx + 1,
+                    lazyKey = key
+                )
+            }
+        }
+        tracks.forEachIndexed { idx, track ->
+            if (track.id !in usedKeys) {
+                result += AlbumDisplayRow.TrackRow(
+                    track = track,
+                    trackNumber = idx + 1,
+                    lazyKey = "${track.id}_extra_$idx"
+                )
+            }
+        }
+        result
+    } else if (albumDetails != null) {
+        tracks.mapIndexed { idx, track ->
+            AlbumDisplayRow.TrackRow(
+                track = track,
+                trackNumber = idx + 1,
+                lazyKey = "${track.id}_$idx"
+            )
+        }
+    } else {
+        tracks.mapIndexed { idx, track ->
+            AlbumDisplayRow.TrackRow(
+                track = track,
+                trackNumber = null,
+                lazyKey = "${track.id}_$idx"
+            )
+        }
+    }
+}
+
+private fun matchesTrackTarget(
+    track: FullTrackInfo,
+    targetId: String,
+    fallbackTitle: String? = null
+): Boolean {
+    if (track.id == targetId || track.realId == targetId) return true
+    val cleanTarget = targetId.removePrefix("local:").substringBefore(":")
+    val trackBase = track.id.removePrefix("local:").substringBefore(":")
+    val trackRealBase = track.realId?.removePrefix("local:")?.substringBefore(":")
+    val trackYandex = track.resolvedYandexTrackId()?.substringBefore(":")
+    if (cleanTarget.isNotBlank() && (
+            trackBase == cleanTarget ||
+            trackRealBase == cleanTarget ||
+            trackYandex == cleanTarget
+        )
+    ) {
+        return true
+    }
+    val cleanFallbackTitle = fallbackTitle?.trim()
+    if (!cleanFallbackTitle.isNullOrBlank() && isLocalTrackId(targetId)) {
+        return track.title.trim().equals(cleanFallbackTitle, ignoreCase = true)
+    }
+    return false
+}
 
 @Composable
 private fun LazyListState.OnBottomReached(buffer: Int = 2, onLoadMore: () -> Unit) {
@@ -61,6 +173,7 @@ private fun LazyListState.OnBottomReached(buffer: Int = 2, onLoadMore: () -> Uni
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ArtistTracksList(
     tracks: List<FullTrackInfo>,
@@ -109,12 +222,35 @@ fun ArtistTracksList(
     scrollToTrackRequest: Any? = null,
     onScrollToTrackHandled: (Any) -> Unit = {},
     highlightedTrackId: String? = null,
+    highlightedTrackTitle: String? = null,
+    albumDetails: AlbumDetailsWithTracks? = null,
+    contextArtists: List<FullArtistInfo> = emptyList(),
+    isLikesPlaylist: Boolean = false,
+    playlistDownloadProgress: PlaylistDownloadProgress? = null,
+    onDownloadAlbum: (() -> Unit)? = null,
+    onDownloadLikes: (() -> Unit)? = null,
+    onCancelPlaylistDownload: (() -> Unit)? = null,
+    onArtistPillClick: ((FullArtistInfo) -> Unit)? = null,
     isPlaybackQueue: Boolean = true,
     emptyText: String = "Треков не найдено",
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     listState.OnBottomReached { if (canLoadMore) onLoadMore() }
+
+    val isDarkTheme = isAppThemeDark()
+    val cardContainerColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        Color.White.copy(alpha = 0.84f)
+    }
+    val cardBorderColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color(0xFFCBD5E1).copy(alpha = 0.78f)
+    }
+    val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.70f) else Color(0xFF475569)
 
     var isShuffleFabVisible by remember(title) { mutableStateOf(true) }
     LaunchedEffect(title, tracks.isEmpty()) {
@@ -146,13 +282,64 @@ fun ArtistTracksList(
         }
     }
 
-    val commonArtist = remember(tracks, title) {
-        if (tracks.isNotEmpty() && !title.startsWith("Треки:")) {
-            val firstArtist = tracks.firstOrNull()?.artists?.firstOrNull()
-            if (firstArtist != null && tracks.all { t -> t.artists.any { it.name.equals(firstArtist.name, ignoreCase = true) } }) {
-                firstArtist
-            } else null
-        } else null
+    val commonArtist by remember(tracks, title) {
+        derivedStateOf {
+            resolveCommonArtist(
+                tracks = tracks,
+                suppress = title.startsWith("Треки:") || title.startsWith("Популярные:")
+            )
+        }
+    }
+
+    val displayRows by remember(tracks, albumDetails) {
+        derivedStateOf {
+            buildAlbumDisplayRows(tracks, albumDetails)
+        }
+    }
+
+    val resolvedContextArtists = remember(contextArtists, albumDetails) {
+        val raw = when {
+            contextArtists.isNotEmpty() -> contextArtists
+            albumDetails != null && albumDetails.artists.isNotEmpty() -> albumDetails.artists
+            else -> emptyList()
+        }
+        raw.filter { it.id > 0L || it.name.isNotBlank() }
+            .distinctBy { if (it.id > 0L) "id:${it.id}" else "name:${it.name.lowercase()}" }
+    }
+
+    val showAlbumContextCard = albumDetails != null || resolvedContextArtists.isNotEmpty()
+    val showLikesBanner = isLikesPlaylist && albumDetails == null && tracks.isNotEmpty()
+    val headerItemsCount = (if (showAlbumContextCard) 1 else 0) + (if (showLikesBanner) 1 else 0)
+
+    LaunchedEffect(scrollToTrackRequest, displayRows, isLoading, canLoadMore) {
+        val request = scrollToTrackRequest ?: return@LaunchedEffect
+        if (displayRows.isEmpty()) return@LaunchedEffect
+        val targetId: String
+        val fallbackTitle: String?
+        when (request) {
+            is TrackListScrollRequest -> {
+                targetId = request.trackId
+                fallbackTitle = request.fallbackTitle
+            }
+            is String -> {
+                targetId = request
+                fallbackTitle = null
+            }
+            else -> {
+                onScrollToTrackHandled(request)
+                return@LaunchedEffect
+            }
+        }
+        val rowIdx = displayRows.indexOfFirst { row ->
+            row is AlbumDisplayRow.TrackRow && matchesTrackTarget(row.track, targetId, fallbackTitle)
+        }
+        if (rowIdx >= 0) {
+            val lazyIndex = (headerItemsCount + rowIdx).coerceAtLeast(0)
+            listState.animateScrollToItem(lazyIndex)
+            onScrollToTrackHandled(request)
+        } else if (!isLoading && !canLoadMore) {
+            onScrollToTrackHandled(request)
+        }
     }
 
     Column(modifier = modifier) {
@@ -223,68 +410,139 @@ fun ArtistTracksList(
                     contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(tracks, key = { index, track -> "${track.id}_$index" }) { index, track ->
-                        val artistsString = remember(track.id, track.artists) {
-                            track.artists.joinToString { it.name }
+                    if (showAlbumContextCard) {
+                        item(key = "album_context_header") {
+                            AlbumContextHeaderCard(
+                                albumDetails = albumDetails,
+                                contextArtists = resolvedContextArtists,
+                                tracks = tracks,
+                                totalTracksCount = totalTracksCount,
+                                isTrackDownloaded = isTrackDownloaded,
+                                trackOriginResolver = trackOriginResolver,
+                                playlistDownloadProgress = playlistDownloadProgress,
+                                onPlayAlbum = {
+                                    val first = tracks.firstOrNull()
+                                    if (first != null) {
+                                        onPlayTrack(first.id, first.title, first.artists.joinToString { it.name })
+                                    }
+                                },
+                                onDownloadAlbum = onDownloadAlbum,
+                                onCancelDownload = onCancelPlaylistDownload,
+                                onArtistPillClick = onArtistPillClick,
+                                containerColor = cardContainerColor,
+                                borderColor = cardBorderColor,
+                                primaryTextColor = primaryTextColor,
+                                secondaryTextColor = secondaryTextColor,
+                                isDarkTheme = isDarkTheme
+                            )
                         }
-                        val isCurrentTrackDownloading = isTrackDownloading && downloadingTrackId == track.id
-                        val isCurrentTrackActive = (
-                            track.id == playingTrackId ||
-                            track.realId == playingTrackId ||
-                            (playingTrackId != null && track.id.removePrefix("local:") == playingTrackId.removePrefix("local:")) ||
-                            (playingTrackId != null && track.realId?.removePrefix("local:") == playingTrackId.removePrefix("local:"))
-                        ) && (isPlaying || isPaused)
-                        val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
-                        val origin = trackOriginResolver(track)
-                        val isDownloaded = origin == TrackOrigin.YANDEX_DOWNLOADED ||
-                            (origin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
-                        val isInPlaylist = isTrackInPlaylist?.invoke(track) ?: false
-
-                        TrackItemCard(
-                            track = track,
-                            state = TrackItemState(
-                                isDownloading = isCurrentTrackDownloading,
-                                isActive = isCurrentTrackActive,
-                                isPlaying = isCurrentTrackPlaying,
-                                isDownloaded = isDownloaded,
-                                trackOrigin = origin,
-                                isInPlaylist = isInPlaylist,
-                                playbackPositionMs = if (isCurrentTrackActive) playbackPositionMs else 0L,
-                                playbackDurationMs = if (isCurrentTrackActive) playbackDurationMs else 0L,
-                                designStyle = designStyle
-                            ),
-                            actions = TrackItemActions(
-                                onPlay = { onPlayTrack(track.id, track.title, artistsString) },
-                                onTogglePlayPause = onTogglePlayPause,
-                                onSeek = onSeek,
-                                onDownload = { onDownloadTrack(track.id, track.title, artistsString) },
-                                onDelete = if (onDeleteTrack != null) {
-                                    { onDeleteTrack(track.realId ?: track.id, track.title, artistsString) }
-                                } else null,
-                                onAddToPlaylist = if (onAddToPlaylist != null) {
-                                    { onAddToPlaylist(track) }
-                                } else null,
-                                onRemoveFromPlaylist = if (onRemoveFromPlaylist != null) {
-                                    { onRemoveFromPlaylist(track) }
-                                } else null,
-                                onPlayNext = if (onPlayNext != null) {
-                                    { onPlayNext(track) }
-                                } else null,
-                                onAddToQueue = if (onAddToQueue != null) {
-                                    { onAddToQueue(track) }
-                                } else null,
-                                onOpenArtist = if (onOpenTrackArtist != null) {
-                                    { onOpenTrackArtist(track) }
-                                } else null,
-                                onOpenAlbum = if (onOpenTrackAlbum != null) {
-                                    { onOpenTrackAlbum(track) }
-                                } else null
-                            ),
-                            showAlbum = true
-                        )
                     }
+
+                    if (showLikesBanner) {
+                        item(key = "likes_download_banner") {
+                            LikesDownloadBannerCard(
+                                tracksCount = maxOf(totalTracksCount, tracks.size),
+                                playlistDownloadProgress = playlistDownloadProgress,
+                                onDownloadLikes = onDownloadLikes,
+                                onCancelDownload = onCancelPlaylistDownload,
+                                containerColor = cardContainerColor,
+                                borderColor = cardBorderColor,
+                                primaryTextColor = primaryTextColor,
+                                secondaryTextColor = secondaryTextColor,
+                                isDarkTheme = isDarkTheme
+                            )
+                        }
+                    }
+
+                    itemsIndexed(
+                        items = displayRows,
+                        key = { _, row ->
+                            when (row) {
+                                is AlbumDisplayRow.DiscHeader -> "disc_${row.discNumber}"
+                                is AlbumDisplayRow.TrackRow -> row.lazyKey
+                            }
+                        }
+                    ) { _, row ->
+                        when (row) {
+                            is AlbumDisplayRow.DiscHeader -> {
+                                Text(
+                                    text = "Диск ${row.discNumber}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = secondaryTextColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            is AlbumDisplayRow.TrackRow -> {
+                                val track = row.track
+                                val artistsString = remember(track.id, track.artists) {
+                                    track.artists.joinToString { it.name }
+                                }
+                                val isCurrentTrackDownloading = isTrackDownloading && downloadingTrackId == track.id
+                                val isCurrentTrackActive = playingTrackId != null &&
+                                    matchesTrackTarget(track, playingTrackId) &&
+                                    (isPlaying || isPaused)
+                                val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
+                                val origin = trackOriginResolver(track)
+                                val isDownloaded = origin == TrackOrigin.YANDEX_DOWNLOADED ||
+                                    (origin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
+                                val isInPlaylist = isTrackInPlaylist?.invoke(track) ?: false
+                                val isExplicitlyHighlighted = highlightedTrackId != null &&
+                                    matchesTrackTarget(track, highlightedTrackId, highlightedTrackTitle)
+                                val isRowHighlighted = isExplicitlyHighlighted ||
+                                    (albumDetails != null && isCurrentTrackActive)
+
+                                TrackItemCard(
+                                    track = track,
+                                    state = TrackItemState(
+                                        isDownloading = isCurrentTrackDownloading,
+                                        isActive = isCurrentTrackActive,
+                                        isPlaying = isCurrentTrackPlaying,
+                                        isDownloaded = isDownloaded,
+                                        trackOrigin = origin,
+                                        isInPlaylist = isInPlaylist,
+                                        playbackPositionMs = if (isCurrentTrackActive) playbackPositionMs else 0L,
+                                        playbackDurationMs = if (isCurrentTrackActive) playbackDurationMs else 0L,
+                                        isHighlighted = isRowHighlighted,
+                                        trackNumber = row.trackNumber,
+                                        designStyle = designStyle
+                                    ),
+                                    actions = TrackItemActions(
+                                        onPlay = { onPlayTrack(track.id, track.title, artistsString) },
+                                        onTogglePlayPause = onTogglePlayPause,
+                                        onSeek = onSeek,
+                                        onDownload = { onDownloadTrack(track.id, track.title, artistsString) },
+                                        onDelete = if (onDeleteTrack != null) {
+                                            { onDeleteTrack(track.realId ?: track.id, track.title, artistsString) }
+                                        } else null,
+                                        onAddToPlaylist = if (onAddToPlaylist != null) {
+                                            { onAddToPlaylist(track) }
+                                        } else null,
+                                        onRemoveFromPlaylist = if (onRemoveFromPlaylist != null) {
+                                            { onRemoveFromPlaylist(track) }
+                                        } else null,
+                                        onPlayNext = if (onPlayNext != null) {
+                                            { onPlayNext(track) }
+                                        } else null,
+                                        onAddToQueue = if (onAddToQueue != null) {
+                                            { onAddToQueue(track) }
+                                        } else null,
+                                        onOpenArtist = if (onOpenTrackArtist != null) {
+                                            { onOpenTrackArtist(track) }
+                                        } else null,
+                                        onOpenAlbum = if (onOpenTrackAlbum != null) {
+                                            { onOpenTrackAlbum(track) }
+                                        } else null
+                                    ),
+                                    showAlbum = albumDetails == null
+                                )
+                            }
+                        }
+                    }
+
                     if (canLoadMore) {
-                        item {
+                        item(key = "load_more_indicator") {
                             Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
                             }
@@ -306,7 +564,6 @@ fun ArtistTracksList(
                         .align(Alignment.BottomEnd)
                         .padding(end = 4.dp, bottom = bottomPadding + 6.dp)
                 ) {
-                    val isDarkTheme = isAppThemeDark()
                     val interactionSource = remember { MutableInteractionSource() }
                     val isPressed by interactionSource.collectIsPressedAsState()
                     val pressScale by animateFloatAsState(
@@ -352,6 +609,472 @@ fun ArtistTracksList(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AlbumContextHeaderCard(
+    albumDetails: AlbumDetailsWithTracks?,
+    contextArtists: List<FullArtistInfo>,
+    tracks: List<FullTrackInfo>,
+    totalTracksCount: Int,
+    isTrackDownloaded: (artistName: String, trackTitle: String) -> Boolean,
+    trackOriginResolver: (FullTrackInfo) -> TrackOrigin,
+    playlistDownloadProgress: PlaylistDownloadProgress?,
+    onPlayAlbum: () -> Unit,
+    onDownloadAlbum: (() -> Unit)?,
+    onCancelDownload: (() -> Unit)?,
+    onArtistPillClick: ((FullArtistInfo) -> Unit)?,
+    containerColor: Color,
+    borderColor: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    isDarkTheme: Boolean
+) {
+    val album = albumDetails?.album
+    val albumCollectionId = album?.id?.let { "album:$it" }
+    val isThisAlbumDownloading = playlistDownloadProgress != null &&
+        albumCollectionId != null &&
+        playlistDownloadProgress.playlistId == albumCollectionId
+    val isOtherDownloadActive = playlistDownloadProgress != null && !isThisAlbumDownloading
+
+    val onlineTracks by remember(tracks, trackOriginResolver) {
+        derivedStateOf {
+            tracks.filter { trackOriginResolver(it) != TrackOrigin.LOCAL_FILE }
+        }
+    }
+    val allAlbumDownloaded by remember(tracks, trackOriginResolver, isTrackDownloaded) {
+        derivedStateOf {
+            val currentOnline = onlineTracks
+            currentOnline.isNotEmpty() && currentOnline.all { track ->
+                val origin = trackOriginResolver(track)
+                origin == TrackOrigin.YANDEX_DOWNLOADED ||
+                    isTrackDownloaded(track.artists.joinToString { it.name }, track.title)
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(containerColor)
+            .border(0.85.dp, borderColor, RoundedCornerShape(22.dp))
+            .padding(16.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (contextArtists.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (contextArtists.size > 1) "Исполнители" else "Исполнитель",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = secondaryTextColor
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        contextArtists.forEach { artist ->
+                            val canOpen = artist.id > 0L && onArtistPillClick != null
+                            val isArtistAi = io.github.audiz.ai.rememberArtistAiStatus(
+                                artist.id.takeIf { it > 0L }?.toString()
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(LiquidGlassTokens.PillShape)
+                                    .background(
+                                        if (isDarkTheme) Color.White.copy(alpha = 0.09f)
+                                        else Color(0xFFF1F5F9)
+                                    )
+                                    .border(0.75.dp, borderColor, LiquidGlassTokens.PillShape)
+                                    .then(
+                                        if (canOpen) {
+                                            Modifier
+                                                .clickable { onArtistPillClick?.invoke(artist) }
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = LiquidGlassTokens.LiquidAccentPink,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = artist.name.ifBlank { "Исполнитель" },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = primaryTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isArtistAi) {
+                                    AiContentBadge(
+                                        description = "ИИ-исполнитель (Slopless)",
+                                        compact = true
+                                    )
+                                }
+                                if (canOpen) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Открыть исполнителя",
+                                        tint = secondaryTextColor,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (album != null) {
+                val coverUri = album.coverUri ?: tracks.firstOrNull()?.coverUri
+                val coverBitmap = rememberCoverBitmap(coverUri, 400)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF6366F1).copy(alpha = 0.50f),
+                                        Color(0xFFFA2D48).copy(alpha = 0.50f)
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (coverBitmap != null) {
+                            Image(
+                                bitmap = coverBitmap,
+                                contentDescription = album.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Album,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = album.title.ifBlank { "Альбом" },
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp
+                            ),
+                            color = primaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val meta = buildList {
+                            album.year?.takeIf { it > 0 }?.let { add(it.toString()) }
+                            album.genre?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            val count = maxOf(album.trackCount, totalTracksCount, tracks.size)
+                            if (count > 0) add("$count треков")
+                        }.joinToString(" • ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = secondaryTextColor,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (isThisAlbumDownloading && playlistDownloadProgress != null) {
+                    CollectionDownloadProgressBar(
+                        progress = playlistDownloadProgress,
+                        onCancel = onCancelDownload,
+                        primaryTextColor = primaryTextColor,
+                        secondaryTextColor = secondaryTextColor
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(LiquidGlassTokens.LiquidAccentPink)
+                                .clickable(enabled = tracks.isNotEmpty(), onClick = onPlayAlbum)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Слушать",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+
+                        if (onDownloadAlbum != null) {
+                            val downloadBg = if (allAlbumDownloaded) {
+                                Color(0xFF1D9E75).copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
+                            } else {
+                                LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.18f else 0.11f)
+                            }
+                            val downloadFg = if (allAlbumDownloaded) Color(0xFF1D9E75) else LiquidGlassTokens.LiquidAccentPink
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(downloadBg)
+                                    .border(
+                                        0.75.dp,
+                                        downloadFg.copy(alpha = 0.36f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable(
+                                        enabled = !isOtherDownloadActive && onlineTracks.isNotEmpty(),
+                                        onClick = onDownloadAlbum
+                                    )
+                                    .pointerHoverIcon(PointerIcon.Hand)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (allAlbumDownloaded) Icons.Filled.Check else Icons.Filled.CloudDownload,
+                                    contentDescription = null,
+                                    tint = downloadFg,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        isOtherDownloadActive -> "Занят..."
+                                        allAlbumDownloaded -> "Скачано"
+                                        else -> "Скачать альбом"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = downloadFg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LikesDownloadBannerCard(
+    tracksCount: Int,
+    playlistDownloadProgress: PlaylistDownloadProgress?,
+    onDownloadLikes: (() -> Unit)?,
+    onCancelDownload: (() -> Unit)?,
+    containerColor: Color,
+    borderColor: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    isDarkTheme: Boolean
+) {
+    val isLikesDownloading = playlistDownloadProgress?.playlistId == "likes"
+    val isOtherDownloadActive = playlistDownloadProgress != null && !isLikesDownloading
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(containerColor)
+            .border(0.85.dp, borderColor, RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        if (isLikesDownloading && playlistDownloadProgress != null) {
+            CollectionDownloadProgressBar(
+                progress = playlistDownloadProgress,
+                onCancel = onCancelDownload,
+                primaryTextColor = primaryTextColor,
+                secondaryTextColor = secondaryTextColor
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.20f else 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Favorite,
+                        contentDescription = null,
+                        tint = LiquidGlassTokens.LiquidAccentPink,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Мне нравится",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$tracksCount трек(ов) • сохранить на устройство",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (onDownloadLikes != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.22f else 0.12f))
+                            .border(
+                                0.75.dp,
+                                LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.40f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable(
+                                enabled = !isOtherDownloadActive,
+                                onClick = onDownloadLikes
+                            )
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudDownload,
+                            contentDescription = null,
+                            tint = LiquidGlassTokens.LiquidAccentPink,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isOtherDownloadActive) "Занят..." else "Скачать всё",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LiquidGlassTokens.LiquidAccentPink,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionDownloadProgressBar(
+    progress: PlaylistDownloadProgress,
+    onCancel: (() -> Unit)?,
+    primaryTextColor: Color,
+    secondaryTextColor: Color
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (progress.isIndeterminate) {
+                        "Подготовка скачивания..."
+                    } else {
+                        "Скачано ${progress.downloadedCount} из ${progress.totalCount}"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryTextColor
+                )
+                if (progress.currentTrackTitle.isNotBlank()) {
+                    Text(
+                        text = progress.currentTrackTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (onCancel != null) {
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Отменить скачивание",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        if (progress.isIndeterminate) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                color = LiquidGlassTokens.LiquidAccentPink
+            )
+        } else {
+            val fraction = if (progress.totalCount > 0) {
+                (progress.downloadedCount.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                color = LiquidGlassTokens.LiquidAccentPink
+            )
+        }
+    }
+}
+
 @Composable
 fun ArtistTracksListHeader(
     title: String,
@@ -370,6 +1093,8 @@ fun ArtistTracksListHeader(
     @Suppress("UNUSED_PARAMETER")
     designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     artistId: String? = null,
+    isArtistProfileScreen: Boolean = false,
+    subtitleOverride: String? = null,
     modifier: Modifier = Modifier
 ) {
     val isDarkTheme = isAppThemeDark()
@@ -453,7 +1178,8 @@ fun ArtistTracksListHeader(
                 }
             }
             Text(
-                text = when {
+                text = subtitleOverride ?: when {
+                    isArtistProfileScreen -> if (isLoading) "Загрузка профиля..." else "Профиль исполнителя"
                     isLoading && tracksCount == 0 -> "Загрузка треков..."
                     isLoading && tracksCount > 0 -> "Показано: $tracksCount (обновление...)"
                     tracksCount == 0 -> "Нет треков"
@@ -471,7 +1197,7 @@ fun ArtistTracksListHeader(
             Spacer(modifier = Modifier.width(8.dp))
             TopBarIconButton(
                 icon = Icons.Filled.Person,
-                contentDescription = "Все треки: $commonArtistName",
+                contentDescription = "Исполнитель: $commonArtistName",
                 outlined = true,
                 borderColor = buttonBorderColor,
                 contentColor = buttonContentColor,
@@ -491,7 +1217,7 @@ fun ArtistTracksListHeader(
             )
         }
 
-        if (canLoadMore && total > tracksCount) {
+        if (!isArtistProfileScreen && canLoadMore && total > tracksCount) {
             Spacer(modifier = Modifier.width(8.dp))
             TopBarIconButton(
                 icon = Icons.Filled.UnfoldMore,
@@ -505,4 +1231,3 @@ fun ArtistTracksListHeader(
         }
     }
 }
-

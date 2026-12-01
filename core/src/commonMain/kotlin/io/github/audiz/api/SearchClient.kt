@@ -175,6 +175,84 @@ class SearchClient(
         return response.body()
     }
 
+    private suspend fun getArtistEndpointWithFallback(
+        pathSegments: List<String>,
+        queryParams: Map<String, String> = emptyMap()
+    ): HttpResponse {
+        val hosts = listOf("api.music.yandex.ru", "api.music.yandex.net")
+        var lastResponse: HttpResponse? = null
+        var lastError: Throwable? = null
+        for (hostName in hosts) {
+            try {
+                val response = client.get {
+                    url {
+                        protocol = URLProtocol.HTTPS
+                        host = hostName
+                        path(*pathSegments.toTypedArray())
+                    }
+                    queryParams.forEach { (k, v) -> parameter(k, v) }
+                    applyAuthHeaders()
+                }
+                if (response.status == HttpStatusCode.Unauthorized) {
+                    throw IllegalStateException("Требуется авторизация. Пожалуйста, укажите OAuth токен в настройках приложения.")
+                }
+                if (response.status.value in 200..299) {
+                    return response
+                }
+                lastResponse = response
+            } catch (e: Throwable) {
+                if (e is IllegalStateException && e.message?.contains("авторизация", ignoreCase = true) == true) throw e
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                lastError = e
+            }
+        }
+        val statusCode = lastResponse?.status?.value
+        if (statusCode != null) {
+            throw IllegalStateException("Ошибка загрузки данных артиста (HTTP $statusCode)")
+        }
+        throw IllegalStateException(lastError?.message ?: "Ошибка сети при загрузке данных артиста")
+    }
+
+    suspend fun getArtistBriefInfo(artistId: String): ArtistBriefInfo {
+        val response = getArtistEndpointWithFallback(listOf("artists", artistId, "brief-info"))
+        val rawText = response.bodyAsText()
+        return parseArtistBriefInfo(rawText, artistId, json)
+    }
+
+    suspend fun getArtistPopularTracks(
+        artistId: String,
+        page: Int = 0,
+        pageSize: Int = 50
+    ): ArtistTracksPage {
+        val response = getArtistEndpointWithFallback(
+            pathSegments = listOf("artists", artistId, "tracks"),
+            queryParams = mapOf(
+                "page" to page.toString(),
+                "page-size" to pageSize.toString()
+            )
+        )
+        val rawText = response.bodyAsText()
+        return parseArtistTracksPage(rawText, page, pageSize, json)
+    }
+
+    suspend fun getArtistAlbums(
+        artistId: String,
+        page: Int = 0,
+        pageSize: Int = 50
+    ): List<ArtistAlbumItem> {
+        val response = getArtistEndpointWithFallback(
+            pathSegments = listOf("artists", artistId, "albums"),
+            queryParams = mapOf(
+                "page" to page.toString(),
+                "page-size" to pageSize.toString(),
+                "sort-by" to "year",
+                "sort-order" to "desc"
+            )
+        )
+        val rawText = response.bodyAsText()
+        return parseArtistAlbums(rawText, json)
+    }
+
     suspend fun getTracksDetails(trackIds: List<String>): YandexTracksDetailsResponse {
         val response = client.post(ApiUrls.TRACKS_URL) {
             applyAuthHeaders()
@@ -206,4 +284,163 @@ class SearchClient(
         }
         return rawResponse.copy(result = mappedResults)
     }
+}
+
+private fun JsonObject.stringOrNull(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+private fun JsonObject.intOrNull(key: String): Int? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+
+private fun JsonObject.longOrNull(key: String): Long? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+
+private fun extractCoverUri(obj: JsonObject): String? {
+    obj.stringOrNull("coverUri")?.let { return it }
+    (obj["cover"] as? JsonObject)?.stringOrNull("uri")?.let { return it }
+    obj.stringOrNull("ogImage")?.let { return it }
+    val allCovers = obj["allCovers"] as? JsonArray
+    val firstCover = allCovers?.firstOrNull() as? JsonObject
+    return firstCover?.stringOrNull("uri")
+}
+
+private fun decodeTrackSafe(elem: JsonElement, json: Json): FullTrackInfo? {
+    val obj = elem as? JsonObject ?: return null
+    val trackObj = (obj["track"] as? JsonObject) ?: obj
+    return try {
+        val decoded = json.decodeFromJsonElement(FullTrackInfo.serializer(), trackObj)
+        val resolvedId = decoded.id.ifBlank { trackObj.stringOrNull("id").orEmpty() }
+        if (resolvedId.isBlank()) return null
+        val cover = decoded.coverUri?.takeIf { it.isNotBlank() }
+            ?: decoded.effectiveCoverUri?.takeIf { it.isNotBlank() }
+            ?: extractCoverUri(trackObj)
+        decoded.copy(
+            id = resolvedId,
+            coverUri = cover
+        )
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun decodeAlbumItem(elem: JsonElement, json: Json): ArtistAlbumItem? {
+    val obj = elem as? JsonObject ?: return null
+    val id = obj.longOrNull("id") ?: return null
+    val title = obj.stringOrNull("title") ?: return null
+    val year = obj.intOrNull("year")
+        ?: obj.stringOrNull("releaseDate")?.take(4)?.toIntOrNull()
+    val trackCount = obj.intOrNull("trackCount") ?: 0
+    val genre = obj.stringOrNull("genre")
+    val coverUri = extractCoverUri(obj)
+    val type = obj.stringOrNull("type")
+    val artists = (obj["artists"] as? JsonArray)?.mapNotNull { artistElem ->
+        val aObj = artistElem as? JsonObject ?: return@mapNotNull null
+        try {
+            json.decodeFromJsonElement(FullArtistInfo.serializer(), aObj)
+        } catch (_: Throwable) {
+            val aName = aObj.stringOrNull("name") ?: return@mapNotNull null
+            FullArtistInfo(
+                id = aObj.longOrNull("id") ?: 0L,
+                name = aName
+            )
+        }
+    } ?: emptyList()
+    return ArtistAlbumItem(
+        id = id,
+        title = title,
+        year = year,
+        trackCount = trackCount,
+        genre = genre,
+        coverUri = coverUri,
+        type = type,
+        artists = artists
+    )
+}
+
+fun parseArtistBriefInfo(
+    rawText: String,
+    fallbackArtistId: String = "",
+    json: Json = Json { ignoreUnknownKeys = true }
+): ArtistBriefInfo {
+    val root = json.parseToJsonElement(rawText).jsonObject
+    val resultObj = root["result"] as? JsonObject ?: root
+    val artistObj = resultObj["artist"] as? JsonObject ?: resultObj
+    val id = artistObj.stringOrNull("id") ?: fallbackArtistId
+    val name = artistObj.stringOrNull("name") ?: "Исполнитель"
+    val coverUri = extractCoverUri(artistObj) ?: extractCoverUri(resultObj)
+    val genres = (artistObj["genres"] as? JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { g -> g.isNotBlank() } }
+        ?: emptyList()
+    val countsObj = artistObj["counts"] as? JsonObject
+    val trackCount = countsObj?.intOrNull("tracks")
+    val directAlbumsCount = countsObj?.intOrNull("directAlbums")
+    val likesCount = artistObj.intOrNull("likesCount")
+        ?: resultObj.intOrNull("likesCount")
+    val popularTracks = (resultObj["popularTracks"] as? JsonArray)
+        ?.mapNotNull { decodeTrackSafe(it, json) }
+        ?: emptyList()
+    val primaryAlbums = (resultObj["albums"] as? JsonArray)
+        ?.mapNotNull { decodeAlbumItem(it, json) }
+        ?: emptyList()
+    val extraAlbums = (resultObj["alsoAlbums"] as? JsonArray)
+        ?.mapNotNull { decodeAlbumItem(it, json) }
+        ?: emptyList()
+    val mergedAlbums = (primaryAlbums + extraAlbums)
+        .distinctBy { it.id }
+        .sortedByDescending { it.year ?: 0 }
+
+    return ArtistBriefInfo(
+        id = id,
+        name = name,
+        coverUri = coverUri,
+        genres = genres,
+        trackCount = trackCount,
+        directAlbumsCount = directAlbumsCount,
+        likesCount = likesCount,
+        popularTracks = popularTracks,
+        albums = mergedAlbums
+    )
+}
+
+fun parseArtistAlbums(
+    rawText: String,
+    json: Json = Json { ignoreUnknownKeys = true }
+): List<ArtistAlbumItem> {
+    val root = json.parseToJsonElement(rawText).jsonObject
+    val resultElem = root["result"] ?: root
+    val albumsArray = when (resultElem) {
+        is JsonArray -> resultElem
+        is JsonObject -> resultElem["albums"] as? JsonArray ?: JsonArray(emptyList())
+        else -> JsonArray(emptyList())
+    }
+    return albumsArray
+        .mapNotNull { decodeAlbumItem(it, json) }
+        .distinctBy { it.id }
+        .sortedByDescending { it.year ?: 0 }
+}
+
+fun parseArtistTracksPage(
+    rawText: String,
+    requestedPage: Int = 0,
+    requestedPageSize: Int = 50,
+    json: Json = Json { ignoreUnknownKeys = true }
+): ArtistTracksPage {
+    val root = json.parseToJsonElement(rawText).jsonObject
+    val resultElem = root["result"] ?: root
+    val tracksArray = when (resultElem) {
+        is JsonArray -> resultElem
+        is JsonObject -> resultElem["tracks"] as? JsonArray ?: JsonArray(emptyList())
+        else -> JsonArray(emptyList())
+    }
+    val pagerObj = (resultElem as? JsonObject)?.get("pager") as? JsonObject
+    val page = pagerObj?.intOrNull("page") ?: requestedPage
+    val perPage = pagerObj?.intOrNull("perPage") ?: requestedPageSize
+    val total = pagerObj?.intOrNull("total")
+    val tracks = tracksArray.mapNotNull { decodeTrackSafe(it, json) }
+    return ArtistTracksPage(
+        tracks = tracks,
+        page = page,
+        perPage = perPage,
+        total = total
+    )
 }

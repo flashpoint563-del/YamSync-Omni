@@ -149,4 +149,58 @@ class PlayerArtistResolverTest {
         assertEquals(321L, album?.id)
         assertEquals("Purple Noon", album?.title)
     }
+
+    @Test
+    fun multiArtistTrackReturnsAllArtistsWithoutNetworkLookup() = runBlocking {
+        val first = FullArtistInfo(id = 10L, name = "Artist One")
+        val second = FullArtistInfo(id = 20L, name = "Artist Two")
+        val artists = resolvePlayerArtists(
+            track = FullTrackInfo(id = "123", artists = listOf(first, second)),
+            fallbackName = "Artist One, Artist Two",
+            getTrackDetails = { fail("All artists already have valid IDs") },
+            searchArtists = { fail("All artists already have valid IDs") }
+        )
+        assertEquals(listOf(first, second), artists)
+    }
+
+    @Test
+    fun remoteTrackWithPartialArtistIdsEnrichesAllArtistsFromDetails() = runBlocking {
+        val first = FullArtistInfo(id = 10L, name = "Artist One")
+        val second = FullArtistInfo(id = 20L, name = "Artist Two")
+        val artists = resolvePlayerArtists(
+            track = FullTrackInfo(id = "555", artists = listOf(FullArtistInfo(id = 0L, name = "Artist One"))),
+            fallbackName = "Artist One",
+            getTrackDetails = { id ->
+                assertEquals("555", id)
+                FullTrackInfo(id = id, artists = listOf(first, second))
+            },
+            searchArtists = { fail("Track details should enrich multi-artist list") }
+        )
+        assertEquals(listOf(first, second), artists)
+    }
+
+    @Test
+    fun localTrackWithMultipleNamedArtistsResolvesEachBySearch() = runBlocking {
+        val track = FullTrackInfo(
+            id = "local:/music/collab.flac",
+            artists = listOf(
+                FullArtistInfo(id = 0L, name = "Artist A"),
+                FullArtistInfo(id = 0L, name = "Artist B")
+            )
+        )
+        val artists = resolvePlayerArtists(
+            track = track,
+            fallbackName = "Artist A, Artist B",
+            getTrackDetails = { fail("Local track must not query track details") },
+            searchArtists = { name ->
+                when (name) {
+                    "Artist A" -> listOf(ArtistInfo("101", "Artist A"))
+                    "Artist B" -> listOf(ArtistInfo("202", "Artist B"))
+                    else -> emptyList()
+                }
+            }
+        )
+        assertEquals(listOf(101L, 202L), artists.map { it.id })
+        assertEquals(listOf("Artist A", "Artist B"), artists.map { it.name })
+    }
 }

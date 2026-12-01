@@ -44,6 +44,7 @@ data class TrackItemState(
     val playbackPositionProvider: (() -> Long)? = null,
     val playbackDurationMs: Long = 0L,
     val isHighlighted: Boolean = false,
+    val trackNumber: Int? = null,
     val designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS
 )
 
@@ -104,13 +105,29 @@ private fun LiquidGlassTrackItemRow(
     actions: TrackItemActions,
     modifier: Modifier = Modifier
 ) {
-    val coverBitmap = rememberCoverBitmap(track.effectiveCoverUri, 200)
+    val coverBitmap = rememberCoverBitmap(if (state.trackNumber == null) track.effectiveCoverUri else null, 200)
     val artistsString = remember(track.id, track.artists) { track.artists.joinToString { it.name } }
     var menuExpanded by remember { mutableStateOf(false) }
+    val isDarkTheme = isAppThemeDark()
+    val highlightAccent = LiquidGlassTokens.LiquidAccentPink
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (state.isHighlighted) {
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(highlightAccent.copy(alpha = if (isDarkTheme) 0.16f else 0.10f))
+                        .border(
+                            width = 0.85.dp,
+                            color = highlightAccent.copy(alpha = if (isDarkTheme) 0.45f else 0.35f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .clickable {
                 if (state.isActive) {
                     actions.onTogglePlayPause()
@@ -123,51 +140,93 @@ private fun LiquidGlassTrackItemRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 7.dp),
+                .padding(horizontal = if (state.isHighlighted) 8.dp else 4.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 🎨 Обложка трека (46x46 dp, закругление 8 dp)
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(FallbackCoverGradient),
-                contentAlignment = Alignment.Center
-            ) {
-                if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.MusicNote,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                // Индикатор воспроизведения прямо на обложке
-                if (state.isActive) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.35f)),
-                        contentAlignment = Alignment.Center
-                    ) {
+            if (state.trackNumber != null) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (state.isActive || state.isHighlighted) {
+                                highlightAccent.copy(alpha = if (isDarkTheme) 0.18f else 0.12f)
+                            } else {
+                                Color.Transparent
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.isActive) {
                         if (state.isPlaying) {
-                            NowPlayingIndicator(isPlaying = true, color = Color.White, maxHeight = 16.dp)
+                            NowPlayingIndicator(
+                                isPlaying = true,
+                                color = highlightAccent,
+                                maxHeight = 16.dp
+                            )
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.Pause,
                                 contentDescription = "Пауза",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                tint = highlightAccent,
+                                modifier = Modifier.size(18.dp)
                             )
+                        }
+                    } else {
+                        Text(
+                            text = state.trackNumber.toString(),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (state.isHighlighted) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 14.sp
+                            ),
+                            color = if (state.isHighlighted) highlightAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                // 🎨 Обложка трека (46x46 dp, закругление 8 dp)
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(FallbackCoverGradient),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    // Индикатор воспроизведения прямо на обложке
+                    if (state.isActive) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.35f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (state.isPlaying) {
+                                NowPlayingIndicator(isPlaying = true, color = Color.White, maxHeight = 16.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Pause,
+                                    contentDescription = "Пауза",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -445,12 +504,14 @@ private fun LiquidGlassTrackItemRow(
             }
         }
 
-        // Тонкий Inset Divider снизу строки (отступ 62 dp слева под обложкой)
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 62.dp),
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-        )
+        // Тонкий Inset Divider снизу строки
+        if (!state.isHighlighted) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = if (state.trackNumber != null) 52.dp else 62.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+            )
+        }
     }
 }
 

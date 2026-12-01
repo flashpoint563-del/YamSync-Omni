@@ -140,7 +140,7 @@ private fun StarSupportCard(
             Column(Modifier.padding(if (compact) 8.dp else 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Нравится YamSync Omni? 🎧",
+                        "Нравится Omni? 🎧",
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -151,7 +151,7 @@ private fun StarSupportCard(
                     }
                 }
                 Text(
-                    "Поддержите проект звездой на GitHub — это поможет другим узнать о YamSync Omni.",
+                    "Поддержите проект звездой на GitHub — это поможет другим узнать об Omni.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

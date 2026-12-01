@@ -21,7 +21,7 @@
             android:name="io.github.audiz.android.YamSyncApplication"
             android:largeHeap="true"
             android:allowBackup="true"
-            android:label="YamSync"
+            android:label="Omni"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:supportsRtl="true"
@@ -73,6 +73,9 @@
         <meta-data
                 android:name="com.google.android.gms.car.application"
                 android:resource="@xml/automotive_app_desc" />
+        <meta-data
+                android:name="androidx.car.app.TintableAttributionIcon"
+                android:resource="@drawable/ic_notification_logo" />
 
         <!-- ContentProvider для раздачи обложек треков и иконок категорий Android Auto -->
         <provider

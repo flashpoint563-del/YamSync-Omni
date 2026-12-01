@@ -68,8 +68,10 @@ class TrackListCoordinator(
     var allTrackIds by mutableStateOf(listOf<String>())
         private set
 
+    private var popularTotalTracksCount by mutableStateOf<Int?>(null)
+
     val totalTracksCount: Int
-        get() = allTrackIds.size.coerceAtLeast(loadedTracks.size)
+        get() = maxOf(popularTotalTracksCount ?: 0, allTrackIds.size, loadedTracks.size)
 
     var canLoadMore by mutableStateOf(false)
         private set
@@ -83,9 +85,33 @@ class TrackListCoordinator(
     // ❤️ Флаг экрана плейлиста «Мне нравится»
     var isLikesPlaylistScreen by mutableStateOf(false)
 
-    // 🧑‍🎤 ID открытого исполнителя (если экран открыт через loadArtistTracks)
+    // 🧑‍🎤 ID открытого исполнителя (если экран открыт через профиль или популярные треки)
     var currentArtistId by mutableStateOf<String?>(null)
         private set
+
+    // 🧑‍🎤 Профиль исполнителя (популярные треки + альбомы)
+    var isArtistProfileScreen by mutableStateOf(false)
+        private set
+    var artistProfileInfo by mutableStateOf<ArtistBriefInfo?>(null)
+        private set
+    var artistProfileAlbums by mutableStateOf<List<ArtistAlbumItem>>(emptyList())
+        private set
+    var isArtistProfileLoading by mutableStateOf(false)
+        private set
+    var artistProfileError by mutableStateOf<String?>(null)
+        private set
+
+    // 💿 Контекст открытого альбома и список исполнителей трека/альбома
+    var currentAlbumDetails by mutableStateOf<AlbumDetailsWithTracks?>(null)
+        private set
+    var contextTrackArtists by mutableStateOf<List<FullArtistInfo>>(emptyList())
+        private set
+    var isPopularArtistTracksScreen by mutableStateOf(false)
+        private set
+
+    private var currentPopularArtistId: String? = null
+    private var popularNextPage: Int = 0
+    private val popularPageSize: Int = 50
 
     var isBrowsingPreview = false
     var viewedUserPlaylist by mutableStateOf<PlaylistInfo?>(null)
@@ -113,9 +139,24 @@ class TrackListCoordinator(
     private var isChunkLoading = false
     private var currentCacheKey: String? = null
     private var paginationJob: Job? = null
+    private var artistProfileJob: Job? = null
     private var localFolderBgVerifyJob: Job? = null
     var isCoordinatorLoading = false
         private set
+
+    private fun clearNavigationContextState() {
+        isArtistProfileScreen = false
+        artistProfileInfo = null
+        artistProfileAlbums = emptyList()
+        isArtistProfileLoading = false
+        artistProfileError = null
+        currentAlbumDetails = null
+        contextTrackArtists = emptyList()
+        isPopularArtistTracksScreen = false
+        currentPopularArtistId = null
+        popularNextPage = 0
+        popularTotalTracksCount = null
+    }
 
     private fun haveFolderTracksChanged(cached: List<FullTrackInfo>, fresh: List<FullTrackInfo>): Boolean {
         if (cached.size != fresh.size) return true
@@ -155,7 +196,9 @@ class TrackListCoordinator(
         session: LastPlaybackSession? = null
     ) {
         paginationJob?.cancel()
+        artistProfileJob?.cancel()
         localFolderBgVerifyJob?.cancel()
+        clearNavigationContextState()
         if (session != null) recordSession(session)
         currentScreenTitle = title
         isDownloadedTracksScreen = isDownloaded
@@ -217,15 +260,24 @@ class TrackListCoordinator(
         if (isChunkLoading) return false
         isChunkLoading = true
         return try {
-            val nextChunk = allTrackIds.drop(currentOffset).take(pageSize)
-            if (nextChunk.isNotEmpty()) {
-                val details = withContext(DispatcherIO) {
-                    repository.getTracksDetails(nextChunk)
+            val popularArtistId = currentPopularArtistId
+            if (popularArtistId != null) {
+                val pageResult = withContext(DispatcherIO) {
+                    repository.getArtistPopularTracks(
+                        artistId = popularArtistId,
+                        page = popularNextPage,
+                        pageSize = popularPageSize
+                    )
                 }
                 val existingIds = loadedTracks.map { it.id }.toSet()
-                val uniqueNewTracks = details.result.filter { it.id !in existingIds }
+                val uniqueNewTracks = pageResult.tracks.filter { it.id !in existingIds }
                 loadedTracks.addAll(uniqueNewTracks)
-                currentOffset += nextChunk.size
+                if (uniqueNewTracks.isNotEmpty()) {
+                    allTrackIds = (allTrackIds + uniqueNewTracks.map { it.id }).distinct()
+                }
+                popularTotalTracksCount = pageResult.total ?: popularTotalTracksCount
+                popularNextPage = pageResult.page + 1
+                currentOffset = loadedTracks.size
 
                 val cleanTitle = currentScreenTitle.removeSuffix(" [Офлайн-кеш]").trim()
                 val resolvedCacheKey = currentCacheKey ?: cleanTitle
@@ -234,11 +286,32 @@ class TrackListCoordinator(
                         savePlaylistTracksCache(getMusicStoragePath(), resolvedCacheKey, loadedTracks.toList())
                     }
                 }
-                canLoadMore = currentOffset < allTrackIds.size
-                true
+                canLoadMore = pageResult.hasMore && uniqueNewTracks.isNotEmpty()
+                uniqueNewTracks.isNotEmpty()
             } else {
-                canLoadMore = false
-                false
+                val nextChunk = allTrackIds.drop(currentOffset).take(pageSize)
+                if (nextChunk.isNotEmpty()) {
+                    val details = withContext(DispatcherIO) {
+                        repository.getTracksDetails(nextChunk)
+                    }
+                    val existingIds = loadedTracks.map { it.id }.toSet()
+                    val uniqueNewTracks = details.result.filter { it.id !in existingIds }
+                    loadedTracks.addAll(uniqueNewTracks)
+                    currentOffset += nextChunk.size
+
+                    val cleanTitle = currentScreenTitle.removeSuffix(" [Офлайн-кеш]").trim()
+                    val resolvedCacheKey = currentCacheKey ?: cleanTitle
+                    if (!isDownloadedTracksScreen && resolvedCacheKey.isNotBlank() && resolvedCacheKey != "Поиск" && resolvedCacheKey != "Результаты поиска") {
+                        withContext(DispatcherIO) {
+                            savePlaylistTracksCache(getMusicStoragePath(), resolvedCacheKey, loadedTracks.toList())
+                        }
+                    }
+                    canLoadMore = currentOffset < allTrackIds.size
+                    true
+                } else {
+                    canLoadMore = false
+                    false
+                }
             }
         } finally {
             isChunkLoading = false
@@ -257,11 +330,17 @@ class TrackListCoordinator(
         cacheKey: String? = null,
         updatePlaylistContext: Boolean = true,
         showScreen: Boolean = true,
+        isPopularArtistTracks: Boolean = false,
+        initialContextArtists: List<FullArtistInfo> = emptyList(),
         fetchIdsAndTracksBlock: (suspend () -> Pair<List<String>, List<FullTrackInfo>>)? = null,
         fetchIdsBlock: (suspend () -> List<String>)? = null
     ) {
         paginationJob?.cancel()
+        artistProfileJob?.cancel()
         localFolderBgVerifyJob?.cancel()
+        clearNavigationContextState()
+        isPopularArtistTracksScreen = isPopularArtistTracks
+        contextTrackArtists = initialContextArtists
         isDownloadedTracksScreen = false
         isLikesPlaylistScreen = (title == "Мне нравится")
         currentArtistId = artistId
@@ -448,6 +527,8 @@ class TrackListCoordinator(
     ) {
         if (isCoordinatorLoading) return
         localFolderBgVerifyJob?.cancel()
+        artistProfileJob?.cancel()
+        clearNavigationContextState()
         currentScreenTitle = "Загруженная музыка"
         isDownloadedTracksScreen = true
         isLikesPlaylistScreen = false
@@ -540,6 +621,195 @@ class TrackListCoordinator(
         }
     }
 
+    fun loadArtistProfile(
+        artistId: String,
+        artistName: String? = null,
+        showScreen: Boolean = true
+    ) {
+        paginationJob?.cancel()
+        artistProfileJob?.cancel()
+        localFolderBgVerifyJob?.cancel()
+        clearNavigationContextState()
+        resetPagination()
+        isDownloadedTracksScreen = false
+        isLikesPlaylistScreen = false
+        isArtistProfileScreen = true
+        currentArtistId = artistId
+        currentScreenTitle = artistName?.takeIf { it.isNotBlank() } ?: "Исполнитель"
+        tracksListOrigin = if (getSearchResult() != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME
+        viewedUserPlaylist = null
+        activeBrowsedFolderSource = null
+        activeBrowsedFolderPath = null
+        activeQueueSource = null
+        activeQueueFolderPath = null
+        activeQueueFolderName = currentScreenTitle
+        if (showScreen) onSetTracksListVisible(true)
+
+        artistProfileJob = launchSafe {
+            onError(null)
+            artistProfileError = null
+            isArtistProfileLoading = true
+            setLoading(true)
+            yield()
+            try {
+                coroutineScope {
+                    val briefDeferred = async(DispatcherIO) {
+                        runCatching { repository.getArtistBriefInfo(artistId) }
+                    }
+                    val albumsDeferred = async(DispatcherIO) {
+                        runCatching { repository.getArtistAlbums(artistId, page = 0, pageSize = 50) }
+                    }
+                    val briefResult = briefDeferred.await()
+                    val albumsResult = albumsDeferred.await()
+                    val brief = briefResult.getOrNull()
+                    val albumsFromApi = albumsResult.getOrNull().orEmpty()
+
+                    if (brief == null && albumsFromApi.isEmpty()) {
+                        val err = briefResult.exceptionOrNull() ?: albumsResult.exceptionOrNull()
+                        if (err is CancellationException) throw err
+                        artistProfileError = err?.message ?: "Не удалось загрузить профиль исполнителя"
+                    } else {
+                        val mergedAlbums = (albumsFromApi + brief?.albums.orEmpty())
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.year ?: 0 }
+                        artistProfileInfo = brief ?: ArtistBriefInfo(
+                            id = artistId,
+                            name = artistName?.takeIf { it.isNotBlank() } ?: "Исполнитель",
+                            albums = mergedAlbums
+                        )
+                        artistProfileAlbums = mergedAlbums
+                        val resolvedName = brief?.name?.takeIf { it.isNotBlank() }
+                        if (resolvedName != null) {
+                            currentScreenTitle = resolvedName
+                            activeQueueFolderName = resolvedName
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                artistProfileError = e.message ?: "Не удалось загрузить профиль исполнителя"
+            } finally {
+                isArtistProfileLoading = false
+                setLoading(false)
+            }
+        }
+    }
+
+    fun loadArtistPopularTracks(
+        artistId: String,
+        artistName: String? = null,
+        restoreTrackId: String? = null,
+        recordPlaybackSession: Boolean = true,
+        showScreen: Boolean = true
+    ) {
+        val cleanName = artistName?.takeIf { it.isNotBlank() }
+        val title = if (cleanName != null) "Популярные: $cleanName" else "Популярные треки"
+        val cacheKey = "artist_popular_$artistId"
+        if (recordPlaybackSession) {
+            recordSession(
+                LastPlaybackSession(
+                    type = LastPlaybackType.ARTIST,
+                    artistId = artistId,
+                    artistName = cleanName,
+                    title = title,
+                    lastTrackId = restoreTrackId
+                )
+            )
+        }
+        paginationJob?.cancel()
+        artistProfileJob?.cancel()
+        localFolderBgVerifyJob?.cancel()
+        clearNavigationContextState()
+        isPopularArtistTracksScreen = true
+        isDownloadedTracksScreen = false
+        isLikesPlaylistScreen = false
+        currentArtistId = artistId
+        currentPopularArtistId = artistId
+        popularNextPage = 0
+        if (showScreen) onSetTracksListVisible(true)
+        tracksListOrigin = if (getSearchResult() != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME
+        viewedUserPlaylist = null
+        if (recordPlaybackSession && !isBrowsingPreview) playlistManager.currentOpenUserPlaylist = null
+        currentScreenTitle = title
+        currentCacheKey = cacheKey
+        activeBrowsedFolderSource = null
+        activeBrowsedFolderPath = null
+        activeQueueSource = null
+        activeQueueFolderPath = null
+        activeQueueFolderName = title
+
+        resetPagination()
+        setLoading(true)
+
+        paginationJob = launchSafe {
+            onError(null)
+            yield()
+            try {
+                val pageResult = withContext(DispatcherIO) {
+                    repository.getArtistPopularTracks(
+                        artistId = artistId,
+                        page = 0,
+                        pageSize = popularPageSize
+                    )
+                }
+                loadedTracks.clear()
+                loadedTracks.addAll(pageResult.tracks)
+                allTrackIds = pageResult.tracks.map { it.id }
+                popularTotalTracksCount = pageResult.total
+                popularNextPage = pageResult.page + 1
+                currentOffset = loadedTracks.size
+                canLoadMore = pageResult.hasMore
+
+                if (loadedTracks.isNotEmpty()) {
+                    withContext(DispatcherIO) {
+                        savePlaylistTracksCache(getMusicStoragePath(), cacheKey, loadedTracks.toList())
+                    }
+                } else {
+                    onError("У исполнителя не найдено популярных треков.")
+                }
+
+                if (restoreTrackId != null && loadedTracks.isNotEmpty()) {
+                    val target = loadedTracks.firstOrNull { it.id == restoreTrackId || it.realId == restoreTrackId }
+                    if (target != null) {
+                        playbackManager.setInitialTrack(target)
+                    } else {
+                        try {
+                            val detail = withContext(DispatcherIO) {
+                                repository.getTracksDetails(listOf(restoreTrackId)).result.firstOrNull()
+                            }
+                            if (detail != null) {
+                                playbackManager.setInitialTrack(detail)
+                            }
+                        } catch (_: Exception) {}
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                val fallbackCached = withContext(DispatcherIO) {
+                    try {
+                        loadPlaylistTracksCache(getMusicStoragePath(), cacheKey)
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+                if (fallbackCached.isNotEmpty()) {
+                    loadedTracks.clear()
+                    loadedTracks.addAll(fallbackCached)
+                    allTrackIds = fallbackCached.map { it.id }
+                    currentOffset = fallbackCached.size
+                    canLoadMore = false
+                    currentScreenTitle = "$title [Офлайн-кеш]"
+                    onError(null)
+                } else {
+                    onError("Не удалось загрузить популярные треки: ${e.message ?: "ошибка сети"}")
+                }
+            } finally {
+                setLoading(false)
+            }
+        }
+    }
+
     fun loadArtistTracks(
         artistId: String,
         artistName: String? = null,
@@ -547,31 +817,13 @@ class TrackListCoordinator(
         recordPlaybackSession: Boolean = true,
         showScreen: Boolean = true
     ) {
-        val title = if (!artistName.isNullOrBlank()) "Треки: $artistName" else "Треки исполнителя"
-        val cacheKey = "artist_$artistId"
-        if (recordPlaybackSession) {
-            recordSession(
-                LastPlaybackSession(
-                    type = LastPlaybackType.ARTIST,
-                    artistId = artistId,
-                    artistName = artistName,
-                    title = title,
-                    lastTrackId = restoreTrackId
-                )
-            )
-        }
-        startPagination(
-            title = title,
+        loadArtistPopularTracks(
             artistId = artistId,
-            cacheKey = cacheKey,
+            artistName = artistName,
             restoreTrackId = restoreTrackId,
-            updatePlaylistContext = recordPlaybackSession,
+            recordPlaybackSession = recordPlaybackSession,
             showScreen = showScreen
-        ) {
-            withContext(DispatcherIO) {
-                repository.getTrackIds(artistId).result
-            }
-        }
+        )
     }
 
     /**
@@ -644,10 +896,16 @@ class TrackListCoordinator(
     }
 
     /**
-     * 💿 Загрузка треков альбома из поиска
+     * 💿 Загрузка треков альбома с сохранением структуры дисков и списка исполнителей
      */
-    fun loadAlbumTracks(albumId: Long, albumTitle: String, restoreTrackId: String? = null, showScreen: Boolean = true) {
-        val title = if (albumTitle.isNotBlank()) "Альбом: $albumTitle" else "Альбом"
+    fun loadAlbumTracks(
+        albumId: Long,
+        albumTitle: String,
+        contextArtists: List<FullArtistInfo> = emptyList(),
+        restoreTrackId: String? = null,
+        showScreen: Boolean = true
+    ) {
+        val title = albumTitle.ifBlank { "Альбом" }
         val cacheKey = "album_$albumId"
         recordSession(LastPlaybackSession(type = LastPlaybackType.ALBUM, albumId = albumId, title = albumTitle, lastTrackId = restoreTrackId))
         startPagination(
@@ -656,10 +914,23 @@ class TrackListCoordinator(
             restoreTrackId = restoreTrackId,
             origin = if (getSearchResult() != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME,
             showScreen = showScreen,
+            initialContextArtists = contextArtists.filter { it.id > 0L }.distinctBy { it.id },
             fetchIdsAndTracksBlock = {
-                withContext(DispatcherIO) {
-                    repository.getAlbumWithTracks(albumId)
+                val details = withContext(DispatcherIO) {
+                    repository.getAlbumDetailsWithTracks(albumId)
                 }
+                currentAlbumDetails = details
+                val resolvedTitle = details.album.title.ifBlank { albumTitle }.ifBlank { "Альбом" }
+                currentScreenTitle = resolvedTitle
+                activeQueueFolderName = resolvedTitle
+                val validContextArtists = contextArtists.filter { it.id > 0L }.distinctBy { it.id }
+                val resolvedArtists = when {
+                    validContextArtists.isNotEmpty() -> validContextArtists
+                    details.artists.any { it.id > 0L } -> details.artists.filter { it.id > 0L }.distinctBy { it.id }
+                    else -> details.flatTracks.firstOrNull()?.artists?.filter { it.id > 0L }?.distinctBy { it.id }.orEmpty()
+                }
+                contextTrackArtists = resolvedArtists
+                Pair(details.allIds, details.flatTracks)
             }
         )
     }
@@ -813,6 +1084,8 @@ class TrackListCoordinator(
                 )
             )
         }
+        artistProfileJob?.cancel()
+        clearNavigationContextState()
         currentScreenTitle = playlist.title
         isDownloadedTracksScreen = true
         isLikesPlaylistScreen = false
@@ -894,6 +1167,8 @@ class TrackListCoordinator(
     ) {
         if (isCoordinatorLoading) return
         localFolderBgVerifyJob?.cancel()
+        artistProfileJob?.cancel()
+        clearNavigationContextState()
         if (!previewOnly) recordSession(
             LastPlaybackSession(
                 type = LastPlaybackType.CUSTOM_SOURCE,
@@ -1002,6 +1277,8 @@ class TrackListCoordinator(
     ) {
         if (isCoordinatorLoading) return
         localFolderBgVerifyJob?.cancel()
+        artistProfileJob?.cancel()
+        clearNavigationContextState()
         recordSession(
             LastPlaybackSession(
                 type = LastPlaybackType.CUSTOM_FOLDER,
@@ -1120,6 +1397,8 @@ class TrackListCoordinator(
     ) {
         if (isCoordinatorLoading) return
         localFolderBgVerifyJob?.cancel()
+        artistProfileJob?.cancel()
+        clearNavigationContextState()
         if (!previewOnly) {
             recordSession(
                 LastPlaybackSession(
@@ -1259,6 +1538,8 @@ class TrackListCoordinator(
                 )
             )
         }
+        artistProfileJob?.cancel()
+        clearNavigationContextState()
         currentScreenTitle = title
         activeBrowsedFolderSource = source
         activeBrowsedFolderPath = folderPath
@@ -1411,13 +1692,21 @@ class TrackListCoordinator(
             LastPlaybackType.ARTIST -> {
                 val artistId = session.artistId
                 if (!artistId.isNullOrBlank()) {
-                    loadArtistTracks(artistId, session.artistName, restoreTrackId = session.lastTrackId, showScreen = wasTracksListVisible)
+                    loadArtistPopularTracks(artistId, session.artistName, restoreTrackId = session.lastTrackId, showScreen = wasTracksListVisible)
+                } else {
+                    loadDownloadedTracksPlaylist(restoreTrackId = session.lastTrackId, showScreen = wasTracksListVisible)
+                }
+            }
+            LastPlaybackType.ARTIST_PROFILE -> {
+                val artistId = session.artistId
+                if (!artistId.isNullOrBlank()) {
+                    loadArtistProfile(artistId, session.artistName, showScreen = wasTracksListVisible)
                 } else {
                     loadDownloadedTracksPlaylist(restoreTrackId = session.lastTrackId, showScreen = wasTracksListVisible)
                 }
             }
             LastPlaybackType.ALBUM -> {
-                session.albumId?.let { loadAlbumTracks(it, session.title.orEmpty(), session.lastTrackId, showScreen = wasTracksListVisible) }
+                session.albumId?.let { loadAlbumTracks(it, session.title.orEmpty(), restoreTrackId = session.lastTrackId, showScreen = wasTracksListVisible) }
             }
             LastPlaybackType.WAVE -> {
                 // Волна обрабатывается WaveManager
@@ -1432,6 +1721,8 @@ class TrackListCoordinator(
         waveTitle: String? = null
     ) {
         if (isWaveMode && waveTracks.isNotEmpty()) {
+            artistProfileJob?.cancel()
+            clearNavigationContextState()
             isDownloadedTracksScreen = false
             isLikesPlaylistScreen = false
             currentArtistId = null

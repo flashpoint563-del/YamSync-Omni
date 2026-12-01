@@ -37,7 +37,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
 
-            packageName = "yamsync"
+            packageName = "Omni"
             packageVersion = appVersion.takeWhile { it.isDigit() || it == '.' }.let { if (it.count { c -> c == '.' } == 1) "$it.0" else it }
 
             // Настройки сборки для Windows
@@ -49,10 +49,11 @@ compose.desktop {
             }
 
             linux {
+                packageName = "omni"
                 iconFile.set(project.file("icon.png"))
                 shortcut = true
                 menuGroup = "AudioVideo"
-                debMaintainer = "github.com/yamsync"
+                debMaintainer = "github.com/flashpoint563-del/YamSync-Omni"
             }
 
             macOS {

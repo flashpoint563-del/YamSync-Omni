@@ -73,5 +73,9 @@ internal class TrackListNavigation<T>(initial: T) {
     )
 }
 
-/** Однократная прокрутка к треку при открытии очереди из плеера. */
-data class TrackListScrollRequest(val requestId: Long, val trackId: String)
+/** Однократная прокрутка к треку при открытии очереди из плеера или альбома. */
+data class TrackListScrollRequest(
+    val requestId: Long,
+    val trackId: String,
+    val fallbackTitle: String? = null
+)

@@ -589,7 +589,7 @@ class MediaPlaybackService : MediaLibraryService() {
             }
             val albumTitle = currentInfo?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() }
                 ?: MediaPlaybackBridge.currentAlbum.takeIf { it.isNotBlank() }
-                ?: "YamSync"
+                ?: "Omni"
 
             val cleanNumericId = SloplessPolicy.normalizeYandexNumericId(trackId ?: currentInfo?.id)
             val artistIds = currentInfo?.artists?.map { it.id }.orEmpty()

@@ -1,9 +1,22 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="@android:color/white"
-        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8zM10,8.2v7.6l6,-3.8 -6,-3.8z" />
+    android:viewportWidth="68"
+    android:viewportHeight="68">
+    <group
+        android:translateX="-20"
+        android:translateY="-18">
+        <!-- Left crescent -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M68,29 C62,24 52,23 43,26 C29,31 22,45 25,59 C28,69 36,74 47,73 C52,72 57,69 61,65 C57,68 50,69 45,67 C37,64 33,56 36,47 C38,38 46,31 55,29 C60,28 64,28 68,29 Z" />
+        <!-- Top inner crescent -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M39,47 C42,38 49,31 59,30 C63,30 66,31 69,34 L65,38 C63,36 59,36 55,36 C49,37 43,41 39,47 Z" />
+        <!-- Flowing lightning bolt + bottom crescent -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M84,23 L52,57 L63,57 C62,61 61,66 57,70 C51,77 42,78 34,73 C42,80 56,83 68,76 C76,71 80,62 78,53 C78,51 77,50 77,50 L83,44 L71,44 Z" />
+    </group>
 </vector>

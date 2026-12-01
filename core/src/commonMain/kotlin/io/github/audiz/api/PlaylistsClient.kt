@@ -385,53 +385,29 @@ class PlaylistsClient(
     }
 
     /**
+     * 💿 Получение полной информации об альбоме и его треках по дискам (volumes)
+     * GET https://api.music.yandex.ru/albums/{albumId}/with-tracks
+     */
+    suspend fun getAlbumDetailsWithTracks(albumId: Long): AlbumDetailsWithTracks {
+        val response = getWithHostFallback("/albums/$albumId/with-tracks")
+            ?: throw IllegalStateException("Не удалось загрузить альбом (ошибка сети)")
+        if (response.status == HttpStatusCode.Unauthorized) {
+            throw IllegalStateException("Требуется авторизация. Пожалуйста, укажите OAuth токен в настройках приложения.")
+        }
+        if (response.status.value !in 200..299) {
+            throw IllegalStateException("Ошибка загрузки альбома (HTTP ${response.status.value})")
+        }
+        val rawText = response.bodyAsText()
+        return parseAlbumDetailsWithTracks(rawText, albumId, playlistJson)
+    }
+
+    /**
      * 💿 Получение треков альбома
      * GET https://api.music.yandex.ru/albums/{albumId}/with-tracks
      */
     suspend fun getAlbumWithTracks(albumId: Long): Pair<List<String>, List<FullTrackInfo>> {
-        val url = "https://api.music.yandex.ru/albums/$albumId/with-tracks"
-        val rawText: String = client.get(url) {
-            applyAuthHeaders()
-        }.bodyAsText()
-
-        val root = playlistJson.parseToJsonElement(rawText).jsonObject
-        val albumObj = root["result"]?.jsonObject ?: root
-        val volumesArray = albumObj["volumes"]?.jsonArray
-        val directTracksArray = albumObj["tracks"]?.jsonArray
-        val allTrackElements = mutableListOf<JsonObject>()
-
-        if (volumesArray != null) {
-            for (v in volumesArray) {
-                (v as? JsonArray)?.forEach { elem ->
-                    (elem as? JsonObject)?.let { allTrackElements.add(it) }
-                }
-            }
-        } else if (directTracksArray != null) {
-            for (elem in directTracksArray) {
-                (elem as? JsonObject)?.let { allTrackElements.add(it) }
-            }
-        }
-
-        val allIds = mutableListOf<String>()
-        val richTracks = mutableListOf<FullTrackInfo>()
-
-        for (obj in allTrackElements) {
-            val trackObj = obj["track"] as? JsonObject ?: obj
-            val id = trackObj["id"]?.jsonPrimitive?.content ?: obj["id"]?.jsonPrimitive?.content
-            if (!id.isNullOrBlank()) {
-                allIds.add(id)
-            }
-            try {
-                val fullTrack = playlistJson.decodeFromJsonElement(FullTrackInfo.serializer(), trackObj)
-                val effectiveId = if (fullTrack.id.isNotBlank()) fullTrack.id else (id ?: "")
-                if (effectiveId.isNotBlank()) {
-                    richTracks.add(if (fullTrack.id.isBlank()) fullTrack.copy(id = effectiveId) else fullTrack)
-                }
-            } catch (e: Exception) {
-                println("PlaylistsClient: Не удалось распарсить трек альбома: ${e.message}")
-            }
-        }
-        return Pair(allIds, richTracks)
+        val details = getAlbumDetailsWithTracks(albumId)
+        return Pair(details.allIds, details.flatTracks)
     }
 
     /**
@@ -874,3 +850,102 @@ class PlaylistsClient(
         return trackIds
     }
 }
+
+fun parseAlbumDetailsWithTracks(
+    rawText: String,
+    fallbackAlbumId: Long = 0L,
+    json: Json = Json { ignoreUnknownKeys = true }
+): AlbumDetailsWithTracks {
+    val root = json.parseToJsonElement(rawText).jsonObject
+    val albumObj = root["result"]?.jsonObject ?: root
+
+    val albumId = albumObj["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: fallbackAlbumId
+    val albumTitle = albumObj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: ""
+    val albumYear = albumObj["year"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+        ?: albumObj["releaseDate"]?.jsonPrimitive?.contentOrNull?.take(4)?.toIntOrNull()
+    val albumGenre = albumObj["genre"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    val albumCoverUri = albumObj["coverUri"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        ?: (albumObj["cover"] as? JsonObject)?.get("uri")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        ?: albumObj["ogImage"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    val albumArtists = (albumObj["artists"] as? JsonArray)?.mapNotNull { elem ->
+        val aObj = elem as? JsonObject ?: return@mapNotNull null
+        try {
+            json.decodeFromJsonElement(FullArtistInfo.serializer(), aObj)
+        } catch (_: Throwable) {
+            val name = aObj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            FullArtistInfo(
+                id = aObj["id"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
+                name = name
+            )
+        }
+    } ?: emptyList()
+
+    val volumesArray = albumObj["volumes"] as? JsonArray
+    val directTracksArray = albumObj["tracks"] as? JsonArray
+    val allIds = mutableListOf<String>()
+    val volumes = mutableListOf<List<FullTrackInfo>>()
+
+    fun parseTrackArray(arr: JsonArray): List<FullTrackInfo> {
+        val list = mutableListOf<FullTrackInfo>()
+        for (elem in arr) {
+            val obj = elem as? JsonObject ?: continue
+            val trackObj = obj["track"] as? JsonObject ?: obj
+            val rawId = trackObj["id"]?.jsonPrimitive?.contentOrNull
+                ?: obj["id"]?.jsonPrimitive?.contentOrNull
+            if (!rawId.isNullOrBlank()) {
+                allIds.add(rawId)
+            }
+            try {
+                val decoded = json.decodeFromJsonElement(FullTrackInfo.serializer(), trackObj)
+                val effectiveId = decoded.id.ifBlank { rawId ?: "" }
+                if (effectiveId.isNotBlank()) {
+                    val effectiveCover = decoded.effectiveCoverUri ?: albumCoverUri
+                    val normalized = decoded.copy(
+                        id = effectiveId,
+                        coverUri = decoded.coverUri ?: effectiveCover
+                    )
+                    list.add(normalized)
+                }
+            } catch (e: Exception) {
+                println("PlaylistsClient: Не удалось распарсить трек альбома: ${e.message}")
+            }
+        }
+        return list
+    }
+
+    if (volumesArray != null) {
+        for (v in volumesArray) {
+            val discArr = v as? JsonArray ?: continue
+            val parsedDisc = parseTrackArray(discArr)
+            if (parsedDisc.isNotEmpty()) {
+                volumes.add(parsedDisc)
+            }
+        }
+    } else if (directTracksArray != null) {
+        val parsedDisc = parseTrackArray(directTracksArray)
+        if (parsedDisc.isNotEmpty()) {
+            volumes.add(parsedDisc)
+        }
+    }
+
+    val trackCount = albumObj["trackCount"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+        ?: volumes.sumOf { it.size }
+
+    val albumInfo = FullAlbumInfo(
+        id = albumId,
+        title = albumTitle,
+        year = albumYear,
+        trackCount = trackCount,
+        genre = albumGenre,
+        coverUri = albumCoverUri
+    )
+
+    return AlbumDetailsWithTracks(
+        album = albumInfo,
+        artists = albumArtists,
+        volumes = volumes,
+        allIds = allIds
+    )
+}
+

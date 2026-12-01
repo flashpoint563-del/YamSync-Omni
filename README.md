@@ -29,7 +29,11 @@
 
 ---
 
-### 📜 Что нового в YamSync Omni
+### 📜 Что нового в YamSync Omni (v1.1.2)
+- **🎨 Bento-главная и оптический Liquid Glass:** обновлённая Bento-композиция «Главной» («Моя Волна», быстрые карточки «Мне нравится» со счётчиком, «Скачанное», «Медиатека», «История», «YamSync») и исправление угловых артефактов преломления в светлой теме.
+- **💿 Альбомы и профиль исполнителя:** единая кнопка трека/исполнителя в плеере открывает нумерованный треклист альбома с подсветкой играющего трека и пиллами выбора артистов, а профиль исполнителя включает «Моя волна по исполнителю», популярные треки и дискографию с фильтрами («Альбомы» / «Синглы»).
+- **⬇️ Пакетное скачивание:** кнопки «Скачать альбом» внутри альбомов и «Скачать всё» внутри плейлиста «Мне нравится» с индикацией прогресса.
+- **🏷️ Ребрендинг в Omni:** новые иконки и названия на Android, Desktop и iOS, а также автопроверка обновлений из репозитория `YamSync-Omni`.
 - **🚗 Поддержка Android Auto (`MediaLibraryService`):** разделы «Моя Волна», «Медиатека», «Скачанное», «Мне нравится», «Плейлисты», «История», «Очередь», голосовой поиск, выдача обложек через `AutoArtworkContentProvider` и пользовательские кнопки лайка/дизлайка/офлайна/перемешивания прямо на экране автомобиля.
 - **💎 Дизайн Liquid Glass & Predictive Back:** опциональный стиль «жидкого стекла» на базе Haze с живым AGSL-шейдерным фоном в доминантных цветах обложки (на Android 13+), акцентной окантовкой элементов управления, зелёным индикатором скачанных треков и плавным предиктивным выездом экрана при жесте «Назад».
 - **🎤 Синхронизированные тексты песен (Lyrics):** встроенный караоке-плеер с автопрокруткой и перемоткой по строкам (источники: локальные `.lrc`, Яндекс Музыка, LRCLIB).
@@ -42,9 +46,9 @@
 - **✨ Анимации и жесты:** плавная анимация смены названий треков, оптимизированное вытягивание и скрытие полноэкранного плеера без лагов и свайпы обложек для перехода между треками.
 
 #### 🛠️ Исправления
+- Исправлено отображение списков треков в плейлистах («Мне нравится», локальные папки) и популярных треках исполнителей (`SnapshotStateList`), а также стабильность переключения треков в «Моей Волне».
 - Исправлены подключение Android Auto (`binder=null` при проверке системной внутренней связки Media3) и лавинообразные перезагрузки списка треков при фоновой проверке AI-меток.
-- Исправлено вшивание обложек при потоковом сохранении (`LocalStreamProxy` / `FLAC-in-MP4`).
-- Исправлены обновление фактического битрейта (включая `FLAC` в MP4-контейнере), вшивание тегов по реальной сигнатуре файла и загрузка обложек CDN Яндекс Музыки.
+- Исправлены вшивание обложек при потоковом сохранении (`LocalStreamProxy` / `FLAC-in-MP4`), обновление фактического битрейта и загрузка обложек CDN Яндекс Музыки.
 - Устранены ошибки навигации, очереди и восстановления сессии.
 
 Полный список изменений и историю всех версий смотрите в документе **[CHANGELOG.md](CHANGELOG.md)**.
@@ -58,31 +62,39 @@
 <p align="center">
   <table align="center">
     <tr align="center" valign="top">
-      <td align="center" width="33%">
-        <img src="docs/screenshots/main_screen.jpg" width="230" alt="Главная и Моя Волна"><br>
-        <sub><b>🌊 Главная и Моя Волна</b></sub>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/main_screen.jpg" width="195" alt="Главная и Моя Волна (Bento)"><br>
+        <sub><b>🌊 Главная (Bento)</b></sub>
       </td>
-      <td align="center" width="33%">
-        <img src="docs/screenshots/player.jpg" width="230" alt="Плеер Liquid Glass"><br>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/player.jpg" width="195" alt="Плеер Liquid Glass"><br>
         <sub><b>💎 Плеер Liquid Glass</b></sub>
       </td>
-      <td align="center" width="33%">
-        <img src="docs/screenshots/lyrics.jpg" width="230" alt="Синхронизированный текст"><br>
-        <sub><b>🎤 Синхронизированный текст</b></sub>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/lyrics.jpg" width="195" alt="Синхронизированный текст"><br>
+        <sub><b>🎤 Тексты песен</b></sub>
+      </td>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/album_screen.jpg" width="195" alt="Экран альбома и треклист"><br>
+        <sub><b>💿 Альбом и треклист</b></sub>
       </td>
     </tr>
     <tr align="center" valign="top">
-      <td align="center" width="33%">
-        <img src="docs/screenshots/tracks_list.jpg" width="230" alt="Плейлисты и ИИ-метки Slopless"><br>
-        <sub><b>📜 Плейлисты и ИИ-метки</b></sub>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/artist_profile.jpg" width="195" alt="Профиль исполнителя и дискография"><br>
+        <sub><b>👤 Профиль исполнителя</b></sub>
       </td>
-      <td align="center" width="33%">
-        <img src="docs/screenshots/viper_dsp.jpg" width="230" alt="ViPER DSP и Peak Limiter"><br>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/tracks_list.jpg" width="195" alt="Плейлисты, пакетная загрузка и ИИ-метки"><br>
+        <sub><b>📜 Мне нравится и ИИ-метки</b></sub>
+      </td>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/viper_dsp.jpg" width="195" alt="ViPER DSP и Peak Limiter"><br>
         <sub><b>🎛️ ViPER DSP и Limiter</b></sub>
       </td>
-      <td align="center" width="33%">
-        <img src="docs/screenshots/settings.jpg" width="230" alt="Настройки и темы"><br>
-        <sub><b>⚙️ Настройки и оформление</b></sub>
+      <td align="center" width="25%">
+        <img src="docs/screenshots/settings.jpg" width="195" alt="Настройки и темы"><br>
+        <sub><b>⚙️ Настройки и темы</b></sub>
       </td>
     </tr>
   </table>

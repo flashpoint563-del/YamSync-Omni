@@ -28,7 +28,7 @@ import io.github.audiz.player.PlaybackQueueManager
 import io.github.audiz.player.PlayerUiState
 import io.github.audiz.player.RepeatMode3
 import io.github.audiz.player.resolvePlayerAlbum
-import io.github.audiz.player.resolvePlayerArtist
+import io.github.audiz.player.resolvePlayerArtists
 import io.github.audiz.playlist.PlaylistManager
 import io.github.audiz.playlist.PlaylistDownloadProgress
 import io.github.audiz.settings.SettingsManager
@@ -57,6 +57,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -81,12 +82,18 @@ class SearchViewModel(
     private val releaseOnCleared: Boolean = true
 ) : ViewModel() {
 
+    private val scope: CoroutineScope = if (releaseOnCleared) {
+        viewModelScope
+    } else {
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    }
+
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         AppLogger.e("SearchViewModel", "❌ Uncaught coroutine exception: ${throwable.message}")
     }
 
     private fun launchSafe(block: suspend CoroutineScope.() -> Unit): Job {
-        return viewModelScope.launch(Dispatchers.Main.immediate + coroutineExceptionHandler) {
+        return scope.launch(Dispatchers.Main.immediate + coroutineExceptionHandler) {
             try {
                 block()
             } catch (t: Throwable) {
@@ -721,14 +728,14 @@ class SearchViewModel(
 
     // 🤖 МЕНЕДЖЕР МАРКИРОВКИ ИИ-КОНТЕНТА (Slopless):
     val aiLabelingManager: io.github.audiz.ai.AiLabelingManager = io.github.audiz.ai.AiLabelingManager(
-        scope = viewModelScope,
+        scope = scope,
         sloplessClient = repository.sloplessClient,
         initialEnabled = settingsManager.showAiLabels
     )
 
     // 🌊 МЕНЕДЖЕР МОЕЙ ВОЛНЫ:
     val waveManager = WaveManager(
-        scope = viewModelScope,
+        scope = scope,
         repository = repository,
         getAccessToken = { settingsManager.currentAccessToken },
         onTrackLiked = { trackId -> playlistManager.likedTrackIds.add(trackId.removePrefix("local:").substringBefore(":")) },
@@ -750,7 +757,7 @@ class SearchViewModel(
 
     // 💾 МЕНЕДЖЕР СКАЧИВАНИЯ И ФАЙЛОВ:
     val downloadManager = DownloadManager(
-        scope = viewModelScope,
+        scope = scope,
         repository = repository,
         localTrackResolver = localTrackResolver,
         getSelectedQuality = { settingsManager.selectedQuality },
@@ -865,11 +872,11 @@ class SearchViewModel(
     )
 
     // 💾 МЕНЕДЖЕР СЕССИИ ВОСПРОИЗВЕДЕНИЯ (Восстановление плейлиста или Волны при рестарте)
-    val playbackSessionManager = PlaybackSessionManager(viewModelScope)
+    val playbackSessionManager = PlaybackSessionManager(scope)
 
     // 🎵 АУДИОПЛЕЕР (Делегирован в PlaybackManager):
     val playbackManager: PlaybackManager = PlaybackManager(
-        scope = viewModelScope,
+        scope = scope,
         repository = repository,
         localTrackResolver = localTrackResolver,
         queueSource = object : PlaybackQueueSource {
@@ -916,7 +923,7 @@ class SearchViewModel(
 
     // 📂 МЕНЕДЖЕР ПЛЕЙЛИСТОВ:
     val playlistManager: PlaylistManager = PlaylistManager(
-        scope = viewModelScope,
+        scope = scope,
         repository = repository,
         getMusicStoragePath = { settingsManager.musicStoragePath },
         getAccessToken = { settingsManager.currentAccessToken },
@@ -934,7 +941,7 @@ class SearchViewModel(
     private fun createTrackListCoordinator(): TrackListCoordinator {
         lateinit var coordinator: TrackListCoordinator
         coordinator = TrackListCoordinator(
-            scope = viewModelScope,
+            scope = scope,
             repository = repository,
             playbackManager = playbackManager,
             playbackSessionManager = playbackSessionManager,
@@ -975,8 +982,8 @@ class SearchViewModel(
         private set
     private var queueScrollRequestId = 0L
 
-    fun requestScrollToTrack(trackId: String) {
-        queueScrollRequest = TrackListScrollRequest(++queueScrollRequestId, trackId)
+    fun requestScrollToTrack(trackId: String, fallbackTitle: String? = null) {
+        queueScrollRequest = TrackListScrollRequest(++queueScrollRequestId, trackId, fallbackTitle)
     }
 
     private fun requestScrollToPlayingTrack() {
@@ -1025,7 +1032,7 @@ class SearchViewModel(
 
     // ⚡ МЕНЕДЖЕР P2P СИНХРОНИЗАЦИИ YAMSYNC:
     val yamSyncManager: io.github.audiz.sync.YamSyncManager = io.github.audiz.sync.YamSyncManager(
-        scope = viewModelScope,
+        scope = scope,
         getMusicStoragePath = { settingsManager.musicStoragePath },
         onPlaylistsUpdated = { playlistManager.loadLocalPlaylistsFromDisk() }
     ).apply {
@@ -1146,7 +1153,7 @@ class SearchViewModel(
             ?: info?.realId?.takeIf { isLocalTrackId(info.id) }
             ?: targetTrackId?.takeIf { isLocalTrackId(it) }?.removePrefix("local:")
 
-        lyricsFetchJob = viewModelScope.launch {
+        lyricsFetchJob = scope.launch {
             try {
                 val result = withContext(DispatcherIO) {
                     val sidecarLrc = localPath
@@ -1313,7 +1320,7 @@ class SearchViewModel(
             loadPersonalPlaylists()
             loadUserPlaylists()
         }
-        viewModelScope.launch {
+        scope.launch {
             launch(DispatcherIO) {
                 localTrackResolver.warmUp()
                 val storagePath = settingsManager.musicStoragePath.trim()
@@ -1324,7 +1331,7 @@ class SearchViewModel(
             playbackManager.restoreUpNextQueue()
             restoreLastPlaybackSession()
         }
-        viewModelScope.launch {
+        scope.launch {
             snapshotFlow {
                 if (!isLyricsVisible) null else buildCurrentLyricsKey()
             }
@@ -1479,13 +1486,17 @@ class SearchViewModel(
 
     var highlightedTrackId by mutableStateOf<String?>(null)
         private set
+    var highlightedTrackTitle by mutableStateOf<String?>(null)
+        private set
 
-    fun highlightTrack(trackId: String) {
+    fun highlightTrack(trackId: String, fallbackTitle: String? = null) {
         highlightedTrackId = trackId
-        viewModelScope.launch {
+        highlightedTrackTitle = fallbackTitle
+        scope.launch {
             delay(4000)
             if (highlightedTrackId == trackId) {
                 highlightedTrackId = null
+                highlightedTrackTitle = null
             }
         }
     }
@@ -1580,7 +1591,7 @@ class SearchViewModel(
                 openLocalTrackInDownloadedList(it)
             } ?: performSearch()
             SearchSuggestionType.ARTIST -> suggestion.artist?.let {
-                loadArtistTracks(it.id, it.name)
+                loadArtistProfile(it.id, it.name)
             } ?: performSearch()
             SearchSuggestionType.TRACK,
             SearchSuggestionType.QUERY -> performSearch()
@@ -1744,7 +1755,37 @@ class SearchViewModel(
         }
     }
 
-    fun loadArtistTracks(
+    fun loadArtistProfile(
+        artistId: String,
+        artistName: String? = null,
+        addToBackStack: Boolean = false
+    ) {
+        queueScrollRequest = null
+        val origin = tracksListOrigin
+        if (!addToBackStack) {
+            closeAllTrackListPreviews()
+        }
+        val coordinator = createTrackListCoordinator().apply { isBrowsingPreview = true }
+        val session = LastPlaybackSession(
+            type = LastPlaybackType.ARTIST_PROFILE,
+            artistId = artistId,
+            artistName = artistName,
+            title = artistName?.takeIf { it.isNotBlank() } ?: "Исполнитель"
+        )
+        if (addToBackStack) {
+            trackListNavigation.push(coordinator, session)
+        } else {
+            trackListNavigation.browse(coordinator, session)
+        }
+        coordinator.loadArtistProfile(artistId, artistName)
+        coordinator.tracksListOrigin = if (addToBackStack) {
+            if (origin == TracksListOrigin.SEARCH && searchResult != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME
+        } else {
+            if (searchResult != null) TracksListOrigin.SEARCH else origin
+        }
+    }
+
+    fun loadArtistPopularTracks(
         artistId: String,
         artistName: String? = null,
         restoreTrackId: String? = null,
@@ -1753,7 +1794,7 @@ class SearchViewModel(
         queueScrollRequest = null
         val origin = tracksListOrigin
         if (restoreTrackId != null) {
-            playbackListForNavigation().loadArtistTracks(artistId, artistName, restoreTrackId)
+            playbackListForNavigation().loadArtistPopularTracks(artistId, artistName, restoreTrackId)
             return
         }
         if (!addToBackStack) {
@@ -1764,19 +1805,32 @@ class SearchViewModel(
             type = LastPlaybackType.ARTIST,
             artistId = artistId,
             artistName = artistName,
-            title = if (!artistName.isNullOrBlank()) "Треки: $artistName" else "Треки исполнителя"
+            title = if (!artistName.isNullOrBlank()) "Популярные: $artistName" else "Популярные треки"
         )
         if (addToBackStack) {
             trackListNavigation.push(coordinator, session)
         } else {
             trackListNavigation.browse(coordinator, session)
         }
-        coordinator.loadArtistTracks(artistId, artistName, recordPlaybackSession = false)
+        coordinator.loadArtistPopularTracks(artistId, artistName, recordPlaybackSession = false)
         coordinator.tracksListOrigin = if (addToBackStack) {
             if (origin == TracksListOrigin.SEARCH && searchResult != null) TracksListOrigin.SEARCH else TracksListOrigin.HOME
         } else {
             if (searchResult != null) TracksListOrigin.SEARCH else origin
         }
+    }
+
+    fun loadArtistTracks(
+        artistId: String,
+        artistName: String? = null,
+        restoreTrackId: String? = null,
+        addToBackStack: Boolean = false
+    ) {
+        if (restoreTrackId != null) {
+            playbackListForNavigation().loadArtistPopularTracks(artistId, artistName, restoreTrackId)
+            return
+        }
+        loadArtistProfile(artistId, artistName, addToBackStack = addToBackStack)
     }
 
     fun playTrackFromDisplayedList(trackId: String, trackTitle: String, artistName: String) {
@@ -1816,6 +1870,34 @@ class SearchViewModel(
         )
     }
 
+    data class ArtistPickerPrompt(
+        val trackTitle: String,
+        val artists: List<FullArtistInfo>,
+        val targetOrigin: TracksListOrigin? = null,
+        val addToBackStack: Boolean = false
+    )
+
+    var pendingArtistPicker by mutableStateOf<ArtistPickerPrompt?>(null)
+        private set
+
+    fun dismissArtistPicker() {
+        pendingArtistPicker = null
+    }
+
+    fun selectArtistFromPicker(artist: FullArtistInfo, onOpened: () -> Unit = {}) {
+        val prompt = pendingArtistPicker ?: return
+        pendingArtistPicker = null
+        loadArtistProfile(
+            artistId = artist.id.toString(),
+            artistName = artist.name,
+            addToBackStack = prompt.addToBackStack
+        )
+        if (prompt.targetOrigin != null) {
+            tracksListOrigin = prompt.targetOrigin
+        }
+        onOpened()
+    }
+
     private var artistLookupJob: Job? = null
     private var albumLookupJob: Job? = null
 
@@ -1842,8 +1924,8 @@ class SearchViewModel(
         artistLookupJob?.cancel()
         artistLookupJob = launchSafe {
             try {
-                val artist = withContext(DispatcherIO) {
-                    resolvePlayerArtist(
+                val artists = withContext(DispatcherIO) {
+                    resolvePlayerArtists(
                         track = track,
                         fallbackName = artistName,
                         getTrackDetails = { repository.getTracksDetails(listOf(it)).result.firstOrNull() },
@@ -1852,18 +1934,28 @@ class SearchViewModel(
                         }
                     )
                 }
-                if (artist == null) {
+                if (artists.isEmpty()) {
                     val label = artistName.ifBlank { track.title }
                     showMessage("Не удалось найти исполнителя «$label»")
                     return@launchSafe
                 }
                 val shouldAddToBackStack = targetOrigin == null && isTracksListVisible
-                val resolvedOrigin = targetOrigin ?: tracksListOrigin
-                loadArtistTracks(artist.id.toString(), artist.name, addToBackStack = shouldAddToBackStack)
-                if (targetOrigin != null) {
-                    tracksListOrigin = resolvedOrigin
+                if (artists.size == 1) {
+                    val artist = artists.first()
+                    val resolvedOrigin = targetOrigin ?: tracksListOrigin
+                    loadArtistProfile(artist.id.toString(), artist.name, addToBackStack = shouldAddToBackStack)
+                    if (targetOrigin != null) {
+                        tracksListOrigin = resolvedOrigin
+                    }
+                    onOpened()
+                } else {
+                    pendingArtistPicker = ArtistPickerPrompt(
+                        trackTitle = track.title,
+                        artists = artists,
+                        targetOrigin = targetOrigin,
+                        addToBackStack = shouldAddToBackStack
+                    )
                 }
-                onOpened()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1894,8 +1986,8 @@ class SearchViewModel(
         albumLookupJob?.cancel()
         albumLookupJob = launchSafe {
             try {
-                val album = withContext(DispatcherIO) {
-                    resolvePlayerAlbum(
+                val (album, artists) = withContext(DispatcherIO) {
+                    val resolvedAlbum = resolvePlayerAlbum(
                         track = track,
                         fallbackAlbumId = fallbackAlbumId,
                         getTrackDetails = { repository.getTracksDetails(listOf(it)).result.firstOrNull() },
@@ -1903,6 +1995,15 @@ class SearchViewModel(
                             repository.searchInstant(query).result?.results.orEmpty()
                         }
                     )
+                    val resolvedArtists = resolvePlayerArtists(
+                        track = track,
+                        fallbackName = track.artists.joinToString { it.name },
+                        getTrackDetails = { repository.getTracksDetails(listOf(it)).result.firstOrNull() },
+                        searchArtists = { name ->
+                            repository.searchInstant(name).result?.results?.mapNotNull { it.artist }.orEmpty()
+                        }
+                    )
+                    resolvedAlbum to resolvedArtists
                 }
                 if (album == null || album.id <= 0L) {
                     showMessage("Не удалось найти альбом для «${track.title}»")
@@ -1910,7 +2011,12 @@ class SearchViewModel(
                 }
                 val shouldAddToBackStack = targetOrigin == null && isTracksListVisible
                 val resolvedOrigin = targetOrigin ?: tracksListOrigin
-                loadAlbumTracks(album.id, album.title, addToBackStack = shouldAddToBackStack)
+                loadAlbumTracks(
+                    albumId = album.id,
+                    albumTitle = album.title,
+                    contextArtists = artists,
+                    addToBackStack = shouldAddToBackStack
+                )
                 if (targetOrigin != null) {
                     tracksListOrigin = resolvedOrigin
                 } else if (shouldAddToBackStack) {
@@ -1922,6 +2028,9 @@ class SearchViewModel(
                 } else if (resolvedOrigin != TracksListOrigin.FOLDER_BROWSER) {
                     tracksListOrigin = if (searchResult != null) TracksListOrigin.SEARCH else resolvedOrigin
                 }
+                val targetTrackId = track.resolvedYandexTrackId() ?: track.id
+                requestScrollToTrack(targetTrackId, fallbackTitle = track.title)
+                highlightTrack(targetTrackId, fallbackTitle = track.title)
                 onOpened()
             } catch (e: CancellationException) {
                 throw e
@@ -1949,13 +2058,14 @@ class SearchViewModel(
     fun loadAlbumTracks(
         albumId: Long,
         albumTitle: String,
+        contextArtists: List<FullArtistInfo> = emptyList(),
         restoreTrackId: String? = null,
         addToBackStack: Boolean = false
     ) = browseOrRestore(
         LastPlaybackSession(type = LastPlaybackType.ALBUM, albumId = albumId, title = albumTitle),
         restoreTrackId,
         addToBackStack = addToBackStack
-    ) { it.loadAlbumTracks(albumId, albumTitle, restoreTrackId) }
+    ) { it.loadAlbumTracks(albumId, albumTitle, contextArtists, restoreTrackId) }
 
     fun loadPlaylistTracks(uid: Long, kind: Long, playlistTitle: String? = null, restoreTrackId: String? = null) = browseOrRestore(
         LastPlaybackSession(type = LastPlaybackType.YANDEX_USER_PLAYLIST, uid = uid, kind = kind, title = playlistTitle), restoreTrackId
@@ -2157,6 +2267,47 @@ class SearchViewModel(
      */
     fun downloadYandexPlaylistToLocal(playlist: PlaylistInfo) {
         playlistManager.downloadYandexPlaylistToLocal(playlist)
+    }
+
+    /**
+     * 💿 Скачать весь текущий альбом напрямую в библиотеку на диске
+     */
+    fun downloadCurrentAlbum() {
+        val details = trackListCoordinator.currentAlbumDetails
+        val loaded = trackListCoordinator.loadedTracks.toList()
+        val allIds = trackListCoordinator.allTrackIds.ifEmpty {
+            details?.allIds.orEmpty()
+        }
+        val albumTitle = details?.album?.title?.takeIf { it.isNotBlank() }
+            ?: currentScreenTitle.removeSuffix(" [Офлайн-кеш]").trim().ifBlank { "Альбом" }
+        val albumId = details?.album?.id?.toString() ?: "album_${albumTitle.hashCode()}"
+        val preloaded = if (loaded.isNotEmpty()) loaded else details?.flatTracks.orEmpty()
+        playlistManager.downloadTracksCollectionToLibrary(
+            collectionId = "album:$albumId",
+            collectionTitle = albumTitle,
+            rawTrackIds = allIds,
+            preloadedTracks = preloaded
+        )
+    }
+
+    /**
+     * ❤️ Скачать весь плейлист «Мне нравится» напрямую в библиотеку на диске
+     */
+    fun downloadLikesPlaylist() {
+        val loaded = trackListCoordinator.loadedTracks.toList()
+        val allIds = trackListCoordinator.allTrackIds
+        playlistManager.downloadTracksCollectionToLibrary(
+            collectionId = "likes",
+            collectionTitle = "Мне нравится",
+            rawTrackIds = allIds,
+            preloadedTracks = loaded,
+            resolveTrackIdsIfEmpty = {
+                withContext(DispatcherIO) {
+                    val uuid = repository.getLikesPlaylistUuid()
+                    repository.getPlaylistWithTracksByUuid(uuid).first
+                }
+            }
+        )
     }
 
     /**

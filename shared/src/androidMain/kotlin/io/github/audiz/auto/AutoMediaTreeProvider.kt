@@ -148,7 +148,7 @@ class AutoMediaTreeProvider(
             .setMediaId(ROOT_ID)
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle("YamSync")
+                    .setTitle("Omni")
                     .setIsBrowsable(true)
                     .setIsPlayable(false)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
@@ -346,7 +346,7 @@ class AutoMediaTreeProvider(
                     buildCategoryItem(
                         id = PLAY_WAVE_DEFAULT,
                         title = "Моя Волна",
-                        subtitle = "YamSync",
+                        subtitle = "Omni",
                         iconName = "ic_auto_wave",
                         isBrowsable = false,
                         isPlayable = true,
@@ -539,7 +539,7 @@ class AutoMediaTreeProvider(
                                 ?: vm.userPlaylists.firstOrNull { it.playlistUuid == uuid }?.title
                                 ?: "Подборка"
                         }
-                        else -> "YamSync"
+                        else -> "Omni"
                     }
                     val isOffline = ctxKey == "offline"
                     val session = when {
@@ -584,7 +584,7 @@ class AutoMediaTreeProvider(
                 .setMediaId(ROOT_ID)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle("YamSync")
+                        .setTitle("Omni")
                         .setIsBrowsable(true)
                         .setIsPlayable(false)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)

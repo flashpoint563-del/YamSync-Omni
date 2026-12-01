@@ -2,7 +2,7 @@ package io.github.audiz.support
 
 import kotlinx.serialization.Serializable
 
-const val PROJECT_GITHUB_URL = "https://github.com/yamsync/YamSync"
+const val PROJECT_GITHUB_URL = "https://github.com/flashpoint563-del/YamSync-Omni"
 
 @Serializable
 internal data class StarPromptState(

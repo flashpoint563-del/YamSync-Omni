@@ -175,7 +175,7 @@ actual class SystemMediaControls {
             if (!sameTrack) currentPositionMs = 0L
             dict[MPMediaItemPropertyTitle] = title
             dict[MPMediaItemPropertyArtist] = artist
-            dict[MPMediaItemPropertyAlbumTitle] = album.ifBlank { "YamSync" }
+            dict[MPMediaItemPropertyAlbumTitle] = album.ifBlank { "Omni" }
             dict[MPMediaItemPropertyPlaybackDuration] = NSNumber(double = durationMs / 1000.0)
             dict[MPNowPlayingInfoPropertyElapsedPlaybackTime] = NSNumber(double = currentPositionMs / 1000.0)
             dict[MPNowPlayingInfoPropertyPlaybackRate] = NSNumber(double = currentPlaybackRate)
