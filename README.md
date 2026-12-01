@@ -63,37 +63,37 @@
   <table align="center">
     <tr align="center" valign="top">
       <td align="center" width="25%">
-        <img src="docs/screenshots/main_screen.jpg" width="195" alt="Главная и Моя Волна (Bento)"><br>
+        <img src="docs/screenshots/main_screen.jpg?v=1.1.2" width="195" alt="Главная и Моя Волна (Bento)"><br>
         <sub><b>🌊 Главная (Bento)</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/player.jpg" width="195" alt="Плеер Liquid Glass"><br>
+        <img src="docs/screenshots/player.jpg?v=1.1.2" width="195" alt="Плеер Liquid Glass"><br>
         <sub><b>💎 Плеер Liquid Glass</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/lyrics.jpg" width="195" alt="Синхронизированный текст"><br>
+        <img src="docs/screenshots/lyrics.jpg?v=1.1.2" width="195" alt="Синхронизированный текст"><br>
         <sub><b>🎤 Тексты песен</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/album_screen.jpg" width="195" alt="Экран альбома и треклист"><br>
+        <img src="docs/screenshots/album_screen.jpg?v=1.1.2" width="195" alt="Экран альбома и треклист"><br>
         <sub><b>💿 Альбом и треклист</b></sub>
       </td>
     </tr>
     <tr align="center" valign="top">
       <td align="center" width="25%">
-        <img src="docs/screenshots/artist_profile.jpg" width="195" alt="Профиль исполнителя и дискография"><br>
+        <img src="docs/screenshots/artist_profile.jpg?v=1.1.2" width="195" alt="Профиль исполнителя и дискография"><br>
         <sub><b>👤 Профиль исполнителя</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/tracks_list.jpg" width="195" alt="Плейлисты, пакетная загрузка и ИИ-метки"><br>
+        <img src="docs/screenshots/tracks_list.jpg?v=1.1.2" width="195" alt="Плейлисты, пакетная загрузка и ИИ-метки"><br>
         <sub><b>📜 Мне нравится и ИИ-метки</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/viper_dsp.jpg" width="195" alt="ViPER DSP и Peak Limiter"><br>
+        <img src="docs/screenshots/viper_dsp.jpg?v=1.1.2" width="195" alt="ViPER DSP и Peak Limiter"><br>
         <sub><b>🎛️ ViPER DSP и Limiter</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/settings.jpg" width="195" alt="Настройки и темы"><br>
+        <img src="docs/screenshots/settings.jpg?v=1.1.2" width="195" alt="Настройки и темы"><br>
         <sub><b>⚙️ Настройки и темы</b></sub>
       </td>
     </tr>
@@ -118,7 +118,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop.png" width="680" alt="YamSync Omni Desktop"><br>
+  <img src="docs/screenshots/desktop.png?v=1.1.2" width="680" alt="YamSync Omni Desktop"><br>
   <sub><b>🖥️ Десктоп-приложение (Windows / Linux / macOS)</b></sub>
 </p>
 
