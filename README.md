@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="YamSync Omni Logo" style="border-radius: 28px;">
+  <img src="docs/icon.png?v=2" width="128" height="128" alt="YamSync Omni Logo" style="border-radius: 28px;">
 </p>
 
 <h1 align="center">YamSync Omni</h1>
