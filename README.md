@@ -1,33 +1,8 @@
 <p align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="YamSync Logo" style="border-radius: 28px;">
+  <img src="docs/icon.png" width="128" height="128" alt="YamSync Omni Logo" style="border-radius: 28px;">
 </p>
 
----
-
-### 📜 Что нового?
-- **🚗 Поддержка Android Auto:** интеграция с Media3 `MediaLibraryService` — разделы «Моя Волна», «Медиатека», «Скачанное», «Мне нравится», «Плейлисты», «История», «Очередь», голосовой поиск и пользовательские кнопки лайка/дизлайка/офлайна/перемешивания прямо на экране автомобиля.
-- **💎 Дизайн Liquid Glass & Predictive Back:** опциональный стиль «жидкого стекла» на базе Haze с живым AGSL-шейдерным фоном в доминантных цветах обложки (на Android 13+), акцентной окантовкой элементов управления, зелёным индикатором скачанных треков и плавным предиктивным выездом экрана при жесте «Назад».
-- **🎤 Синхронизированные тексты песен (Lyrics):** встроенный караоке-плеер с автопрокруткой и перемоткой по строкам (источники: локальные `.lrc`, Яндекс Музыка, LRCLIB).
-- **⏱️ Таймер сна (Sleep Timer):** 3-витковый спиральный селектор (1–180 мин) и режим завершения после текущего трека.
-- **🤖 Маркировка ИИ-контента (Slopless):** автоматическое определение и отображение бейджей `ИИ` у треков и исполнителей (включая `[ИИ]` в Android Auto) с переключателем в настройках.
-- **🎛️ [ViPER Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/BassExciterDsp.h) & [Dynamic Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/DynamicBassDsp.h):** психоакустическая обработка низких частот (Bass Exciter) и динамический бас.
-- **🛡️ Peak Limiter:** встроенный лимитер и софт-клиппер для защиты динамиков от искажений и перегруза.
-- **🚀 Media3 ExoPlayer на Android:** полный переход с `MediaPlayer` на ExoPlayer с нативной поддержкой DSP и плавным кроссфейдом.
-- **🎧 Формат, обложки `1000×1000` и база `v1.0.12`:** отображение реального аудиоформата и битрейта (`FLAC`, `M4A`, `MP3`), обложки высокого разрешения `1000×1000`, постоянная очередь «Далее» (`Up Next`), мгновенные подсказки поиска (включая локальные треки и папки) и диагностика YamSync P2P.
-- **✨ Анимации и жесты:** плавная анимация смены названий треков, оптимизированное безлаговое вытягивание и скрытие полноэкранного плеера и свайпы обложек для перехода между треками.
-
-#### 🛠️ Исправления
-- Стабилизирована работа фонового сервиса `MediaPlaybackService` (Media3 `MediaLibraryService`), устранён кастомный виджет уведомления и исправлены вылеты Android-приложения в фоне и при удалении треков с диска.
-- Исправлены положение заголовка «Главная» под строкой поиска (при баннерах ошибок и обновлений), вшивание обложек при потоковом сохранении (`LocalStreamProxy` / `FLAC-in-MP4`) и артефакты углов при вытягивании стеклянного мини-плеера.
-- Открывается раздел **«Скачанное»** даже при отсутствии загруженных треков (отображается пустой экран вместо ошибки).
-- Исправлены обновление фактического битрейта (включая `FLAC` в MP4-контейнере), вшивание тегов по реальной сигнатуре файла и загрузка обложек CDN Яндекс Музыки.
-- Устранены подвисания интерфейса на Desktop при смене треков, а также ошибки навигации, очереди и восстановления сессии.
-
-Полный список изменений и историю всех версий смотрите в документе **[CHANGELOG.md](CHANGELOG.md)**.
-
----
-
-<h1 align="center">YamSync</h1>
+<h1 align="center">YamSync Omni</h1>
 
 <p align="center">
   <b>Автономный кроссплатформенный аудиоплеер, менеджер локальной медиатеки и загрузчик для Яндекс Музыки (Offline-First)</b><br>
@@ -40,68 +15,125 @@
   <img src="https://img.shields.io/badge/Platforms-Desktop_%7C_iOS_%7C_Android_%7C_Auto-2ea44f" alt="Platforms">
   <img src="https://img.shields.io/badge/Storage-Offline--First_%7C_Local_Playlists-blue" alt="Offline-First">
   <img src="https://img.shields.io/badge/Sync-YamSync_P2P_%7C_Local_Wi--Fi-success" alt="P2P Sync">
-  <img src="https://img.shields.io/badge/Audio-10--Band_EQ_%7C_DSP-orange" alt="Audio Features">  <a href="https://t.me/+5PT1eAkb7CxjYzNi">
-    <img src="https://img.shields.io/badge/Telegram-Чат_сообщества-2CA5E0?logo=telegram&logoColor=white" alt="Telegram Chat">
-  </a>
+  <img src="https://img.shields.io/badge/Audio-10--Band_EQ_%7C_DSP-orange" alt="Audio Features">
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL v3">
   </a>
 </p>
 
+> [!NOTE]
+> **О происхождении и развитии форка:**
+> **YamSync Omni** является самостоятельным ответвлением (форком) оригинального проекта **[YamSync](https://github.com/audiz/YamSync)** (автор — [@audiz](https://github.com/audiz)). Последняя синхронизация с кодовой базой upstream-репозитория была выполнена на уровне версии **1.0.12**. Вследствие масштабных архитектурных доработок (миграция Android-плеера на Media3 ExoPlayer, интеграция с Android Auto, дизайн-система Liquid Glass, DSP-процессор ViPER, синхронизированные тексты песен и др.) дальнейшее развитие проектов продолжается независимо.
+>
+> Выражаю искреннюю благодарность автору оригинального **[YamSync](https://github.com/audiz/YamSync)** за проделанную работу, продуманную архитектуру Offline-First и прочную основу, сделавшую создание этого форка возможным.
+
+---
+
+### 📜 Что нового в YamSync Omni
+- **🚗 Поддержка Android Auto (`MediaLibraryService`):** разделы «Моя Волна», «Медиатека», «Скачанное», «Мне нравится», «Плейлисты», «История», «Очередь», голосовой поиск, выдача обложек через `AutoArtworkContentProvider` и пользовательские кнопки лайка/дизлайка/офлайна/перемешивания прямо на экране автомобиля.
+- **💎 Дизайн Liquid Glass & Predictive Back:** опциональный стиль «жидкого стекла» на базе Haze с живым AGSL-шейдерным фоном в доминантных цветах обложки (на Android 13+), акцентной окантовкой элементов управления, зелёным индикатором скачанных треков и плавным предиктивным выездом экрана при жесте «Назад».
+- **🎤 Синхронизированные тексты песен (Lyrics):** встроенный караоке-плеер с автопрокруткой и перемоткой по строкам (источники: локальные `.lrc`, Яндекс Музыка, LRCLIB).
+- **⏱️ Таймер сна (Sleep Timer):** 3-витковый спиральный селектор (1–180 мин) и режим завершения после текущего трека.
+- **🤖 Маркировка ИИ-контента ([Slopless](https://slopless.art)):** автоматическое определение и отображение бейджей `ИИ` у треков и исполнителей (включая `[ИИ]` в Android Auto) с переключателем в настройках.
+- **🎛️ [ViPER Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/BassExciterDsp.h) & [Dynamic Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/DynamicBassDsp.h):** психоакустическая обработка низких частот (Bass Exciter) и динамический бас на чистом Kotlin Multiplatform.
+- **🛡️ Peak Limiter:** встроенный лимитер и софт-клиппер для защиты динамиков от искажений и перегруза.
+- **🚀 Media3 ExoPlayer на Android:** полный переход с `MediaPlayer` на ExoPlayer с нативной поддержкой DSP через `YamAudioProcessor` и плавным кроссфейдом.
+- **🎧 Формат, обложки `1000×1000` и база `v1.0.12`:** отображение реального аудиоформата и битрейта (`FLAC`, `M4A`, `MP3`), обложки высокого разрешения `1000×1000`, постоянная очередь «Далее» (`Up Next`), мгновенные подсказки поиска (включая локальные треки и папки) и диагностика YamSync P2P.
+- **✨ Анимации и жесты:** плавная анимация смены названий треков, оптимизированное вытягивание и скрытие полноэкранного плеера без лагов и свайпы обложек для перехода между треками.
+
+#### 🛠️ Исправления
+- Исправлены подключение Android Auto (`binder=null` при проверке системной внутренней связки Media3) и лавинообразные перезагрузки списка треков при фоновой проверке AI-меток.
+- Исправлено вшивание обложек при потоковом сохранении (`LocalStreamProxy` / `FLAC-in-MP4`).
+- Исправлены обновление фактического битрейта (включая `FLAC` в MP4-контейнере), вшивание тегов по реальной сигнатуре файла и загрузка обложек CDN Яндекс Музыки.
+- Устранены ошибки навигации, очереди и восстановления сессии.
+
+Полный список изменений и историю всех версий смотрите в документе **[CHANGELOG.md](CHANGELOG.md)**.
+
 ---
 
 ## 📸 Скриншоты
 
+### 📱 Мобильный интерфейс (Liquid Glass)
+
 <p align="center">
-  <table align="center" style="border: none; border-collapse: collapse; margin: 0 auto;">
+  <table align="center">
     <tr align="center" valign="top">
-      <td align="center" style="border: none; padding: 6px;">
-        <img src="docs/screenshots/main_screen.png" width="175" alt="Моя Волна и Плеер" style="border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);"><br>
-        <sub><b>🌊 Моя Волна и Плеер</b></sub>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/main_screen.jpg" width="230" alt="Главная и Моя Волна"><br>
+        <sub><b>🌊 Главная и Моя Волна</b></sub>
       </td>
-      <td align="center" style="border: none; padding: 6px;">
-        <img src="docs/screenshots/tracks_list.png" width="175" alt="Плейлисты и Поиск" style="border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);"><br>
-        <sub><b>📜 Плейлисты и Поиск</b></sub>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/player.jpg" width="230" alt="Плеер Liquid Glass"><br>
+        <sub><b>💎 Плеер Liquid Glass</b></sub>
       </td>
-      <td align="center" style="border: none; padding: 6px;">
-        <img src="docs/screenshots/equalizer.png" width="175" alt="10-полосный EQ и Срезы" style="border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);"><br>
-        <sub><b>🎚️ 10-полосный EQ и Срезы</b></sub>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/lyrics.jpg" width="230" alt="Синхронизированный текст"><br>
+        <sub><b>🎤 Синхронизированный текст</b></sub>
       </td>
-      <td align="center" style="border: none; padding: 6px;">
-        <img src="docs/screenshots/pc.png" width="175" alt="Десктоп / Winamp вид" style="border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);"><br>
-        <sub><b>🖥️ Десктоп / Winamp вид</b></sub>
+    </tr>
+    <tr align="center" valign="top">
+      <td align="center" width="33%">
+        <img src="docs/screenshots/tracks_list.jpg" width="230" alt="Плейлисты и ИИ-метки Slopless"><br>
+        <sub><b>📜 Плейлисты и ИИ-метки</b></sub>
       </td>
-      <td align="center" style="border: none; padding: 6px;">
-        <img src="docs/screenshots/settings.png" width="175" alt="Настройки и Синхронизация" style="border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);"><br>
-        <sub><b>⚙️ Настройки и Синхронизация</b></sub>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/viper_dsp.jpg" width="230" alt="ViPER DSP и Peak Limiter"><br>
+        <sub><b>🎛️ ViPER DSP и Limiter</b></sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/settings.jpg" width="230" alt="Настройки и темы"><br>
+        <sub><b>⚙️ Настройки и оформление</b></sub>
       </td>
     </tr>
   </table>
+</p>
+
+### 🚗 Android Auto и 🖥️ Desktop
+
+<p align="center">
+  <table align="center">
+    <tr align="center" valign="top">
+      <td align="center" width="50%">
+        <img src="docs/screenshots/android_auto_player.png" width="420" alt="Android Auto — Плеер"><br>
+        <sub><b>🚗 Android Auto — Экран воспроизведения</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/android_auto_browse.png" width="420" alt="Android Auto — Каталог и Моя Волна"><br>
+        <sub><b>🧭 Android Auto — Каталог и Моя Волна</b></sub>
+      </td>
+    </tr>
+  </table>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/desktop.png" width="680" alt="YamSync Omni Desktop"><br>
+  <sub><b>🖥️ Десктоп-приложение (Windows / Linux / macOS)</b></sub>
 </p>
 
 ---
 
 ## 📥 Скачать (Готовые сборки)
 
-Готовые установочные пакеты доступны на странице **[GitHub Releases](https://github.com/audiz/YamSync/releases/latest)**:
+Готовые установочные пакеты доступны на странице **[GitHub Releases](https://github.com/flashpoint563-del/YamSync-Omni/releases)**:
 
 | Платформа | Формат | Описание | Ссылка на загрузку |
 | :--- | :--- | :--- | :--- |
-| 🤖 **Android** | `.apk` | Смартфоны, планшеты и Android Auto (Android 8.0+) | [Скачать APK](https://github.com/audiz/YamSync/releases/latest) |
-| 🪟 **Windows** | `.msi` / `.exe` | Windows 10 / 11 (x64) | [Скачать для Windows](https://github.com/audiz/YamSync/releases/latest) |
-| 🐧 **Linux** | `.deb` / `.rpm` | Ubuntu, Debian, Fedora, Arch и др. | [Скачать для Linux](https://github.com/audiz/YamSync/releases/latest) |
-| 🍏 **macOS** | `.dmg` | macOS 12+ (Apple Silicon и Intel) | [Скачать DMG](https://github.com/audiz/YamSync/releases/latest) |
-| 📱 **iOS** | `.ipa` | iPhone & iPad (iOS 15+) | [Скачать IPA](https://github.com/audiz/YamSync/releases/latest) |
+| 🤖 **Android** | `.apk` | Смартфоны, планшеты и Android Auto (Android 8.0+) | [Скачать APK](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
+| 🪟 **Windows** | `.msi` / `.exe` | Windows 10 / 11 (x64) | [Скачать для Windows](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
+| 🐧 **Linux** | `.deb` / `.rpm` | Ubuntu, Debian, Fedora, Arch и др. | [Скачать для Linux](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
+| 🍏 **macOS** | `.dmg` | macOS 12+ (Apple Silicon и Intel) | [Скачать DMG](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
+| 📱 **iOS** | `.ipa` | iPhone & iPad (iOS 15+) | [Скачать IPA](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
 
 > [!NOTE]
 > **Установка на iOS (Sideloading):**  
 > Файл `.ipa` устанавливается без джейлбрейка через **AltStore**, **SideStore**, **Sideloadly**, **TrollStore** или **Scarlet**.
 
+---
 
 ## ✨ Ключевые возможности
 
 ### 💾 1. Автономность и локальное хранилище (Offline-First)
-YamSync спроектирован по принципу **Offline-First**: приложение является полноценной автономной музыкальной станцией, независимой от постоянного подключения к интернету и серверам Яндекс Музыки.
+YamSync Omni спроектирован по принципу **Offline-First**: приложение является полноценной автономной музыкальной станцией, независимой от постоянного подключения к интернету и серверам Яндекс Музыки.
 - **Полная работа без доступа к сети:** вся сохранённая музыка, персональные плейлисты, метаданные и обложки альбомов доступны автономно в авиарежиме, в путешествиях или при сбоях связи.
 - **Локальные оффлайн-плейлисты:**
   - Создание, редактирование, переименование и организация собственных локальных плейлистов прямо на диске без обязательной привязки к аккаунту.
@@ -110,7 +142,7 @@ YamSync спроектирован по принципу **Offline-First**: пр
 - **Поддержка собственных аудиофайлов:** быстрое добавление локальных папок с музыкой, отдельных файлов (`.mp3`, `.flac`, `.m4a`) и внешних плейлистов.
 - **Вшивание полных метаданных:** автоматическое сохранение ID3v2/MP4 тегов (исполнители, названия, альбомы, года, жанры) и обложек альбомов максимального разрешения при записи на диск.
 - **Нативный выбор папок хранения (включая SD-карты):**
-  - На Android: интеграция со **Storage Access Framework (SAF)** (`Intent.ACTION_OPEN_DOCUMENT_TREE`) — выбор любой папки на встроенном накопителе или внешней SD-карте с автоматическим сохранением постоянных прав доступа (`takePersistableUriPermission`).
+  - На Android: интеграция со **Storage Access Framework (SAF)** (`Intent.ACTION_OPEN_DOCUMENT_TREE`) — выбор любой папки во внутреннем накопителе или внешней SD-карте с автоматическим сохранением постоянных прав доступа (`takePersistableUriPermission`).
   - На Desktop и iOS: нативные диалоги выбора файлов и папок.
   - Кнопка **«📁 Обзор...»** прямо в диалоге настроек («Папка загрузки») и окне добавления музыки.
 
@@ -186,13 +218,13 @@ YamSync спроектирован по принципу **Offline-First**: пр
 ```text
 https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabb9da7144e6792942475a3b68078
 ```
-После подтверждения скопируйте `access_token` из адресной строки и сохраните в настройках YamSync.
+После подтверждения скопируйте `access_token` из адресной строки и сохраните в настройках YamSync Omni.
 
 ---
 
 ## ⌨️ Мультимедиа-контроль и интеграция с ОС
 
-YamSync нативно интегрирован в мультимедийные интерфейсы всех поддерживаемых платформ:
+YamSync Omni нативно интегрирован в мультимедийные интерфейсы всех поддерживаемых платформ:
 - **Аппаратные клавиши управления:** клавиши `Play/Pause`, `Next`, `Previous`, `Mute` на клавиатурах, гарнитурах и Bluetooth-наушниках работают из коробки.
 - **Android Auto:** управление каталогом, очередью и действиями плеера (лайк, дизлайк, офлайн-сохранение, shuffle) на экране автомобиля.
 - **Linux:** интеграция по стандарту **MPRIS2** (системный трей, апплеты панелей GNOME / KDE и экран блокировки).
@@ -207,7 +239,7 @@ YamSync нативно интегрирован в мультимедийные 
 <details>
 <summary><b>✈️ Может ли приложение работать полностью без интернета и серверов Яндекса?</b></summary>
 <p>
-Да! YamSync спроектирован по принципу <b>Offline-First</b>. Все скачанные треки, созданные локальные плейлисты, добавленные пользовательские папки и плейлисты M3U воспроизводятся полностью автономно без обращения к сети. Приложение не требует обязательного подключения к серверам Яндекса для прослушивания локальной библиотеки.
+Да! YamSync Omni спроектирован по принципу <b>Offline-First</b>. Все скачанные треки, созданные локальные плейлисты, добавленные пользовательские папки и плейлисты M3U воспроизводятся полностью автономно без обращения к сети. Приложение не требует обязательного подключения к серверам Яндекса для прослушивания локальной библиотеки.
 </p>
 </details>
 
@@ -216,7 +248,7 @@ YamSync нативно интегрирован в мультимедийные 
 <p>
 Синхронизация работает в двух направлениях:
 1. <b>Из Яндекса в локальное хранилище:</b> в диалоге плейлистов можно в один клик скачать любой облачный плейлист — приложение создаст независимый локальный плейлист и загрузит все его аудиофайлы на ваше устройство.
-2. <b>Из локального хранилища в Яндекс:</b> при добавлении локального трека в облачный плейлист вашего аккаунта YamSync автоматически сопоставляет локальный файл с каталогом Яндекс Музыки по тегам исполнителя и названия.
+2. <b>Из локального хранилища в Яндекс:</b> при добавлении локального трека в облачный плейлист вашего аккаунта YamSync Omni автоматически сопоставляет локальный файл с каталогом Яндекс Музыки по тегам исполнителя и названия.
 </p>
 </details>
 
@@ -258,7 +290,7 @@ YamSync нативно интегрирован в мультимедийные 
 
 - **Язык:** [Kotlin 2.x](https://kotlinlang.org/)
 - **UI:** [Compose Multiplatform](https://www.jetbrains.com/lp/compose-multiplatform/) (Material 3, Haze Liquid Glass, AGSL Shaders)
-- **Сетевой слой:** Ktor Client, OkHttp, Kotlinx Serialization, Ynison WebSocket
+- **Сетевой слой:** Ktor Client, OkHttp, Kotlinx Serialization, Ynison WebSocket, [Slopless API](https://slopless.art)
 - **P2P синхронизация:** встроенный легковесный HTTP/REST движок, Diff Engine, генератор QR-кодов (ZXing)
 - **Аудио-движки:**
   - **Desktop (JVM):** JavaFX Media + программный fallback (JLayer / JFlac) + IIR DSP фильтры
@@ -342,46 +374,12 @@ YamSync нативно интегрирован в мультимедийные 
 
 ---
 
-## 🗺️ Планы развития (Roadmap)
-
-- [x] 💾 Локальное хранение медиатеки, оффлайн-плейлисты и экспорт в M3U8
-- [x] ⚡ P2P синхронизация фонотеки по Wi-Fi между ПК и смартфонами (YamSync Engine)
-- [x] 📁 Системный выбор папок хранения на всех платформах (включая Android Storage Access Framework)
-- [x] 🔀 Алгоритм True Shuffle без повтора треков за цикл
-- [x] 🌊 «Моя Волна» без обязательной платной подписки (гостевой режим)
-- [x] 💎 Оформление Liquid Glass (Haze + AGSL-шейдеры) и Android Predictive Back
-- [x] 🎤 Синхронизированные тексты песен (Lyrics / Караоке в реальном времени)
-- [x] ⏱️ Таймер сна (Sleep Timer)
-- [x] 🤖 Маркировка ИИ-контента (интеграция с Slopless)
-- [x] 🚗 Поддержка Android Auto (Apple CarPlay — в планах)
-- [ ] 📊 Скробблинг истории прослушиваний в Last.fm
-- [ ] 🎙️ Раздел подкастов и аудиокниг
-
----
-
-## 💬 Сообщество и обратная связь
-
-Присоединяйтесь к нашему Telegram-сообществу пользователей и разработчиков:
-
-<p align="center">
-  <a href="https://t.me/+5PT1eAkb7CxjYzNi">
-    <img src="https://img.shields.io/badge/Telegram-Вступить_в_чат-2AABEE?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram Chat" height="38">
-  </a>
-</p>
-
-- 🚀 Обсуждение обновлений и тестирование свежих сборок
-- 💡 Идеи, пожелания и предложения новых возможностей
-- 🐛 Сообщения о багах и оперативная помощь по настройке
-- 🤝 Живое общение пользователей YamSync
-
-👉 **Ссылка на чат:** [https://t.me/+5PT1eAkb7CxjYzNi](https://t.me/+5PT1eAkb7CxjYzNi)
-
----
-
 ## 🤝 Атрибуция и благодарности (Credits & Acknowledgments)
 
-При разработке DSP-движка и алгоритмов аудиообработки YamSync использовались наработки, математические модели и архитектурные идеи следующих замечательных проектов:
+При создании и развитии **YamSync Omni** использовались исходный код, публичные API, математические модели и архитектурные решения следующих проектов:
 
+- **[YamSync](https://github.com/audiz/YamSync)** (*[@audiz](https://github.com/audiz)*) — оригинальный проект, ставший фундаментом для данного форка. Искренняя благодарность автору за проделанную работу, продуманную Offline-First архитектуру, локальный P2P-движок и кроссплатформенную основу приложения (синхронизация кодовой базы выполнена до версии **1.0.12**).
+- **[Slopless](https://slopless.art)** — публичный сервис и API для выявления ИИ-сгенерированных треков и исполнителей, используемый в форке для автоматической маркировки AI-контента.
 - **[ViPER4Android](https://forum.xda-developers.com/c/viper4android.2456/)** (*Euphony / ViPER's Audio*) — легендарный проект звукового процессора для Android, оригинальные алгоритмы психоакустической обработки низких частот (**ViPER Bass Exciter**) и динамического баса (**ViPER Dynamic System**).
 - **[RootlessViPER4Android](https://github.com/alienware377/RootlessViPER4Android/tree/viper-extras)** (*[@alienware377](https://github.com/alienware377)*) — C++ VST-реализация фильтров психоакустического баса [`BassExciterDsp.h`](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/BassExciterDsp.h) и динамического баса [`DynamicBassDsp.h`](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/DynamicBassDsp.h), послужившая основой для переноса DSP-алгоритмов на чистый Kotlin Multiplatform.
 - **[RootlessJamesDSP](https://github.com/jamesmcm/RootlessJamesDSP)** (*[@jamesmcm](https://github.com/jamesmcm)*) — архитектурные концепции и опыт интеграции сложных DSP-эффекторов в пользовательское пространство Android без использования Root-прав.
