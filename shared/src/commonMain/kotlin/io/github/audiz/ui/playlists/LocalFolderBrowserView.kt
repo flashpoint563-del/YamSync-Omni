@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -37,14 +38,13 @@ import kotlinx.coroutines.withContext
 internal fun LocalFolderBrowserView(
     viewModel: SearchViewModel,
     source: CustomMediaSource,
-    onBack: () -> Unit,
+    currentPath: String,
+    onCurrentPathChange: (String) -> Unit,
+    onParentPathChanged: (String?) -> Unit = {},
+    scrollPositions: MutableMap<String, Pair<Int, Int>> = remember { mutableStateMapOf() },
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var currentPath by remember(source, viewModel.activeBrowsedFolderPath) {
-        mutableStateOf(
-            viewModel.activeBrowsedFolderPath?.takeIf { it.startsWith(source.path) } ?: source.path
-        )
-    }
     var folderListing by remember { mutableStateOf<FolderListing?>(null) }
     var isFolderLoading by remember { mutableStateOf(true) }
 
@@ -52,9 +52,11 @@ internal fun LocalFolderBrowserView(
         viewModel.activeBrowsedFolderSource = source
         viewModel.activeBrowsedFolderPath = currentPath
         isFolderLoading = true
-        folderListing = withContext(DispatcherIO) {
+        val loaded = withContext(DispatcherIO) {
             viewModel.browseFolder(currentPath, source.path)
         }
+        folderListing = loaded
+        onParentPathChanged(loaded.parentPath)
         isFolderLoading = false
     }
 
@@ -83,7 +85,7 @@ internal fun LocalFolderBrowserView(
                 ) {
                     if (currentPath != source.path && listing?.parentPath != null) {
                         IconButton(
-                            onClick = { listing.parentPath?.let { currentPath = it } },
+                            onClick = { listing.parentPath?.let(onCurrentPathChange) },
                             modifier = Modifier.size(28.dp).pointerHoverIcon(PointerIcon.Hand)
                         ) {
                             Icon(
@@ -104,7 +106,7 @@ internal fun LocalFolderBrowserView(
                     val folderLabel = if (currentPath == source.path) {
                         "Корневая папка: ${source.name}"
                     } else {
-                        val folderName = currentPath.substringAfterLast('/')
+                        val folderName = currentPath.substringAfterLast('/').substringAfterLast('\\')
                         "… / $folderName"
                     }
                     Text(
@@ -118,7 +120,7 @@ internal fun LocalFolderBrowserView(
 
                 // Кнопки: Играть папку (только файлы папки или со всеми подпапками)
                 if (listing != null && (listing.tracks.isNotEmpty() || listing.subfolders.isNotEmpty())) {
-                    val folderName = currentPath.substringAfterLast('/').ifBlank { source.name }
+                    val folderName = currentPath.substringAfterLast('/').substringAfterLast('\\').ifBlank { source.name }
                     val currentTracksCount = listing.tracks.size
                     val totalRecursiveCount = currentTracksCount + listing.subfolders.sumOf { it.trackCount }
                     val hasSubfolders = listing.subfolders.isNotEmpty()
@@ -246,7 +248,22 @@ internal fun LocalFolderBrowserView(
                 }
             }
         } else {
+            val savedScroll = scrollPositions[currentPath]
+            val listState = key(currentPath) {
+                rememberLazyListState(
+                    initialFirstVisibleItemIndex = savedScroll?.first ?: 0,
+                    initialFirstVisibleItemScrollOffset = savedScroll?.second ?: 0
+                )
+            }
+            LaunchedEffect(currentPath, listState) {
+                snapshotFlow {
+                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                }.collect { pos ->
+                    scrollPositions[currentPath] = pos
+                }
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -269,7 +286,7 @@ internal fun LocalFolderBrowserView(
                             border = glassBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { currentPath = sub.path }
+                                .clickable { onCurrentPathChange(sub.path) }
                                 .pointerHoverIcon(PointerIcon.Hand)
                         ) {
                             Row(
@@ -362,7 +379,7 @@ internal fun LocalFolderBrowserView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    val folderName = currentPath.substringAfterLast('/').ifBlank { source.name }
+                                    val folderName = currentPath.substringAfterLast('/').substringAfterLast('\\').ifBlank { source.name }
                                     viewModel.playSingleLocalTrack(
                                         track = track,
                                         folderTracks = listing.tracks,
@@ -415,7 +432,7 @@ internal fun LocalFolderBrowserView(
 
                                 IconButton(
                                     onClick = {
-                                        val folderName = currentPath.substringAfterLast('/').ifBlank { source.name }
+                                        val folderName = currentPath.substringAfterLast('/').substringAfterLast('\\').ifBlank { source.name }
                                         viewModel.playSingleLocalTrack(
                                             track = track,
                                             folderTracks = listing.tracks,

@@ -1,6 +1,5 @@
 package io.github.audiz.ui
 
-//import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-//import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,14 +16,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalFocusManager
@@ -35,16 +34,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.audiz.models.YandexMusicResponse
+import io.github.audiz.models.AlbumReleaseType
+import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.PlaylistInfo
 import io.github.audiz.models.TypedResult
 import io.github.audiz.models.WaveSearchResultInfo
-import io.github.audiz.models.PlaylistInfo
-import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.YandexMusicResponse
 import io.github.audiz.models.isLocal
+import io.github.audiz.models.localizeGenre
+import io.github.audiz.models.localizeGenres
 
 @Composable
 fun SearchResultsList(
     result: YandexMusicResponse,
+    searchSessionId: Long = 0L,
     onArtistClick: (String) -> Unit,
     onPlaylistClick: (PlaylistInfo) -> Unit,
     onAlbumClick: ((albumId: Long, albumTitle: String) -> Unit)? = null,
@@ -99,8 +102,10 @@ fun SearchResultsList(
         } ?: emptyList()
     }
 
-    LaunchedEffect(searchItems.size) {
-        if (searchItems.isNotEmpty()) {
+    var lastScrolledSessionId by rememberSaveable { mutableStateOf(-1L) }
+    LaunchedEffect(searchSessionId, searchItems.isNotEmpty()) {
+        if (searchItems.isNotEmpty() && lastScrolledSessionId != searchSessionId) {
+            lastScrolledSessionId = searchSessionId
             listState.scrollToItem(0)
         }
     }
@@ -166,10 +171,6 @@ fun SearchResultsList(
         }
 
         if (searchItems.isNotEmpty()) {
-            /*VerticalScrollbar(
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                adapter = rememberScrollbarAdapter(scrollState = listState)
-            )*/
             PlatformScrollbar(
                 state = listState,
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
@@ -251,18 +252,19 @@ private fun ResultCard(
     when (item.type) {
         "artist" -> item.artist?.let { artist ->
             val tracksCount = artist.counts?.tracks?.takeIf { it > 0 }
+            val localizedGenres = localizeGenres(artist.genres, limit = 2).joinToString(", ")
             CompactEntityRow(
                 title = artist.name,
                 typeLabel = "Исполнитель",
-                typeColor = searchTypeColor("artist"),
                 meta = listOf(
-                    artist.genres.take(2).joinToString(", ").replaceFirstChar { it.uppercase() },
+                    localizedGenres,
                     tracksCount?.let { "$it треков" } ?: "",
                     artist.likesCount?.takeIf { it > 0 }?.let { "${formatCompactCount(it)} лайков" } ?: ""
                 ),
                 onClick = { onArtistClick(artist.id) },
                 designStyle = designStyle,
                 entityType = "artist",
+                coverUri = artist.effectiveCoverUri,
                 artistId = artist.id
             )
         }
@@ -270,7 +272,6 @@ private fun ResultCard(
             CompactEntityRow(
                 title = playlist.title.ifBlank { "Без названия" },
                 typeLabel = "Плейлист",
-                typeColor = searchTypeColor("playlist"),
                 meta = listOf(if (playlist.trackCount > 0) "${playlist.trackCount} треков" else ""),
                 onClick = { onPlaylistClick(playlist) },
                 designStyle = designStyle,
@@ -279,25 +280,48 @@ private fun ResultCard(
             )
         }
         "album" -> item.album?.let { album ->
+            val typeLabel = when (album.releaseType) {
+                AlbumReleaseType.SINGLE -> "Сингл"
+                AlbumReleaseType.COMPILATION -> "Сборник"
+                AlbumReleaseType.ALBUM,
+                AlbumReleaseType.OTHER -> "Альбом"
+            }
+            val artistsText = album.artists.joinToString(", ") { it.name }.trim()
+            val localizedGenre = album.genre?.let(::localizeGenre).orEmpty()
             CompactEntityRow(
                 title = album.title.ifBlank { "Без названия" },
-                typeLabel = listOfNotNull("Альбом", album.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
-                typeColor = searchTypeColor("album"),
+                typeLabel = "",
                 meta = listOf(
+                    artistsText,
+                    album.year?.takeIf { it > 0 }?.toString() ?: "",
+                    typeLabel,
+                    localizedGenre,
                     if (album.trackCount > 0) "${album.trackCount} треков" else ""
                 ),
                 onClick = { onAlbumClick?.invoke(album.id, album.title) },
                 designStyle = designStyle,
-                entityType = "album"
+                entityType = "album",
+                coverUri = album.effectiveCoverUri
             )
         }
     }
     if (item.type != "wave") return
 
     val wave = item.wave
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val wavePink = LiquidGlassTokens.LiquidAccentPink
-    val wavePurple = LiquidGlassTokens.LiquidAccentPurple
+    val isDarkTheme = isAppThemeDark()
+    val accentPalette = LocalLiquidAccentPalette.current
+    val cardContainerColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        Color.White.copy(alpha = 0.84f)
+    }
+    val cardBorderColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = 0.08f)
+    }
+    val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.68f) else Color(0xFF475569)
     val waveShape = RoundedCornerShape(18.dp)
 
     GlassBox(
@@ -312,75 +336,62 @@ private fun ResultCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            wavePink.copy(alpha = if (isDark) 0.16f else 0.11f),
-                            wavePurple.copy(alpha = if (isDark) 0.09f else 0.06f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .border(
-                    width = 0.75.dp,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            wavePink.copy(alpha = if (isDark) 0.34f else 0.26f),
-                            wavePurple.copy(alpha = if (isDark) 0.16f else 0.12f),
-                            Color.Transparent
-                        )
-                    ),
-                    shape = waveShape
-                )
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .background(cardContainerColor)
+                .border(0.75.dp, cardBorderColor, waveShape)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(58.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
                             listOf(
-                                wavePink.copy(alpha = if (isDark) 0.26f else 0.16f),
-                                wavePurple.copy(alpha = if (isDark) 0.22f else 0.14f)
+                                accentPalette.badgeGradientStart,
+                                accentPalette.badgeGradientEnd
                             )
                         )
                     )
-                    .border(0.75.dp, wavePink.copy(alpha = 0.36f), CircleShape),
+                    .then(
+                        if (!accentPalette.isAccentEnabled) {
+                            Modifier.border(0.75.dp, cardBorderColor, CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.Waves,
                     contentDescription = null,
-                    tint = wavePink,
-                    modifier = Modifier.size(21.dp)
+                    tint = if (accentPalette.isAccentEnabled) Color.White else primaryTextColor,
+                    modifier = Modifier.size(26.dp)
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = "МОЯ ВОЛНА",
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = wavePink,
-                    maxLines = 1
-                )
-                Text(
                     text = wave?.title ?: "Моя Волна",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    ),
+                    color = primaryTextColor,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = wave?.subTitle ?: "Моя волна по жанру",
+                    text = listOfNotNull(
+                        "Моя волна",
+                        wave?.subTitle?.takeIf { it.isNotBlank() }
+                    ).joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = secondaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -389,8 +400,8 @@ private fun ResultCard(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(wavePink.copy(alpha = if (isDark) 0.24f else 0.14f))
-                    .border(0.75.dp, wavePink.copy(alpha = if (isDark) 0.44f else 0.32f), CircleShape)
+                    .background(accentPalette.tintContainer)
+                    .border(0.75.dp, accentPalette.tintBorder, CircleShape)
                     .clickable { wave?.let { onWaveClick?.invoke(it) } }
                     .pointerHoverIcon(PointerIcon.Hand)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -400,14 +411,14 @@ private fun ResultCard(
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = null,
-                    tint = wavePink,
+                    tint = accentPalette.primary,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = "Слушать",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = wavePink
+                    color = accentPalette.primary
                 )
             }
         }

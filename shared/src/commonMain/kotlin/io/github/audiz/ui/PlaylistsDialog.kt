@@ -10,6 +10,8 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,9 +30,17 @@ import io.github.audiz.ui.playlists.*
 fun PlaylistsDialog(
     viewModel: SearchViewModel,
     onDismiss: () -> Unit,
-    onOpenSync: (() -> Unit)? = null
+    onOpenSync: (() -> Unit)? = null,
+    selectedTab: Int = 0,
+    onSelectTab: ((Int) -> Unit)? = null,
+    tabSaveableStateHolder: SaveableStateHolder = rememberSaveableStateHolder(),
+    folderScrollPositions: MutableMap<String, Pair<Int, Int>> = remember { mutableStateMapOf() }
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
+    var localSelectedTab by remember { mutableStateOf(selectedTab) }
+    val activeTab = if (onSelectTab != null) selectedTab else localSelectedTab
+    val setActiveTab: (Int) -> Unit = { idx ->
+        if (onSelectTab != null) onSelectTab(idx) else localSelectedTab = idx
+    }
     val tabs = listOf(
         GlassSegmentOption("Локальные", icon = Icons.Filled.Folder),
         GlassSegmentOption("Яндекс", icon = Icons.Filled.Cloud)
@@ -41,6 +51,15 @@ fun PlaylistsDialog(
     var browsingFolderSource by remember(viewModel.activeBrowsedFolderSource) {
         mutableStateOf(viewModel.activeBrowsedFolderSource)
     }
+    var currentFolderPath by remember(browsingFolderSource, viewModel.activeBrowsedFolderPath) {
+        val src = browsingFolderSource
+        mutableStateOf(
+            if (src != null) {
+                viewModel.activeBrowsedFolderPath?.takeIf { it.startsWith(src.path) } ?: src.path
+            } else ""
+        )
+    }
+    var currentFolderParentPath by remember(browsingFolderSource) { mutableStateOf<String?>(null) }
 
     var playlistToRename by remember { mutableStateOf<LocalPlaylist?>(null) }
     var playlistToDelete by remember { mutableStateOf<LocalPlaylist?>(null) }
@@ -48,8 +67,29 @@ fun PlaylistsDialog(
 
     val isDarkTheme = isAppThemeDark()
 
+    val exitFolderBrowser: () -> Unit = {
+        browsingFolderSource = null
+        currentFolderParentPath = null
+        viewModel.activeBrowsedFolderSource = null
+        viewModel.activeBrowsedFolderPath = null
+    }
+
+    val handleDialogBack: () -> Unit = {
+        val src = browsingFolderSource
+        if (src != null) {
+            val parent = currentFolderParentPath
+            if (currentFolderPath != src.path && !parent.isNullOrBlank()) {
+                currentFolderPath = parent
+            } else {
+                exitFolderBrowser()
+            }
+        } else {
+            onDismiss()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = handleDialogBack,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val bodyContent: @Composable () -> Unit = {
@@ -80,13 +120,9 @@ fun PlaylistsDialog(
                                 )
                                 GlassIconAction(
                                     icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Назад к медиатеке",
+                                    contentDescription = "Назад",
                                     size = 32.dp,
-                                    onClick = {
-                                        browsingFolderSource = null
-                                        viewModel.activeBrowsedFolderSource = null
-                                        viewModel.activeBrowsedFolderPath = null
-                                    }
+                                    onClick = handleDialogBack
                                 )
                             }
                         },
@@ -117,8 +153,8 @@ fun PlaylistsDialog(
 
                     GlassSegmentedControl(
                         options = tabs,
-                        selectedIndex = selectedTab,
-                        onSelect = { selectedTab = it }
+                        selectedIndex = activeTab,
+                        onSelect = setActiveTab
                     )
                 }
 
@@ -130,42 +166,50 @@ fun PlaylistsDialog(
                         LocalFolderBrowserView(
                             viewModel = viewModel,
                             source = browsingFolderSource!!,
-                            onBack = {
-                                browsingFolderSource = null
-                                viewModel.activeBrowsedFolderSource = null
-                                viewModel.activeBrowsedFolderPath = null
-                            },
+                            currentPath = currentFolderPath.ifBlank { browsingFolderSource!!.path },
+                            onCurrentPathChange = { currentFolderPath = it },
+                            onParentPathChanged = { currentFolderParentPath = it },
+                            scrollPositions = folderScrollPositions,
+                            onBack = exitFolderBrowser,
                             onDismiss = onDismiss
                         )
                     } else {
-                        when (selectedTab) {
-                            0 -> LocalPlaylistsTab(
-                                viewModel = viewModel,
-                                onAddSourceClick = { showAddSourceDialog = true },
-                                onOpenSource = {
-                                    viewModel.openCustomSource(it)
-                                    onDismiss()
-                                },
-                                onBrowseFolder = { browsingFolderSource = it },
-                                onCreateClick = { showCreateDialog = true },
-                                onRenameClick = { playlistToRename = it },
-                                onDeleteClick = { playlistToDelete = it },
-                                onOpenPlaylist = {
-                                    viewModel.openLocalPlaylist(it, autoPlayFirst = true)
-                                    onDismiss()
-                                },
-                                onOpenSync = onOpenSync,
-                                onDismiss = onDismiss
-                            )
-                            1 -> YandexUserPlaylistsTab(
-                                viewModel = viewModel,
-                                onOpenPlaylist = {
-                                    viewModel.loadPlaylist(it)
-                                    onDismiss()
-                                },
-                                onRenameClick = { yandexPlaylistToRename = it },
-                                onDismiss = onDismiss
-                            )
+                        when (activeTab) {
+                            0 -> tabSaveableStateHolder.SaveableStateProvider("playlists_local_tab") {
+                                LocalPlaylistsTab(
+                                    viewModel = viewModel,
+                                    onAddSourceClick = { showAddSourceDialog = true },
+                                    onOpenSource = {
+                                        viewModel.openCustomSource(it)
+                                        onDismiss()
+                                    },
+                                    onBrowseFolder = { src ->
+                                        currentFolderPath = src.path
+                                        currentFolderParentPath = null
+                                        browsingFolderSource = src
+                                    },
+                                    onCreateClick = { showCreateDialog = true },
+                                    onRenameClick = { playlistToRename = it },
+                                    onDeleteClick = { playlistToDelete = it },
+                                    onOpenPlaylist = {
+                                        viewModel.openLocalPlaylist(it, autoPlayFirst = true)
+                                        onDismiss()
+                                    },
+                                    onOpenSync = onOpenSync,
+                                    onDismiss = onDismiss
+                                )
+                            }
+                            1 -> tabSaveableStateHolder.SaveableStateProvider("playlists_yandex_tab") {
+                                YandexUserPlaylistsTab(
+                                    viewModel = viewModel,
+                                    onOpenPlaylist = {
+                                        viewModel.loadPlaylist(it)
+                                        onDismiss()
+                                    },
+                                    onRenameClick = { yandexPlaylistToRename = it },
+                                    onDismiss = onDismiss
+                                )
+                            }
                         }
                     }
                 }

@@ -4,6 +4,7 @@ import io.github.audiz.models.ArtistInfo
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.TrackInfo
 import io.github.audiz.models.TypedResult
+import io.github.audiz.models.localizeGenres
 
 enum class SearchSuggestionType(val label: String) {
     LOCAL_TRACK("На диске"),
@@ -22,8 +23,8 @@ data class SearchSuggestion(
 )
 
 internal fun formatArtistSubtitle(artist: ArtistInfo): String? {
-    val genres = artist.genres.take(2).joinToString(", ")
-        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    val genres = localizeGenres(artist.genres, limit = 2)
+        .joinToString(", ")
         .takeIf { it.isNotBlank() }
     val tracks = artist.counts?.tracks?.takeIf { it > 0 }?.let { "$it треков" }
     val likes = artist.likesCount?.takeIf { it > 0 }?.let {

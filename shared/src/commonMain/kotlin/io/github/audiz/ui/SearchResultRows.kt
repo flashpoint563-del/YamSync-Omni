@@ -3,16 +3,15 @@ package io.github.audiz.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -28,9 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,24 +45,12 @@ internal fun formatCompactCount(value: Int): String = when {
     else -> value.toString()
 }
 
-/** Цвет типа результата: адаптируется к светлой и тёмной теме. */
-@Composable
-internal fun searchTypeColor(type: String): Color {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return when (type) {
-        "artist" -> if (isDark) Color(0xFFD0BCFF) else Color(0xFF6750A4)
-        "playlist" -> if (isDark) Color(0xFFFB7185) else Color(0xFFE11D48)
-        "album" -> if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-}
-
-/** Карточка артиста, плейлиста или альбома: подпись типа, название на всю ширину, мета-строка. */
+/** Единая карточка артиста, плейлиста или альбома в стиле карточки исполнителя и списка альбомов. */
 @Composable
 internal fun CompactEntityRow(
     title: String,
     typeLabel: String,
-    typeColor: Color,
+    @Suppress("UNUSED_PARAMETER") typeColor: Color = Color.Unspecified,
     meta: List<String>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -78,7 +62,6 @@ internal fun CompactEntityRow(
     LiquidGlassEntityRow(
         title = title,
         typeLabel = typeLabel,
-        typeColor = typeColor,
         meta = meta,
         entityType = entityType,
         coverUri = coverUri,
@@ -88,15 +71,10 @@ internal fun CompactEntityRow(
     )
 }
 
-/**
- * Карточка артиста / плейлиста / альбома для Liquid Glass:
- * матовое стекло с лёгкой цветной тонировкой и цветным акцентом бейджа.
- */
 @Composable
 private fun LiquidGlassEntityRow(
     title: String,
     typeLabel: String,
-    typeColor: Color,
     meta: List<String>,
     entityType: String,
     coverUri: String?,
@@ -104,16 +82,41 @@ private fun LiquidGlassEntityRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val isDarkTheme = isAppThemeDark()
+    val accentPalette = LocalLiquidAccentPalette.current
+    val cardContainerColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        Color.White.copy(alpha = 0.84f)
+    }
+    val cardBorderColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = 0.08f)
+    }
+    val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.68f) else Color(0xFF475569)
+
     val shape = RoundedCornerShape(18.dp)
     val badgeShape = if (entityType == "artist") CircleShape else RoundedCornerShape(12.dp)
-    val coverBitmap = if (!coverUri.isNullOrBlank()) rememberCoverBitmap(coverUri, 200) else null
+    val coverBitmap = if (!coverUri.isNullOrBlank()) rememberCoverBitmap(coverUri, 240) else null
     val icon = when (entityType) {
         "artist" -> Icons.Filled.Person
         "playlist" -> Icons.AutoMirrored.Filled.QueueMusic
         "album" -> Icons.Filled.Album
         else -> Icons.Filled.MusicNote
     }
+
+    val isArtistAi = if (entityType == "artist") {
+        io.github.audiz.ai.rememberArtistAiStatus(artistId)
+    } else false
+
+    val metaText = buildList {
+        if (typeLabel.isNotBlank()) add(typeLabel)
+        meta.forEach { part ->
+            if (part.isNotBlank()) add(part)
+        }
+    }.joinToString(" • ")
 
     GlassBox(
         modifier = modifier.fillMaxWidth(),
@@ -127,39 +130,30 @@ private fun LiquidGlassEntityRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            typeColor.copy(alpha = if (isDark) 0.16f else 0.11f),
-                            typeColor.copy(alpha = if (isDark) 0.06f else 0.04f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .border(
-                    width = 0.75.dp,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            typeColor.copy(alpha = if (isDark) 0.34f else 0.26f),
-                            typeColor.copy(alpha = if (isDark) 0.10f else 0.08f),
-                            Color.Transparent
-                        )
-                    ),
-                    shape = shape
-                )
+                .background(cardContainerColor)
+                .border(0.75.dp, cardBorderColor, shape)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(58.dp)
                     .clip(badgeShape)
-                    .background(typeColor.copy(alpha = if (isDark) 0.22f else 0.14f))
-                    .border(
-                        width = 0.75.dp,
-                        color = typeColor.copy(alpha = if (isDark) 0.40f else 0.30f),
-                        shape = badgeShape
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                accentPalette.badgeGradientStart,
+                                accentPalette.badgeGradientEnd
+                            )
+                        )
+                    )
+                    .then(
+                        if (!accentPalette.isAccentEnabled) {
+                            Modifier.border(0.75.dp, cardBorderColor, badgeShape)
+                        } else {
+                            Modifier
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -174,35 +168,32 @@ private fun LiquidGlassEntityRow(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = typeColor,
-                        modifier = Modifier.size(21.dp)
+                        tint = if (accentPalette.isAccentEnabled) {
+                            Color.White.copy(alpha = 0.88f)
+                        } else {
+                            primaryTextColor.copy(alpha = 0.80f)
+                        },
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
 
-            val isArtistAi = if (entityType == "artist") {
-                io.github.audiz.ai.rememberArtistAiStatus(artistId)
-            } else false
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = typeLabel.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = typeColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        ),
+                        color = primaryTextColor,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
@@ -213,32 +204,23 @@ private fun LiquidGlassEntityRow(
                         )
                     }
                 }
-                val metaText = meta.filter { it.isNotBlank() }.joinToString(" · ")
                 if (metaText.isNotEmpty()) {
                     Text(
                         text = metaText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = secondaryTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(typeColor.copy(alpha = if (isDark) 0.14f else 0.10f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ChevronRight,
-                    contentDescription = null,
-                    tint = typeColor.copy(alpha = 0.9f),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = secondaryTextColor,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -261,7 +243,7 @@ internal fun CompactTrackRow(
 
 /**
  * Карточка трека в результатах поиска для Liquid Glass:
- * стеклянная капсула с обложкой, лёгкой тонировкой активного трека и быстрыми действиями.
+ * стеклянная капсула с обложкой, тонировкой активного трека из текущей палитры и быстрыми действиями.
  */
 @Composable
 private fun LiquidGlassSearchTrackRow(
@@ -270,14 +252,27 @@ private fun LiquidGlassSearchTrackRow(
     actions: TrackItemActions,
     modifier: Modifier = Modifier
 ) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val isDarkTheme = isAppThemeDark()
+    val accentPalette = LocalLiquidAccentPalette.current
+    val cardContainerColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        Color.White.copy(alpha = 0.84f)
+    }
+    val cardBorderColor = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = 0.08f)
+    }
+    val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.68f) else Color(0xFF475569)
+
     val cardShape = RoundedCornerShape(16.dp)
     val coverBitmap = rememberCoverBitmap(track.effectiveCoverUri, 200)
     val artists = track.artists.joinToString { it.name }
     val album = track.albums.firstOrNull()?.title
-    val subtitle = listOfNotNull(artists.takeIf { it.isNotBlank() }, album).joinToString(" · ")
+    val subtitle = listOfNotNull(artists.takeIf { it.isNotBlank() }, album).joinToString(" • ")
         .ifBlank { "Яндекс Музыка" }
-    val accentPink = LiquidGlassTokens.LiquidAccentPink
 
     GlassBox(
         modifier = modifier.fillMaxWidth(),
@@ -293,26 +288,13 @@ private fun LiquidGlassSearchTrackRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (state.isActive) {
-                        Modifier
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(
-                                        accentPink.copy(alpha = if (isDark) 0.16f else 0.11f),
-                                        accentPink.copy(alpha = if (isDark) 0.05f else 0.03f),
-                                        Color.Transparent
-                                    )
-                                )
-                            )
-                            .border(
-                                width = 0.75.dp,
-                                color = accentPink.copy(alpha = if (isDark) 0.36f else 0.28f),
-                                shape = cardShape
-                            )
-                    } else {
-                        Modifier
-                    }
+                .background(
+                    if (state.isActive) accentPalette.tintContainer else cardContainerColor
+                )
+                .border(
+                    width = 0.75.dp,
+                    color = if (state.isActive) accentPalette.tintBorder else cardBorderColor,
+                    shape = cardShape
                 )
                 .padding(horizontal = 10.dp, vertical = 9.dp)
         ) {
@@ -321,7 +303,6 @@ private fun LiquidGlassSearchTrackRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Обложка трека 44x44
                 Box(
                     modifier = Modifier
                         .size(44.dp)
@@ -329,8 +310,8 @@ private fun LiquidGlassSearchTrackRow(
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    LiquidGlassTokens.LiquidAccentPurple.copy(alpha = 0.45f),
-                                    accentPink.copy(alpha = 0.45f)
+                                    accentPalette.badgeGradientStart,
+                                    accentPalette.badgeGradientEnd
                                 )
                             )
                         ),
@@ -347,7 +328,11 @@ private fun LiquidGlassSearchTrackRow(
                         Icon(
                             imageVector = Icons.Filled.MusicNote,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.75f),
+                            tint = if (accentPalette.isAccentEnabled) {
+                                Color.White.copy(alpha = 0.85f)
+                            } else {
+                                primaryTextColor.copy(alpha = 0.78f)
+                            },
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -363,8 +348,8 @@ private fun LiquidGlassSearchTrackRow(
                                 NowPlayingIndicator(isPlaying = true, color = Color.White, maxHeight = 16.dp)
                             } else {
                                 Icon(
-                                    imageVector = Icons.Filled.Pause,
-                                    contentDescription = "Пауза",
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Воспроизвести",
                                     tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -389,7 +374,7 @@ private fun LiquidGlassSearchTrackRow(
                                 text = track.title,
                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                                 fontWeight = if (state.isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (state.isActive) accentPink else MaterialTheme.colorScheme.onSurface,
+                                color = if (state.isActive) accentPalette.primary else primaryTextColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -406,7 +391,7 @@ private fun LiquidGlassSearchTrackRow(
                             Text(
                                 text = "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                color = secondaryTextColor.copy(alpha = 0.85f),
                                 modifier = Modifier.padding(start = 8.dp)
                             )
                         }
@@ -424,7 +409,7 @@ private fun LiquidGlassSearchTrackRow(
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = secondaryTextColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -459,7 +444,8 @@ private fun CompactTrackActionButtons(
     state: TrackItemState,
     actions: TrackItemActions
 ) {
-    val activeAccent = LiquidGlassTokens.LiquidAccentPink
+    val accentPalette = LocalLiquidAccentPalette.current
+    val activeAccent = accentPalette.primary
     val subtleBorder = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -468,7 +454,7 @@ private fun CompactTrackActionButtons(
                 icon = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = if (state.isPlaying) "Пауза" else "Воспроизвести",
                 containerColor = activeAccent,
-                contentColor = Color.White,
+                contentColor = accentPalette.onSolid,
                 size = CompactButtonSize,
                 onClick = actions.onTogglePlayPause
             )

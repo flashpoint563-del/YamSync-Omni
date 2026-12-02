@@ -15,7 +15,7 @@ env:
 
 jobs:
   # ========================================================
-  # 1. Сборка для Windows (.msi, .exe)
+  # 1. Сборка для Windows (.exe)
   # ========================================================
   build-windows:
     name: Build Windows
@@ -35,12 +35,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
 
       - name: Build Windows Packages
-        run: .\gradlew.bat :desktopApp:packageDistributionForCurrentOS --stacktrace
+        run: .\gradlew.bat :desktopApp:packageExe --stacktrace
 
       - name: Collect Windows Artifacts
         run: |
           mkdir release-windows
-          Get-ChildItem -Path desktopApp\build\compose\binaries\main -Include *.msi,*.exe -Recurse | ForEach-Object {
+          Get-ChildItem -Path desktopApp\build\compose\binaries\main -Include *.exe -Recurse | ForEach-Object {
               Copy-Item $_.FullName -Destination release-windows\
           }
 
@@ -115,13 +115,18 @@ jobs:
       - name: Collect Android Artifacts
         run: |
           mkdir -p release-android
-          VERSION="${APP_VERSION#v}"
+          RAW_VERSION="${APP_VERSION#v}"
+          if echo "$RAW_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}(-[a-zA-Z0-9.-]+)?$'; then
+            VERSION="$RAW_VERSION"
+          else
+            VERSION=$(grep -E '^appVersion=' gradle.properties | head -n 1 | cut -d'=' -f2 | tr -d '\r')
+          fi
           [ -z "$VERSION" ] && VERSION="1.0.0"
           APK_FILE=$(find androidApp/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -n 1)
           if [ -z "$APK_FILE" ]; then
             APK_FILE=$(find androidApp/build/outputs/apk/debug -name "*.apk" 2>/dev/null | head -n 1)
           fi
-          cp "$APK_FILE" "release-android/yamsync-${VERSION}.apk"
+          cp "$APK_FILE" "release-android/Omni-${VERSION}.apk"
 
       - name: Upload Android Artifacts
         uses: actions/upload-artifact@v4
@@ -199,7 +204,12 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
 
-          VERSION="${APP_VERSION#v}"
+          RAW_VERSION="${APP_VERSION#v}"
+          if echo "$RAW_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}(-[a-zA-Z0-9.-]+)?$'; then
+            VERSION="$RAW_VERSION"
+          else
+            VERSION=$(grep -E '^appVersion=' gradle.properties | head -n 1 | cut -d'=' -f2 | tr -d '\r')
+          fi
           [ -z "$VERSION" ] && VERSION="1.0.0"
           mkdir -p release-ios/Payload
           cp -r build/iosApp.xcarchive/Products/Applications/*.app release-ios/Payload/
@@ -238,20 +248,36 @@ jobs:
         with:
           path: all-releases
 
+      - name: Resolve Release Version
+        id: version
+        run: |
+          RAW_VERSION="${APP_VERSION#v}"
+          if echo "$RAW_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,2}(-[a-zA-Z0-9.-]+)?$'; then
+            VERSION="$RAW_VERSION"
+            TAG_NAME="${APP_VERSION}"
+          else
+            VERSION=$(grep -E '^appVersion=' gradle.properties | head -n 1 | cut -d'=' -f2 | tr -d '\r')
+            [ -z "$VERSION" ] && VERSION="1.0.0"
+            TAG_NAME="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Prepare Release Assets
         run: |
           mkdir -p all-releases release-files
-          find all-releases -type f \( -name "*.msi" -o -name "*.exe" -o -name "*.deb" -o -name "*.apk" -o -name "*.dmg" -o -name "*.ipa" \) -exec cp {} release-files/ \;
+          find all-releases -type f \( -name "*.exe" -o -name "*.deb" -o -name "*.apk" -o -name "*.dmg" -o -name "*.ipa" \) -exec cp {} release-files/ \;
           ls -lh release-files
 
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release-files/*
+          name: Omni v${{ steps.version.outputs.version }}
           draft: false
           prerelease: false
           generate_release_notes: true
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ steps.version.outputs.tag_name }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

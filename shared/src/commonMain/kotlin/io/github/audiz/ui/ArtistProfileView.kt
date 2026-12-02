@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,26 +39,13 @@ import androidx.compose.ui.unit.sp
 import io.github.audiz.models.AlbumReleaseType
 import io.github.audiz.models.ArtistAlbumItem
 import io.github.audiz.models.ArtistBriefInfo
+import io.github.audiz.models.localizeGenres
 
 private enum class ArtistDiscographyFilter(val label: String) {
     ALL("Все"),
     ALBUMS("Альбомы"),
     SINGLES("Синглы")
 }
-
-private val ArtistAvatarGradient = Brush.linearGradient(
-    listOf(
-        Color(0xFFFA2D48).copy(alpha = 0.72f),
-        Color(0xFF9D4EDD).copy(alpha = 0.72f)
-    )
-)
-
-private val PopularBadgeGradient = Brush.linearGradient(
-    listOf(
-        Color(0xFFFA2D48),
-        Color(0xFFFF6B35)
-    )
-)
 
 @Composable
 fun ArtistProfileView(
@@ -76,6 +64,7 @@ fun ArtistProfileView(
     modifier: Modifier = Modifier
 ) {
     val isDarkTheme = isAppThemeDark()
+    val accentPalette = LocalLiquidAccentPalette.current
     val cardContainerColor = if (isDarkTheme) {
         Color.White.copy(alpha = 0.08f)
     } else {
@@ -90,7 +79,7 @@ fun ArtistProfileView(
     val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.68f) else Color(0xFF475569)
 
     val listState = rememberLazyListState()
-    var selectedFilter by remember(artistId) { mutableStateOf(ArtistDiscographyFilter.ALL) }
+    var selectedFilter by rememberSaveable(artistId) { mutableStateOf(ArtistDiscographyFilter.ALL) }
 
     val hasAlbums = remember(albums) { albums.any { it.releaseType == AlbumReleaseType.ALBUM } }
     val hasSingles = remember(albums) { albums.any { it.releaseType == AlbumReleaseType.SINGLE } }
@@ -121,7 +110,7 @@ fun ArtistProfileView(
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(36.dp),
-                            color = LiquidGlassTokens.LiquidAccentPink
+                            color = accentPalette.primary
                         )
                         Text(
                             text = "Загрузка профиля исполнителя...",
@@ -192,7 +181,14 @@ fun ArtistProfileView(
                                         modifier = Modifier
                                             .size(72.dp)
                                             .clip(CircleShape)
-                                            .background(ArtistAvatarGradient)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(
+                                                        accentPalette.badgeGradientStart,
+                                                        accentPalette.badgeGradientEnd
+                                                    )
+                                                )
+                                            )
                                             .border(1.dp, cardBorderColor, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -241,7 +237,7 @@ fun ArtistProfileView(
                                         }
 
                                         val statsParts = buildList {
-                                            val genres = artistInfo?.genres.orEmpty().take(2)
+                                            val genres = localizeGenres(artistInfo?.genres.orEmpty(), limit = 2)
                                             if (genres.isNotEmpty()) add(genres.joinToString(" • "))
                                             val tracksCount = artistInfo?.trackCount ?: 0
                                             if (tracksCount > 0) add("$tracksCount треков")
@@ -265,10 +261,10 @@ fun ArtistProfileView(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.18f else 0.12f))
+                                            .background(accentPalette.tintContainer)
                                             .border(
                                                 0.75.dp,
-                                                LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.36f),
+                                                accentPalette.tintBorder,
                                                 RoundedCornerShape(14.dp)
                                             )
                                             .clickable { onStartArtistWave(resolvedId, resolvedName) }
@@ -280,7 +276,7 @@ fun ArtistProfileView(
                                         Icon(
                                             imageVector = Icons.Filled.Waves,
                                             contentDescription = null,
-                                            tint = LiquidGlassTokens.LiquidAccentPink,
+                                            tint = accentPalette.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -288,7 +284,7 @@ fun ArtistProfileView(
                                             text = "Моя волна по исполнителю",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = LiquidGlassTokens.LiquidAccentPink
+                                            color = accentPalette.primary
                                         )
                                     }
                                 }
@@ -296,8 +292,9 @@ fun ArtistProfileView(
                         }
                     }
 
-                    // 2. 🔥 Кнопка «Популярные треки исполнителя»
+                    // 2. 🔥 Кнопка «Популярные треки» (без подзаголовка, со счётчиком треков справа)
                     item(key = "popular_tracks_button") {
+                        val totalTracks = artistInfo?.trackCount ?: 0
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -321,48 +318,67 @@ fun ArtistProfileView(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(PopularBadgeGradient),
+                                        .background(
+                                            if (accentPalette.isAccentEnabled) {
+                                                Brush.linearGradient(
+                                                    listOf(accentPalette.primary, accentPalette.secondary)
+                                                )
+                                            } else {
+                                                Brush.linearGradient(
+                                                    listOf(
+                                                        accentPalette.badgeGradientStart,
+                                                        accentPalette.badgeGradientEnd
+                                                    )
+                                                )
+                                            }
+                                        )
+                                        .then(
+                                            if (!accentPalette.isAccentEnabled) {
+                                                Modifier.border(0.75.dp, cardBorderColor, RoundedCornerShape(12.dp))
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.LocalFireDepartment,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = if (accentPalette.isAccentEnabled) accentPalette.onSolid else primaryTextColor,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
 
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Популярные треки",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp
-                                        ),
-                                        color = primaryTextColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val totalTracks = artistInfo?.trackCount ?: 0
-                                    Text(
-                                        text = if (totalTracks > 0) {
-                                            "По убыванию популярности • $totalTracks"
-                                        } else {
-                                            "По убыванию популярности"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = secondaryTextColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Text(
+                                    text = "Популярные треки",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    ),
+                                    color = primaryTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (totalTracks > 0) {
+                                        Text(
+                                            text = "$totalTracks",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = secondaryTextColor
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Открыть популярные треки",
+                                        tint = secondaryTextColor,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
-
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Открыть популярные треки",
-                                    tint = secondaryTextColor,
-                                    modifier = Modifier.size(22.dp)
-                                )
                             }
                         }
                     }
@@ -390,7 +406,7 @@ fun ArtistProfileView(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
-                                        color = LiquidGlassTokens.LiquidAccentPink
+                                        color = accentPalette.primary
                                     )
                                 } else if (filteredAlbums.isNotEmpty()) {
                                     Text(
@@ -412,7 +428,7 @@ fun ArtistProfileView(
                                                 .clip(LiquidGlassTokens.PillShape)
                                                 .background(
                                                     if (selected) {
-                                                        LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.24f else 0.14f)
+                                                        accentPalette.tintContainer
                                                     } else {
                                                         cardContainerColor
                                                     }
@@ -420,7 +436,7 @@ fun ArtistProfileView(
                                                 .border(
                                                     0.75.dp,
                                                     if (selected) {
-                                                        LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.55f)
+                                                        accentPalette.tintBorder
                                                     } else {
                                                         cardBorderColor
                                                     },
@@ -434,7 +450,7 @@ fun ArtistProfileView(
                                                 text = filter.label,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (selected) LiquidGlassTokens.LiquidAccentPink else primaryTextColor
+                                                color = if (selected) accentPalette.primary else primaryTextColor
                                             )
                                         }
                                     }
@@ -519,6 +535,7 @@ private fun ArtistAlbumRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        val accentPalette = LocalLiquidAccentPalette.current
         Box(
             modifier = Modifier
                 .size(58.dp)
@@ -526,8 +543,8 @@ private fun ArtistAlbumRow(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            Color(0xFF6366F1).copy(alpha = 0.45f),
-                            Color(0xFFFA2D48).copy(alpha = 0.45f)
+                            accentPalette.badgeGradientStart,
+                            accentPalette.badgeGradientEnd
                         )
                     )
                 ),

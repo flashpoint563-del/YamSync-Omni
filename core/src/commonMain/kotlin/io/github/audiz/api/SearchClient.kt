@@ -63,15 +63,48 @@ class SearchClient(
         val bestTypedResults = parsed.result.bestResults.mapNotNull { parseBestResultItem(it) }
         val allResults = if (bestTypedResults.isNotEmpty()) {
             val enrichedBestResults = bestTypedResults.map { item ->
-                if (item.type == "artist" && item.artist != null) {
-                    val matching = parsed.result.results.firstOrNull { it.type == "artist" && it.artist?.id == item.artist.id }?.artist
-                    if (matching != null) {
-                        val mergedGenres = if (item.artist.genres.isNotEmpty()) item.artist.genres else matching.genres
-                        val mergedCounts = item.artist.counts ?: matching.counts
-                        val mergedLikes = item.artist.likesCount ?: matching.likesCount
-                        item.copy(artist = item.artist.copy(genres = mergedGenres, counts = mergedCounts, likesCount = mergedLikes))
-                    } else item
-                } else item
+                when {
+                    item.type == "artist" && item.artist != null -> {
+                        val matching = parsed.result.results.firstOrNull {
+                            it.type == "artist" && it.artist?.id == item.artist.id
+                        }?.artist
+                        if (matching != null) {
+                            val mergedGenres = if (item.artist.genres.isNotEmpty()) item.artist.genres else matching.genres
+                            val mergedCounts = item.artist.counts ?: matching.counts
+                            val mergedLikes = item.artist.likesCount ?: matching.likesCount
+                            val mergedCoverUri = item.artist.effectiveCoverUri ?: matching.effectiveCoverUri
+                            val mergedCover = item.artist.cover ?: matching.cover
+                            item.copy(
+                                artist = item.artist.copy(
+                                    genres = mergedGenres,
+                                    counts = mergedCounts,
+                                    likesCount = mergedLikes,
+                                    coverUri = mergedCoverUri,
+                                    cover = mergedCover
+                                )
+                            )
+                        } else item
+                    }
+                    item.type == "album" && item.album != null -> {
+                        val matching = parsed.result.results.firstOrNull {
+                            it.type == "album" && it.album?.id == item.album.id
+                        }?.album
+                        if (matching != null) {
+                            item.copy(
+                                album = item.album.copy(
+                                    year = item.album.year ?: matching.year,
+                                    trackCount = if (item.album.trackCount > 0) item.album.trackCount else matching.trackCount,
+                                    genre = item.album.genre ?: matching.genre,
+                                    coverUri = item.album.effectiveCoverUri ?: matching.effectiveCoverUri,
+                                    cover = item.album.cover ?: matching.cover,
+                                    type = item.album.type ?: matching.type,
+                                    artists = item.album.artists.ifEmpty { matching.artists }
+                                )
+                            )
+                        } else item
+                    }
+                    else -> item
+                }
             }
             (enrichedBestResults + parsed.result.results).distinctBy { item ->
                 when (item.type) {
@@ -100,8 +133,14 @@ class SearchClient(
                 val id = artistObj["id"]?.jsonPrimitive?.content ?: return null
                 val name = artistObj["name"]?.jsonPrimitive?.content ?: return null
                 val likesCount = wrapper["likesCount"]?.jsonPrimitive?.content?.toIntOrNull()
-                val genres = artistObj["genres"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
-                val trackCount = artistObj["counts"]?.jsonObject?.get("tracks")?.jsonPrimitive?.content?.toIntOrNull()
+                    ?: artistObj.intOrNull("likesCount")
+                val genres = (artistObj["genres"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { g -> g.isNotBlank() } }
+                    ?: emptyList()
+                val countsObj = artistObj["counts"] as? JsonObject
+                val trackCount = countsObj?.intOrNull("tracks")
+                val directAlbums = countsObj?.intOrNull("directAlbums")
+                val coverUri = extractCoverUri(artistObj) ?: extractCoverUri(wrapper)
                 TypedResult(
                     type = "artist",
                     artist = ArtistInfo(
@@ -109,7 +148,10 @@ class SearchClient(
                         name = name,
                         likesCount = likesCount,
                         genres = genres,
-                        counts = trackCount?.let { ArtistCounts(tracks = it) }
+                        counts = if (trackCount != null || directAlbums != null) {
+                            ArtistCounts(tracks = trackCount, directAlbums = directAlbums)
+                        } else null,
+                        coverUri = coverUri
                     )
                 )
             }
@@ -141,8 +183,14 @@ class SearchClient(
                 val wrapper = obj["best_result_album"]?.jsonObject ?: return null
                 val albumObj = wrapper["album"]?.jsonObject ?: return null
                 try {
-                    val album = json.decodeFromJsonElement(AlbumInfo.serializer(), albumObj)
-                    TypedResult(type = "album", album = album)
+                    val decoded = json.decodeFromJsonElement(AlbumInfo.serializer(), albumObj)
+                    val resolvedCover = decoded.effectiveCoverUri ?: extractCoverUri(albumObj) ?: extractCoverUri(wrapper)
+                    TypedResult(
+                        type = "album",
+                        album = if (resolvedCover != null && decoded.coverUri.isNullOrBlank()) {
+                            decoded.copy(coverUri = resolvedCover)
+                        } else decoded
+                    )
                 } catch (_: Throwable) { null }
             }
             "best_result_playlist" -> {

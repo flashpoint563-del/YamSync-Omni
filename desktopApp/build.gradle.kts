@@ -35,7 +35,7 @@ compose.desktop {
         mainClass = "io.github.audiz.MainKt"
 
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
+            targetFormats(TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
 
             packageName = "Omni"
             packageVersion = appVersion.takeWhile { it.isDigit() || it == '.' }.let { if (it.count { c -> c == '.' } == 1) "$it.0" else it }

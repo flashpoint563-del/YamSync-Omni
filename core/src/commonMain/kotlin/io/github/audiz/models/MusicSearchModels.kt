@@ -86,8 +86,13 @@ data class ArtistInfo(
     val name: String,
     val likesCount: Int? = null,
     val genres: List<String> = emptyList(),
-    val counts: ArtistCounts? = null
-)
+    val counts: ArtistCounts? = null,
+    val coverUri: String? = null,
+    val cover: PersonalPlaylistCover? = null
+) {
+    val effectiveCoverUri: String?
+        get() = coverUri?.takeIf { it.isNotBlank() } ?: cover?.uri?.takeIf { it.isNotBlank() }
+}
 
 @Serializable
 data class ArtistCounts(
@@ -100,8 +105,19 @@ data class AlbumInfo(
     val id: Long,
     val title: String,
     val year: Int? = null,
-    val trackCount: Int
-)
+    val trackCount: Int = 0,
+    val genre: String? = null,
+    val coverUri: String? = null,
+    val cover: PersonalPlaylistCover? = null,
+    val type: String? = null,
+    val artists: List<TrackArtistInfo> = emptyList()
+) {
+    val effectiveCoverUri: String?
+        get() = coverUri?.takeIf { it.isNotBlank() } ?: cover?.uri?.takeIf { it.isNotBlank() }
+
+    val releaseType: AlbumReleaseType
+        get() = AlbumReleaseType.fromApi(type)
+}
 
 @Serializable
 data class TrackInfo(

@@ -76,7 +76,7 @@ class SearchSuggestionTest {
             TypedResult("track", track = track)
         ))
 
-        assertEquals("Rock, alternative • 120 треков • 450K лайков", suggestions[0].subtitle)
+        assertEquals("Рок, Альтернатива • 120 треков • 450K лайков", suggestions[0].subtitle)
         assertEquals("Garbage", suggestions[1].subtitle)
     }
 

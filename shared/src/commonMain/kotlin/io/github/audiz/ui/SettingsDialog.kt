@@ -38,7 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -65,7 +67,7 @@ data class SettingsState(
     val appTheme: String = "Dark",
     val appDesignStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
-    val accentColor: String = "purple",
+    val accentColor: String = "none",
     val musicStoragePath: String = "",
     val currentAccessToken: String = "",
     val authStatusMessage: String? = null,
@@ -131,13 +133,14 @@ fun SettingsDialog(
         actions.onClose()
     }
 
+    val settingsScrollState = rememberScrollState()
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = modifier.fillMaxSize()
     ) {
-        val settingsScrollState = rememberScrollState()
         var dragOffsetY by remember { mutableStateOf(0f) }
         val animatedOffsetY by animateFloatAsState(targetValue = dragOffsetY)
 
@@ -587,32 +590,77 @@ fun SettingsDialog(
                                 Spacer(modifier = Modifier.height(10.dp))
 
                                 // 🎨 Цветовой акцент
-                                Text(
-                                    text = "Цветовой акцент",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
+                                val selectedAccent = AppAccentColor.fromKey(state.accentColor)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Цветовой акцент",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selectedAccent.isAccentEnabled) {
+                                            selectedAccent.previewColor.copy(alpha = 0.22f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.10f)
+                                        },
+                                        border = BorderStroke(
+                                            0.75.dp,
+                                            if (selectedAccent.isAccentEnabled) {
+                                                selectedAccent.previewColor.copy(alpha = 0.55f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.22f)
+                                            }
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (selectedAccent.isAccentEnabled) selectedAccent.title else "Выключен",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (selectedAccent.isAccentEnabled) selectedAccent.previewColor else Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Основной цвет кнопок, слайдеров, индикаторов и активных элементов",
+                                    text = "По умолчанию выключен — интерфейс остаётся нейтральным стеклом; при выборе окрашивает акценты, кнопки и индикаторы",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.65f)
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                val selectedAccent = AppAccentColor.fromKey(state.accentColor)
+                                GlassSelectionRow(
+                                    title = "Нейтральное стекло (выключен)",
+                                    subtitle = "Чистые монохромные блики без цветового акцента",
+                                    selected = !selectedAccent.isAccentEnabled,
+                                    onClick = { actions.onSaveAccentColor(AppAccentColor.NONE.key) }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
                                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                    val columns = if (maxWidth >= 420.dp) 6 else 4
+                                    val columns = if (maxWidth >= 420.dp) 5 else 4
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        AppAccentColor.entries.chunked(columns).forEach { rowItems ->
+                                        AppAccentColor.selectableSwatches.chunked(columns).forEach { rowItems ->
                                             Row(modifier = Modifier.fillMaxWidth()) {
                                                 rowItems.forEach { accent ->
                                                     val isSelected = accent == selectedAccent
+                                                    val checkTint = if (accent.previewColor.luminance() > 0.55f) {
+                                                        Color(0xFF0F172A)
+                                                    } else {
+                                                        Color.White
+                                                    }
                                                     Column(
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .clip(RoundedCornerShape(10.dp))
-                                                            .clickable { actions.onSaveAccentColor(accent.key) }
+                                                            .clickable {
+                                                                val nextKey = if (isSelected) AppAccentColor.NONE.key else accent.key
+                                                                actions.onSaveAccentColor(nextKey)
+                                                            }
                                                             .pointerHoverIcon(PointerIcon.Hand)
                                                             .padding(vertical = 4.dp),
                                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -622,19 +670,24 @@ fun SettingsDialog(
                                                             modifier = Modifier
                                                                 .size(42.dp)
                                                                 .border(
-                                                                    width = 2.dp,
-                                                                    color = if (isSelected) accent.previewColor else Color.Transparent,
+                                                                    width = if (isSelected) 2.dp else 0.75.dp,
+                                                                    color = if (isSelected) accent.previewColor else Color.White.copy(alpha = 0.18f),
                                                                     shape = CircleShape
                                                                 )
                                                                 .padding(4.dp)
-                                                                .background(accent.previewColor, CircleShape),
+                                                                .background(
+                                                                    Brush.linearGradient(
+                                                                        listOf(accent.previewColor, accent.secondaryColor)
+                                                                    ),
+                                                                    CircleShape
+                                                                ),
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             if (isSelected) {
                                                                 Icon(
                                                                     imageVector = Icons.Filled.Check,
                                                                     contentDescription = null,
-                                                                    tint = Color.Black.copy(alpha = 0.78f),
+                                                                    tint = checkTint,
                                                                     modifier = Modifier.size(18.dp)
                                                                 )
                                                             }

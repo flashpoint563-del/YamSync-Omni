@@ -109,6 +109,8 @@ class SearchViewModel(
     var errorMessage by mutableStateOf<String?>(null)
     var searchResult by mutableStateOf<YandexMusicResponse?>(null)
         private set
+    var searchSessionId by mutableLongStateOf(0L)
+        private set
 
     // 📊 Список уже загруженных детальных треков (делегирован в TrackListCoordinator)
     val loadedTracks: androidx.compose.runtime.snapshots.SnapshotStateList<FullTrackInfo>
@@ -965,10 +967,28 @@ class SearchViewModel(
         return coordinator
     }
 
+    private val retiredTrackListKeys = mutableListOf<Long>()
+    var retiredTrackListKeysVersion by mutableIntStateOf(0)
+        private set
+
+    private fun retireTrackListKeys(keys: List<Long>) {
+        if (keys.isEmpty()) return
+        retiredTrackListKeys.addAll(keys)
+        retiredTrackListKeysVersion++
+    }
+
+    fun consumeRetiredTrackListKeys(): List<Long> {
+        if (retiredTrackListKeys.isEmpty()) return emptyList()
+        val copy = retiredTrackListKeys.toList()
+        retiredTrackListKeys.clear()
+        return copy
+    }
+
     private fun closeAllTrackListPreviews() {
-        val closed = trackListNavigation.clearPreviews()
+        val closed = trackListNavigation.clearPreviewsWithKeys()
         if (closed.isEmpty()) return
-        closed.forEach { it.dispose() }
+        closed.forEach { it.list.dispose() }
+        retireTrackListKeys(closed.map { it.key })
         isLoading = trackListNavigation.active.isCoordinatorLoading
     }
 
@@ -1008,6 +1028,12 @@ class SearchViewModel(
 
     val currentTrackListKey: Long
         get() = trackListNavigation.displayedKey
+
+    val previousTrackListCoordinator: TrackListCoordinator?
+        get() = trackListNavigation.previous
+
+    val previousTrackListKey: Long?
+        get() = trackListNavigation.previousKey
 
     private fun browseTrackList(
         session: LastPlaybackSession,
@@ -1660,6 +1686,7 @@ class SearchViewModel(
             val local = findMatchingLocalTracks(query)
             if (local.isNotEmpty()) {
                 val typedResults = local.map { TypedResult("track", track = it.toTrackInfo()) }
+                searchSessionId++
                 searchResult = YandexMusicResponse(result = SearchResult(text = query, results = typedResults))
                 return
             }
@@ -1690,10 +1717,12 @@ class SearchViewModel(
                     val onlineList = onlineResult?.result?.results.orEmpty()
                     val merged = localTypedResults + onlineList
                     val baseResult = onlineResult?.result ?: SearchResult(text = query)
+                    searchSessionId++
                     searchResult = (onlineResult ?: YandexMusicResponse()).copy(
                         result = baseResult.copy(results = merged)
                     )
                 } else if (onlineResult != null) {
+                    searchSessionId++
                     searchResult = onlineResult
                 } else {
                     errorMessage = "Не удалось выполнить поиск"
@@ -1838,7 +1867,10 @@ class SearchViewModel(
         if (trackListNavigation.isPreview) {
             val selected = trackListNavigation.selectTrackWithDiscarded()
             selected?.discarded?.forEach { it.dispose() }
-            if (selected != null) playbackSessionManager.recordSession(selected.session)
+            if (selected != null) {
+                retireTrackListKeys(selected.discardedKeys)
+                playbackSessionManager.recordSession(selected.session)
+            }
             trackListCoordinator.isBrowsingPreview = false
             playlistManager.currentOpenUserPlaylist = trackListCoordinator.viewedUserPlaylist
             playTrack(trackId, trackTitle, artistName)
@@ -2506,6 +2538,7 @@ class SearchViewModel(
         val popped = trackListNavigation.popPreview()
         if (popped != null) {
             popped.closed.dispose()
+            if (popped.key >= 0L) retireTrackListKeys(listOf(popped.key))
             isLoading = trackListCoordinator.isCoordinatorLoading
             isTracksListVisible = popped.returnToParent
             return
@@ -2569,7 +2602,10 @@ class SearchViewModel(
         if (trackListNavigation.isPreview && trackListCoordinator.loadedTracks.any { it.id == trackId || it.realId == trackId }) {
             val selected = trackListNavigation.selectTrackWithDiscarded()
             selected?.discarded?.forEach { it.dispose() }
-            if (selected != null) playbackSessionManager.recordSession(selected.session)
+            if (selected != null) {
+                retireTrackListKeys(selected.discardedKeys)
+                playbackSessionManager.recordSession(selected.session)
+            }
             trackListCoordinator.isBrowsingPreview = false
             playlistManager.currentOpenUserPlaylist = trackListCoordinator.viewedUserPlaylist
         }

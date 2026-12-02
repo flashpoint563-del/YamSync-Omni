@@ -34,7 +34,7 @@ android {
         val variant = this
         outputs.all {
             val output = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            val baseName = "yamsync"
+            val baseName = "Omni"
             output?.outputFileName = if (variant.buildType.name == "release") {
                 "$baseName-$appVersion.apk"
             } else {

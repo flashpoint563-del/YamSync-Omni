@@ -405,6 +405,7 @@ fun LiquidGlassMiniPlayerBar(
                 animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessMedium)
             )
             if (!isHiddenForMorph && orbAppear > 0.02f) {
+                val accentPalette = LocalLiquidAccentPalette.current
                 val isNextOrb = visualOffsetX < 0f
                 val orbAlign = if (isNextOrb) Alignment.CenterEnd else Alignment.CenterStart
                 val orbIcon = if (isNextOrb) Icons.Filled.SkipNext else Icons.Filled.SkipPrevious
@@ -412,7 +413,7 @@ fun LiquidGlassMiniPlayerBar(
                 val orbSlideShift = with(density) { 12.dp.toPx() } * (1f - orbAppear) * (if (isNextOrb) 1f else -1f)
                 val orbAlpha = (orbAppear * 1.25f).coerceIn(0f, 1f) * (if (canTriggerDirection) 1f else 0.35f)
                 val orbTint = if (isThresholdReached) {
-                    LiquidGlassTokens.LiquidAccentPink
+                    accentPalette.primary
                 } else {
                     contentColor.copy(alpha = if (isDarkTheme) 0.92f else 0.88f)
                 }
@@ -435,7 +436,7 @@ fun LiquidGlassMiniPlayerBar(
                         )
                         .background(
                             if (isThresholdReached) {
-                                LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.28f else 0.20f)
+                                accentPalette.tintContainer
                             } else {
                                 Color.Transparent
                             }
@@ -526,6 +527,7 @@ internal fun LiquidGlassMiniPlayerRowContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val accentPalette = LocalLiquidAccentPalette.current
                     // 🎨 Обложка альбома слева: тап по ней ставит на паузу / запускает трек
                     Box(
                         modifier = Modifier
@@ -535,8 +537,8 @@ internal fun LiquidGlassMiniPlayerRowContent(
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        Color(0xFF9D4EDD),
-                                        Color(0xFFFA2D48)
+                                        accentPalette.badgeGradientStart,
+                                        accentPalette.badgeGradientEnd
                                     )
                                 )
                             )
@@ -693,12 +695,17 @@ internal fun LiquidGlassMiniPlayerRowContent(
         }
 
         // ⏱ Тонкая встроенная полоска прогресса (2.5 dp) без рекомпозиций и layout-проходов
+        val accentPalette = LocalLiquidAccentPalette.current
         val progressBg = if (isDarkTheme) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
-        val progressFillColors = remember(isDarkTheme) {
+        val progressFillColors = remember(isDarkTheme, accentPalette.primary) {
             if (isDarkTheme) {
-                listOf(Color.White.copy(alpha = 0.85f), Color.White)
+                if (accentPalette.isAccentEnabled) {
+                    listOf(accentPalette.primary.copy(alpha = 0.88f), accentPalette.primary)
+                } else {
+                    listOf(Color.White.copy(alpha = 0.85f), Color.White)
+                }
             } else {
-                listOf(LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.85f), LiquidGlassTokens.LiquidAccentPink)
+                listOf(accentPalette.primary.copy(alpha = 0.85f), accentPalette.primary)
             }
         }
         val positionProvider = actions.positionStateProvider

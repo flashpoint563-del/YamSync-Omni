@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +60,7 @@ import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.TrackOrigin
 import io.github.audiz.models.isLocal
 import io.github.audiz.models.isLocalTrackId
+import io.github.audiz.models.localizeGenre
 import io.github.audiz.models.resolvedYandexTrackId
 import io.github.audiz.playlist.PlaylistDownloadProgress
 import io.github.audiz.tracklist.TrackListScrollRequest
@@ -252,7 +254,8 @@ fun ArtistTracksList(
     val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.70f) else Color(0xFF475569)
 
-    var isShuffleFabVisible by remember(title) { mutableStateOf(true) }
+    var isShuffleFabVisible by rememberSaveable(title) { mutableStateOf(true) }
+    val accentPalette = LocalLiquidAccentPalette.current
     LaunchedEffect(title, tracks.isEmpty()) {
         if (tracks.isNotEmpty()) {
             isShuffleFabVisible = true
@@ -448,8 +451,7 @@ fun ArtistTracksList(
                                 containerColor = cardContainerColor,
                                 borderColor = cardBorderColor,
                                 primaryTextColor = primaryTextColor,
-                                secondaryTextColor = secondaryTextColor,
-                                isDarkTheme = isDarkTheme
+                                secondaryTextColor = secondaryTextColor
                             )
                         }
                     }
@@ -599,7 +601,7 @@ fun ArtistTracksList(
                         Icon(
                             imageVector = Icons.Filled.Shuffle,
                             contentDescription = "Перемешать и воспроизвести плейлист",
-                            tint = LiquidGlassTokens.LiquidAccentPink,
+                            tint = accentPalette.primary,
                             modifier = Modifier.size(25.dp)
                         )
                     }
@@ -652,6 +654,7 @@ private fun AlbumContextHeaderCard(
         }
     }
 
+    val accentPalette = LocalLiquidAccentPalette.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -702,7 +705,7 @@ private fun AlbumContextHeaderCard(
                                 Icon(
                                     imageVector = Icons.Filled.Person,
                                     contentDescription = null,
-                                    tint = LiquidGlassTokens.LiquidAccentPink,
+                                    tint = accentPalette.primary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
@@ -748,8 +751,8 @@ private fun AlbumContextHeaderCard(
                             .background(
                                 Brush.linearGradient(
                                     listOf(
-                                        Color(0xFF6366F1).copy(alpha = 0.50f),
-                                        Color(0xFFFA2D48).copy(alpha = 0.50f)
+                                        accentPalette.badgeGradientStart,
+                                        accentPalette.badgeGradientEnd
                                     )
                                 )
                             ),
@@ -788,7 +791,7 @@ private fun AlbumContextHeaderCard(
                         )
                         val meta = buildList {
                             album.year?.takeIf { it > 0 }?.let { add(it.toString()) }
-                            album.genre?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            album.genre?.takeIf { it.isNotBlank() }?.let { add(localizeGenre(it)) }
                             val count = maxOf(album.trackCount, totalTracksCount, tracks.size)
                             if (count > 0) add("$count треков")
                         }.joinToString(" • ")
@@ -820,7 +823,7 @@ private fun AlbumContextHeaderCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(LiquidGlassTokens.LiquidAccentPink)
+                                .background(accentPalette.primary)
                                 .clickable(enabled = tracks.isNotEmpty(), onClick = onPlayAlbum)
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -830,7 +833,7 @@ private fun AlbumContextHeaderCard(
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = accentPalette.onSolid,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -838,7 +841,7 @@ private fun AlbumContextHeaderCard(
                                 text = "Слушать",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
+                                color = accentPalette.onSolid,
                                 maxLines = 1
                             )
                         }
@@ -847,9 +850,14 @@ private fun AlbumContextHeaderCard(
                             val downloadBg = if (allAlbumDownloaded) {
                                 Color(0xFF1D9E75).copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
                             } else {
-                                LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.18f else 0.11f)
+                                accentPalette.tintContainer
                             }
-                            val downloadFg = if (allAlbumDownloaded) Color(0xFF1D9E75) else LiquidGlassTokens.LiquidAccentPink
+                            val downloadFg = if (allAlbumDownloaded) Color(0xFF1D9E75) else accentPalette.primary
+                            val downloadBorder = if (allAlbumDownloaded) {
+                                Color(0xFF1D9E75).copy(alpha = 0.36f)
+                            } else {
+                                accentPalette.tintBorder
+                            }
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
@@ -857,7 +865,7 @@ private fun AlbumContextHeaderCard(
                                     .background(downloadBg)
                                     .border(
                                         0.75.dp,
-                                        downloadFg.copy(alpha = 0.36f),
+                                        downloadBorder,
                                         RoundedCornerShape(14.dp)
                                     )
                                     .clickable(
@@ -906,9 +914,9 @@ private fun LikesDownloadBannerCard(
     containerColor: Color,
     borderColor: Color,
     primaryTextColor: Color,
-    secondaryTextColor: Color,
-    isDarkTheme: Boolean
+    secondaryTextColor: Color
 ) {
+    val accentPalette = LocalLiquidAccentPalette.current
     val isLikesDownloading = playlistDownloadProgress?.playlistId == "likes"
     val isOtherDownloadActive = playlistDownloadProgress != null && !isLikesDownloading
 
@@ -937,13 +945,13 @@ private fun LikesDownloadBannerCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.20f else 0.12f)),
+                        .background(accentPalette.tintContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Favorite,
                         contentDescription = null,
-                        tint = LiquidGlassTokens.LiquidAccentPink,
+                        tint = accentPalette.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -970,10 +978,10 @@ private fun LikesDownloadBannerCard(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
-                            .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDarkTheme) 0.22f else 0.12f))
+                            .background(accentPalette.tintContainer)
                             .border(
                                 0.75.dp,
-                                LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.40f),
+                                accentPalette.tintBorder,
                                 RoundedCornerShape(12.dp)
                             )
                             .clickable(
@@ -988,14 +996,14 @@ private fun LikesDownloadBannerCard(
                         Icon(
                             imageVector = Icons.Filled.CloudDownload,
                             contentDescription = null,
-                            tint = LiquidGlassTokens.LiquidAccentPink,
+                            tint = accentPalette.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = if (isOtherDownloadActive) "Занят..." else "Скачать всё",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = LiquidGlassTokens.LiquidAccentPink,
+                            color = accentPalette.primary,
                             maxLines = 1
                         )
                     }
@@ -1012,6 +1020,7 @@ private fun CollectionDownloadProgressBar(
     primaryTextColor: Color,
     secondaryTextColor: Color
 ) {
+    val accentPalette = LocalLiquidAccentPalette.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1060,7 +1069,7 @@ private fun CollectionDownloadProgressBar(
         if (progress.isIndeterminate) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                color = LiquidGlassTokens.LiquidAccentPink
+                color = accentPalette.primary
             )
         } else {
             val fraction = if (progress.totalCount > 0) {
@@ -1069,7 +1078,7 @@ private fun CollectionDownloadProgressBar(
             LinearProgressIndicator(
                 progress = { fraction },
                 modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                color = LiquidGlassTokens.LiquidAccentPink
+                color = accentPalette.primary
             )
         }
     }

@@ -71,6 +71,7 @@ fun LiquidGlassHomeHub(
     val scrollState = rememberScrollState()
     val backdropHazeState = remember { HazeState() }
     val isDarkTheme = isAppThemeDark()
+    val accentPalette = LocalLiquidAccentPalette.current
 
     val isWaveActive = viewModel.isWaveMode && (viewModel.playerIsPlaying || viewModel.playerIsPaused)
     val ambientCoverUri = if (isWaveActive) {
@@ -84,9 +85,9 @@ fun LiquidGlassHomeHub(
     }
 
     val targetPrimaryGlow = ambientPalette?.left?.takeIf { it != Color.Transparent }
-        ?: LiquidGlassTokens.LiquidAccentPink
+        ?: accentPalette.ambientPrimary
     val targetSecondaryGlow = ambientPalette?.right?.takeIf { it != Color.Transparent }
-        ?: LiquidGlassTokens.LiquidAccentPurple
+        ?: accentPalette.ambientSecondary
 
     val primaryGlow by animateColorAsState(
         targetValue = targetPrimaryGlow,
@@ -399,11 +400,12 @@ private fun BentoHeroAndQuickSection(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val accentPalette = LocalLiquidAccentPalette.current
                     BentoPrimaryActionTile(
                         title = "Мне нравится",
                         subtitle = likesSubtitle,
                         icon = Icons.Filled.Favorite,
-                        accentColor = LiquidGlassTokens.LiquidAccentPink,
+                        accentColor = accentPalette.primary,
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
                         onClick = { viewModel.loadLikesPlaylist() },
@@ -506,11 +508,12 @@ private fun BentoHeroAndQuickSection(
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val accentPalette = LocalLiquidAccentPalette.current
                         BentoPrimaryActionTile(
                             title = "Мне нравится",
                             subtitle = likesSubtitle,
                             icon = Icons.Filled.Favorite,
-                            accentColor = LiquidGlassTokens.LiquidAccentPink,
+                            accentColor = accentPalette.primary,
                             backdropHazeState = backdropHazeState,
                             isDarkTheme = isDarkTheme,
                             onClick = { viewModel.loadLikesPlaylist() },
@@ -1062,12 +1065,13 @@ private fun LiquidResumeSessionCard(
     onResume: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accentPalette = LocalLiquidAccentPalette.current
     BentoGlassTile(
         backdropHazeState = backdropHazeState,
         isDarkTheme = isDarkTheme,
         onClick = onResume,
         cornerRadius = 18.dp,
-        tintColor = LiquidGlassTokens.LiquidAccentPink,
+        tintColor = if (accentPalette.isAccentEnabled) accentPalette.primary else null,
         tintAlpha = if (isDarkTheme) 0.13f else 0.08f,
         modifier = modifier.fillMaxWidth()
     ) {
@@ -1081,14 +1085,14 @@ private fun LiquidResumeSessionCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.18f))
-                    .border(0.75.dp, LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.35f), CircleShape),
+                    .background(accentPalette.tintContainer)
+                    .border(0.75.dp, accentPalette.tintBorder, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
                     contentDescription = null,
-                    tint = LiquidGlassTokens.LiquidAccentPink,
+                    tint = accentPalette.primary,
                     modifier = Modifier.size(21.dp)
                 )
             }
@@ -1122,10 +1126,10 @@ private fun LiquidResumeSessionCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(100.dp))
-                    .background(LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.20f))
+                    .background(accentPalette.tintContainer)
                     .border(
                         width = 0.75.dp,
-                        color = LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.45f),
+                        color = accentPalette.tintBorder,
                         shape = RoundedCornerShape(100.dp)
                     )
                     .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -1137,7 +1141,7 @@ private fun LiquidResumeSessionCard(
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = "Слушать",
-                        tint = LiquidGlassTokens.LiquidAccentPink,
+                        tint = accentPalette.primary,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
@@ -1307,6 +1311,8 @@ private fun LiquidLocalLibrarySection(
     onOpenMediaLibrary: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accentPalette = LocalLiquidAccentPalette.current
+    val listState = rememberLazyListState()
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier
@@ -1327,7 +1333,7 @@ private fun LiquidLocalLibrarySection(
                 text = "Все >",
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = FontWeight.SemiBold,
-                    color = LiquidGlassTokens.LiquidAccentPink
+                    color = accentPalette.primary
                 ),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -1338,6 +1344,7 @@ private fun LiquidLocalLibrarySection(
         }
 
         LazyRow(
+            state = listState,
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(horizontal = 2.dp)

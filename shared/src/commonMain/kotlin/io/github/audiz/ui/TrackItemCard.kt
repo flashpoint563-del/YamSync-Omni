@@ -91,13 +91,6 @@ fun TrackItemCard(
  * - Три вертикальные точки справа с контекстным меню всех действий.
  * - Тонкий разделитель Inset Divider.
  */
-private val FallbackCoverGradient = Brush.linearGradient(
-    listOf(
-        Color(0xFF9D4EDD).copy(alpha = 0.5f),
-        Color(0xFFFA2D48).copy(alpha = 0.5f)
-    )
-)
-
 @Composable
 private fun LiquidGlassTrackItemRow(
     track: FullTrackInfo,
@@ -109,7 +102,8 @@ private fun LiquidGlassTrackItemRow(
     val artistsString = remember(track.id, track.artists) { track.artists.joinToString { it.name } }
     var menuExpanded by remember { mutableStateOf(false) }
     val isDarkTheme = isAppThemeDark()
-    val highlightAccent = LiquidGlassTokens.LiquidAccentPink
+    val accentPalette = LocalLiquidAccentPalette.current
+    val highlightAccent = accentPalette.primary
 
     Column(
         modifier = modifier
@@ -167,8 +161,8 @@ private fun LiquidGlassTrackItemRow(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Filled.Pause,
-                                contentDescription = "Пауза",
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = "Воспроизвести",
                                 tint = highlightAccent,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -190,7 +184,14 @@ private fun LiquidGlassTrackItemRow(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(FallbackCoverGradient),
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    accentPalette.badgeGradientStart,
+                                    accentPalette.badgeGradientEnd
+                                )
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (coverBitmap != null) {
@@ -221,8 +222,8 @@ private fun LiquidGlassTrackItemRow(
                                 NowPlayingIndicator(isPlaying = true, color = Color.White, maxHeight = 16.dp)
                             } else {
                                 Icon(
-                                    imageVector = Icons.Filled.Pause,
-                                    contentDescription = "Пауза",
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Воспроизвести",
                                     tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -249,7 +250,7 @@ private fun LiquidGlassTrackItemRow(
                             fontWeight = if (state.isActive) FontWeight.Bold else FontWeight.SemiBold,
                             fontSize = 15.sp
                         ),
-                        color = if (state.isActive) LiquidGlassTokens.LiquidAccentPink else MaterialTheme.colorScheme.onSurface,
+                        color = if (state.isActive) highlightAccent else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -322,7 +323,7 @@ private fun LiquidGlassTrackItemRow(
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp).padding(2.dp),
                         strokeWidth = 2.dp,
-                        color = LiquidGlassTokens.LiquidAccentPink
+                        color = highlightAccent
                     )
                 } else {
                     Box {
@@ -365,7 +366,7 @@ private fun LiquidGlassTrackItemRow(
                                     Icon(
                                         imageVector = if (state.isInPlaylist) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
                                         contentDescription = null,
-                                        tint = if (state.isInPlaylist) LiquidGlassTokens.LiquidAccentPink else MaterialTheme.colorScheme.onSurface
+                                        tint = if (state.isInPlaylist) highlightAccent else MaterialTheme.colorScheme.onSurface
                                     )
                                 },
                                 onClick = {
@@ -382,7 +383,7 @@ private fun LiquidGlassTrackItemRow(
                                     Icon(
                                         imageVector = if (state.isDownloaded) Icons.Filled.Check else Icons.Filled.CloudDownload,
                                         contentDescription = null,
-                                        tint = if (state.isDownloaded) LiquidGlassTokens.LiquidAccentPink else MaterialTheme.colorScheme.onSurface
+                                        tint = if (state.isDownloaded) highlightAccent else MaterialTheme.colorScheme.onSurface
                                     )
                                 },
                                 onClick = {

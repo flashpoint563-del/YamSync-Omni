@@ -51,7 +51,8 @@ fun SearchInputField(
     @Suppress("UNUSED_PARAMETER") designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     modifier: Modifier = Modifier,
     loadSuggestions: suspend (String) -> List<SearchSuggestion> = { emptyList() },
-    onSuggestionClick: (SearchSuggestion) -> Unit = {}
+    onSuggestionClick: (SearchSuggestion) -> Unit = {},
+    enableBackToDismiss: Boolean = true
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -67,6 +68,15 @@ fun SearchInputField(
     var suggestionsDismissed by remember(query, isFocused) { mutableStateOf(false) }
     var selectedSuggestion by remember(query, suggestions) { mutableStateOf(-1) }
     val suggestionsExpanded = isFocused && !isLink && !isLoading && !suggestionsDismissed && suggestions.isNotEmpty()
+
+    BackHandler(enabled = enableBackToDismiss && (suggestionsExpanded || isFocused)) {
+        if (suggestionsExpanded) {
+            suggestionsDismissed = true
+        } else {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+        }
+    }
 
     LaunchedEffect(query, isFocused, isLink, isLoading, suggestionsDismissed) {
         suggestions = emptyList()

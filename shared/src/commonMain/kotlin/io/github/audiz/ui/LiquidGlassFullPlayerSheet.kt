@@ -271,6 +271,7 @@ fun LiquidGlassFullPlayerSheet(
     }
 
     val isTrackPlaying = state.isPlaying && !state.isPaused
+    val accentPalette = LocalLiquidAccentPalette.current
     val primaryFallback = MaterialTheme.colorScheme.primary
     val tertiaryFallback = MaterialTheme.colorScheme.tertiary
     val animatedAmbilightLeft by animateColorAsState(
@@ -282,10 +283,11 @@ fun LiquidGlassFullPlayerSheet(
         animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
     )
     val animatedAmbilightRight by animateColorAsState(
-        targetValue = ambilightPalette?.right ?: LiquidGlassTokens.LiquidAccentPurple,
+        targetValue = ambilightPalette?.right ?: accentPalette.secondary,
         animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
     )
     val primaryAccent = animatedAmbilightCenter
+    val controlAccent = accentPalette.primary
 
     val sheetBgHazeState = remember { HazeState() }
     val sheetFallbackBg = if (isDark) Color(0xFF101014) else Color(0xFFF7F7FA)
@@ -941,12 +943,12 @@ fun LiquidGlassFullPlayerSheet(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (state.isFavorite) LiquidGlassTokens.LiquidAccentPink.copy(alpha = 0.18f) else Color.Transparent)
+                                .background(if (state.isFavorite) accentPalette.tintContainer else Color.Transparent)
                         ) {
                             Icon(
                                 imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 contentDescription = if (state.isFavorite) "Удалить из «Мне нравится»" else "В «Мне нравится»",
-                                tint = if (state.isFavorite) LiquidGlassTokens.LiquidAccentPink else secondaryIconTint,
+                                tint = if (state.isFavorite) controlAccent else secondaryIconTint,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -995,8 +997,8 @@ fun LiquidGlassFullPlayerSheet(
                         LiquidGlassTransportButton(
                             icon = Icons.Filled.Shuffle,
                             contentDescription = "Случайный порядок",
-                            tint = if (state.isShuffle) LiquidGlassTokens.LiquidAccentPink else tertiaryIconTint,
-                            haloColor = if (state.isShuffle) LiquidGlassTokens.LiquidAccentPink else contentColor,
+                            tint = if (state.isShuffle) controlAccent else tertiaryIconTint,
+                            haloColor = if (state.isShuffle) controlAccent else contentColor,
                             buttonSize = sideSlotButtonSize,
                             iconSize = 24.dp,
                             onClick = { actions.onToggleShuffle.invoke() }
@@ -1060,8 +1062,8 @@ fun LiquidGlassFullPlayerSheet(
                                 RepeatMode3.ALL -> "Повтор плейлиста"
                                 RepeatMode3.ONE -> "Повтор трека"
                             },
-                            tint = if (repeatActive) LiquidGlassTokens.LiquidAccentPink else tertiaryIconTint,
-                            haloColor = if (repeatActive) LiquidGlassTokens.LiquidAccentPink else contentColor,
+                            tint = if (repeatActive) controlAccent else tertiaryIconTint,
+                            haloColor = if (repeatActive) controlAccent else contentColor,
                             buttonSize = sideSlotButtonSize,
                             iconSize = 24.dp,
                             onClick = { actions.onToggleRepeat.invoke() }
@@ -1115,9 +1117,9 @@ fun LiquidGlassFullPlayerSheet(
                         LiquidActionBarButton(
                             icon = Icons.AutoMirrored.Filled.FormatListBulleted,
                             contentDescription = "Очередь",
-                            tint = if (state.isQueueOpen) LiquidGlassTokens.LiquidAccentPink else defaultActionTint,
+                            tint = if (state.isQueueOpen) controlAccent else defaultActionTint,
                             isActive = state.isQueueOpen,
-                            indicatorColor = LiquidGlassTokens.LiquidAccentPink,
+                            indicatorColor = controlAccent,
                             buttonSize = actionButtonSize,
                             iconSize = actionIconSize,
                             onClick = {
@@ -1132,9 +1134,9 @@ fun LiquidGlassFullPlayerSheet(
                         LiquidActionBarButton(
                             icon = Icons.Default.Tune,
                             contentDescription = "Эквалайзер",
-                            tint = if (state.isEqualizerActive) LiquidGlassTokens.LiquidAccentPink else defaultActionTint,
+                            tint = if (state.isEqualizerActive) controlAccent else defaultActionTint,
                             isActive = state.isEqualizerActive,
-                            indicatorColor = LiquidGlassTokens.LiquidAccentPink,
+                            indicatorColor = controlAccent,
                             buttonSize = actionButtonSize,
                             iconSize = actionIconSize,
                             onClick = { actions.onOpenEqualizer?.invoke() }
@@ -1146,7 +1148,7 @@ fun LiquidGlassFullPlayerSheet(
                         if (state.isSavingToDisk) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(actionIconSize),
-                                color = LiquidGlassTokens.LiquidAccentPink,
+                                color = controlAccent,
                                 strokeWidth = 2.dp
                             )
                         } else {
@@ -1159,9 +1161,9 @@ fun LiquidGlassFullPlayerSheet(
                                 } else {
                                     "Скачать"
                                 },
-                                tint = if (state.isRecordToDisk) LiquidGlassTokens.LiquidAccentPink else defaultActionTint,
+                                tint = if (state.isRecordToDisk) controlAccent else defaultActionTint,
                                 isActive = state.isRecordToDisk,
-                                indicatorColor = LiquidGlassTokens.LiquidAccentPink,
+                                indicatorColor = controlAccent,
                                 enabled = actions.onToggleRecordToDisk != null,
                                 buttonSize = actionButtonSize,
                                 iconSize = actionIconSize,
@@ -1175,9 +1177,9 @@ fun LiquidGlassFullPlayerSheet(
                         LiquidActionBarButton(
                             icon = if (state.isInPlaylist) Icons.Filled.PlaylistAddCheck else Icons.Filled.PlaylistAdd,
                             contentDescription = "Плейлисты",
-                            tint = if (state.isInPlaylist) LiquidGlassTokens.LiquidAccentPink else defaultActionTint,
+                            tint = if (state.isInPlaylist) controlAccent else defaultActionTint,
                             isActive = state.isInPlaylist,
-                            indicatorColor = LiquidGlassTokens.LiquidAccentPink,
+                            indicatorColor = controlAccent,
                             enabled = actions.onAddToPlaylist != null,
                             buttonSize = actionButtonSize,
                             iconSize = actionIconSize,
@@ -1190,9 +1192,9 @@ fun LiquidGlassFullPlayerSheet(
                         LiquidActionBarButton(
                             icon = Icons.Filled.Bedtime,
                             contentDescription = "Таймер сна",
-                            tint = if (state.isSleepTimerActive) LiquidGlassTokens.LiquidAccentPink else defaultActionTint,
+                            tint = if (state.isSleepTimerActive) controlAccent else defaultActionTint,
                             isActive = state.isSleepTimerActive,
-                            indicatorColor = LiquidGlassTokens.LiquidAccentPink,
+                            indicatorColor = controlAccent,
                             enabled = actions.onOpenSleepTimer != null,
                             buttonSize = actionButtonSize,
                             iconSize = actionIconSize,
@@ -1205,9 +1207,9 @@ fun LiquidGlassFullPlayerSheet(
                         LiquidActionBarButton(
                             icon = if (state.isLyricsVisible) Icons.Filled.Lyrics else Icons.Outlined.Lyrics,
                             contentDescription = if (state.isLyricsVisible) "Скрыть текст" else "Текст песни",
-                            tint = if (state.isLyricsVisible) LiquidGlassTokens.LiquidAccentPink else defaultActionTint,
+                            tint = if (state.isLyricsVisible) controlAccent else defaultActionTint,
                             isActive = state.isLyricsVisible,
-                            indicatorColor = LiquidGlassTokens.LiquidAccentPink,
+                            indicatorColor = controlAccent,
                             enabled = actions.onToggleLyrics != null,
                             buttonSize = actionButtonSize,
                             iconSize = actionIconSize,
@@ -1270,7 +1272,7 @@ fun LiquidGlassFullPlayerSheet(
                                         width = 0.75.dp,
                                         brush = Brush.horizontalGradient(
                                             colors = listOf(
-                                                LiquidGlassTokens.LiquidAccentPink.copy(alpha = if (isDark) 0.36f else 0.42f),
+                                                accentPalette.tintBorder,
                                                 Color.White.copy(alpha = if (isDark) 0.24f else 0.62f),
                                                 animatedAmbilightRight.copy(alpha = if (isDark) 0.28f else 0.34f)
                                             )

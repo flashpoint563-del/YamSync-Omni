@@ -159,11 +159,17 @@ fun LiquidGlassDarkThemeOverlay(
     content: @Composable () -> Unit
 ) {
     val current = MaterialTheme.colorScheme
-    val isCurrentlyDark = isAppThemeDark()
-    // В светлой теме яркий акцент для тёмного стекла хранится в inversePrimary
-    val darkPrimary = if (isCurrentlyDark) current.primary else current.inversePrimary
-    val darkOnPrimary = if (isCurrentlyDark) current.onPrimary else Color(0xFF0E1118)
-    val darkPrimaryContainer = if (isCurrentlyDark) current.primaryContainer else current.inversePrimary.copy(alpha = 0.24f)
+    val currentPalette = LocalLiquidAccentPalette.current
+    val overlayPalette = androidx.compose.runtime.remember(currentPalette) {
+        buildLiquidAccentPalette(isDark = true, accent = currentPalette.accent)
+    }
+    val darkPrimary = overlayPalette.primary
+    val darkOnPrimary = overlayPalette.onSolid
+    val darkPrimaryContainer = if (overlayPalette.isAccentEnabled) {
+        darkPrimary.copy(alpha = 0.24f)
+    } else {
+        Color.White.copy(alpha = 0.16f)
+    }
 
     val glassColorScheme = darkColorScheme(
         primary = darkPrimary,
@@ -195,7 +201,10 @@ fun LiquidGlassDarkThemeOverlay(
     )
 
     MaterialTheme(colorScheme = glassColorScheme) {
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
+        CompositionLocalProvider(
+            LocalContentColor provides Color.White,
+            LocalLiquidAccentPalette provides overlayPalette
+        ) {
             content()
         }
     }

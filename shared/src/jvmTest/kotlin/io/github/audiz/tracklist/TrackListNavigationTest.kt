@@ -211,4 +211,47 @@ class TrackListNavigationTest {
         assertSame(profile, navigation.displayed)
         assertTrue(navigation.isPreview)
     }
+
+    @Test
+    fun previousAndRetiredKeysTrackParentScreensAcrossStack() {
+        val activeQueue = listOf("queue")
+        val likes = listOf("likes")
+        val artist = listOf("artist")
+        val album = listOf("album")
+        val navigation = TrackListNavigation(activeQueue)
+
+        val initialKey = navigation.displayedKey
+        assertNull(navigation.previous)
+        assertNull(navigation.previousKey)
+
+        navigation.browse(likes, LastPlaybackSession(type = LastPlaybackType.YANDEX_LIKES, title = "Мне нравится"))
+        val likesKey = navigation.displayedKey
+        assertNull(navigation.previous)
+        assertNull(navigation.previousKey)
+
+        navigation.push(artist, artistSession("42"))
+        val artistKey = navigation.displayedKey
+        assertSame(likes, navigation.previous)
+        assertEquals(likesKey, navigation.previousKey)
+
+        navigation.push(album, LastPlaybackSession(type = LastPlaybackType.ALBUM, albumId = 100L, title = "Album"))
+        val albumKey = navigation.displayedKey
+        assertSame(artist, navigation.previous)
+        assertEquals(artistKey, navigation.previousKey)
+
+        val poppedAlbum = navigation.popPreview()
+        assertEquals(albumKey, poppedAlbum?.key)
+        assertSame(likes, navigation.previous)
+        assertEquals(likesKey, navigation.previousKey)
+
+        val selected = navigation.selectTrackWithDiscarded()
+        assertEquals(listOf(initialKey, likesKey), selected?.discardedKeys)
+        assertEquals(artistKey, navigation.displayedKey)
+        assertNull(navigation.previous)
+        assertNull(navigation.previousKey)
+
+        navigation.push(album, LastPlaybackSession(type = LastPlaybackType.ALBUM, albumId = 100L, title = "Album"))
+        assertSame(artist, navigation.previous)
+        assertEquals(artistKey, navigation.previousKey)
+    }
 }
