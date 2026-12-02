@@ -56,6 +56,10 @@ import io.github.audiz.sanitizeKeepSpaces
 import io.github.audiz.saveAppConfig
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.PlaylistInfo
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 
 /**
  * 📂 Диалог добавления трека в персональный плейлист:
@@ -729,16 +733,11 @@ fun AddToPlaylistDialog(
                 }
             }
         }
-            LiquidGlassDarkThemeOverlay {
-                Box(
-                    modifier = sheetModifier.liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-                ) {
-                    sheetBody()
-                }
+            AppDialogSurface(
+                modifier = sheetModifier,
+                isDarkTheme = isDarkTheme
+            ) {
+                sheetBody()
             }
 }
 }
@@ -752,6 +751,46 @@ private fun QueueActionRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Row(
+            modifier = modifier
+                .clip(DejaVuShapes.ControlShape)
+                .winampOutsetBevel(
+                    bevelWidth = 1.5.dp,
+                    surfaceColor = if (highlighted) DejaVuColors.PlaylistSelectedBg else DejaVuColors.ChassisElevated,
+                    lightColor = if (highlighted) DejaVuColors.LcdCyan.copy(alpha = 0.6f) else DejaVuColors.BevelLight,
+                    darkColor = DejaVuColors.BevelDark
+                )
+                .clickable(role = Role.Button, onClick = onClick)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .heightIn(min = 42.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            WinampLcdBox(modifier = Modifier.size(24.dp), showDotGrid = false) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = if (highlighted) DejaVuColors.LcdAmber else DejaVuColors.LcdGreen,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Text(
+                text = title,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = if (highlighted) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        return
+    }
+
     val accent = MaterialTheme.colorScheme.primary
     val rowShape = RoundedCornerShape(14.dp)
     val background = if (highlighted) {

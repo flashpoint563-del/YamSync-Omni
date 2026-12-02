@@ -2700,6 +2700,18 @@ class SearchViewModel(
         playTrack(trackId, trackTitle, artistName)
     }
 
+    val activeQueueTracks: List<FullTrackInfo>
+        get() = if (isWaveMode && waveTracks.isNotEmpty()) waveTracks else trackListNavigation.active.loadedTracks
+
+    fun playTrackFromActiveQueue(track: FullTrackInfo) {
+        val waveIndex = if (isWaveMode) waveTracks.indexOfFirst { it.id == track.id } else -1
+        if (waveIndex >= 0) {
+            playWaveTrack(waveIndex)
+        } else {
+            playTrack(track.id, track.title, track.artists.joinToString { it.name })
+        }
+    }
+
     val upNextState get() = playbackManager.upNextQueue.state
     val upNextContinuationTitle get() = if (isWaveMode) currentWaveTitle ?: "Моя Волна"
         else trackListNavigation.active.currentScreenTitle

@@ -51,15 +51,56 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampChassisButton
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.WinampLedDot
+import io.github.audiz.ui.dejavu.WinampPanel
+import io.github.audiz.ui.dejavu.WinampSilverButton
+import io.github.audiz.ui.dejavu.WinampTitleBar
+import io.github.audiz.ui.dejavu.winampInsetLcd
+import io.github.audiz.ui.dejavu.winampOutsetBevel
+import io.github.audiz.ui.dejavu.winampSilverBevel
 import kotlin.math.roundToInt
 
 /**
  * 🪟 Option 2 («iOS / Apple Music Glass Sheets»): единая дизайн-система элементов управления
  * для всех всплывающих окон, диалогов и модальных шторок.
+ * В стиле [AppDesignStyle.DEJA_VU] автоматически рендерит элементы в эстетике Winamp 2.x.
  */
 
 @Composable
 fun GlassDragHandle(modifier: Modifier = Modifier) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.width(64.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.5.dp)
+                        .background(DejaVuColors.TitleRibMid)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.5.dp)
+                        .background(DejaVuColors.TitleRibShadow)
+                )
+            }
+        }
+        return
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -83,6 +124,23 @@ fun GlassCloseButton(
     size: Dp = 32.dp,
     contentDescription: String = "Закрыть"
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampSilverButton(
+            onClick = onClick,
+            minHeight = size,
+            contentPadding = PaddingValues(0.dp),
+            modifier = modifier.size(size)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = contentDescription,
+                tint = DejaVuColors.SilverGlyph,
+                modifier = Modifier.size(size * 0.52f)
+            )
+        }
+        return
+    }
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -127,6 +185,24 @@ fun GlassIconAction(
     containerColor: Color = Color.White.copy(alpha = 0.09f),
     borderColor: Color = Color.White.copy(alpha = 0.15f)
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampChassisButton(
+            onClick = onClick,
+            enabled = enabled,
+            minHeight = size,
+            contentPadding = PaddingValues(0.dp),
+            modifier = modifier.size(size)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) DejaVuColors.TextPrimary else DejaVuColors.TextSecondary.copy(alpha = 0.5f),
+                modifier = Modifier.size(size * 0.54f)
+            )
+        }
+        return
+    }
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -174,6 +250,84 @@ fun GlassDialogHeader(
     trailingContent: @Composable (RowScope.() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        val hasSubRow = !subtitle.isNullOrBlank() || leadingContent != null || trailingContent != null
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            WinampTitleBar(
+                title = title.uppercase(),
+                leadingContent = if (!hasSubRow && icon != null) {
+                    {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = DejaVuColors.LcdAmber,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                } else null,
+                onClose = onDismiss
+            )
+            if (hasSubRow) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (leadingContent != null) {
+                        leadingContent()
+                    } else if (icon != null) {
+                        WinampLcdBox(
+                            modifier = Modifier.size(34.dp),
+                            showDotGrid = false
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = DejaVuColors.LcdGreenBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!subtitle.isNullOrBlank()) {
+                        WinampLcdBox(
+                            modifier = Modifier.weight(1f),
+                            showDotGrid = false
+                        ) {
+                            Text(
+                                text = subtitle,
+                                style = DejaVuTypography.LcdBadge.copy(fontSize = 11.sp),
+                                color = DejaVuColors.LcdGreen,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    if (trailingContent != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            content = trailingContent
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         if (showDragHandle) {
             GlassDragHandle()
@@ -238,6 +392,24 @@ fun GlassDialogHeader(
 
 @Composable
 fun GlassDivider(modifier: Modifier = Modifier) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DejaVuColors.BevelDark)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(DejaVuColors.BevelSoftLight)
+            )
+        }
+        return
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -253,6 +425,41 @@ fun GlassSectionHeader(
     icon: ImageVector? = null,
     trailing: @Composable (() -> Unit)? = null
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                WinampLedDot(active = true, activeColor = DejaVuColors.LedAmberOn, glowColor = DejaVuColors.LedAmberGlow, size = 6.dp)
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = DejaVuColors.LcdAmber,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Text(
+                    text = title.uppercase(),
+                    style = DejaVuTypography.SectionHeader,
+                    color = DejaVuColors.LcdAmber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            trailing?.invoke()
+        }
+        return
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -297,6 +504,20 @@ fun GlassSectionCard(
     contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampPanel(
+            modifier = modifier.fillMaxWidth(),
+            elevated = true,
+            bevelWidth = 1.5.dp
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(contentPadding),
+                content = content
+            )
+        }
+        return
+    }
+
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
@@ -317,6 +538,50 @@ fun GlassToggle(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        val thumbOffset by animateDpAsState(
+            targetValue = if (checked) 24.dp else 2.dp,
+            animationSpec = tween(durationMillis = 140),
+            label = "dejaVuToggleThumb"
+        )
+        Box(
+            modifier = modifier
+                .width(50.dp)
+                .height(28.dp)
+                .alpha(if (enabled) 1f else 0.45f)
+                .clip(DejaVuShapes.ControlShape)
+                .winampInsetLcd(
+                    bevelWidth = 1.5.dp,
+                    backgroundColor = if (checked) DejaVuColors.PlaylistSelectedBg else DejaVuColors.LcdBackground,
+                    showDotGrid = false
+                )
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Switch,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { onCheckedChange(!checked) }
+                )
+                .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(width = 24.dp, height = 22.dp)
+                    .clip(DejaVuShapes.ControlShape)
+                    .winampSilverBevel(pressed = false, bevelWidth = 1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                WinampLedDot(
+                    active = checked,
+                    size = 6.dp
+                )
+            }
+        }
+        return
+    }
+
     val trackColor by animateColorAsState(
         targetValue = if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.18f),
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -370,6 +635,38 @@ fun GlassCheckCircle(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null
 ) {
+    val clickModifier = if (onClick != null) {
+        Modifier
+            .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick)
+            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+    } else Modifier
+
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Box(
+            modifier = modifier
+                .size(size)
+                .alpha(if (enabled) 1f else 0.45f)
+                .clip(DejaVuShapes.ControlShape)
+                .winampInsetLcd(
+                    bevelWidth = 1.dp,
+                    backgroundColor = if (checked) DejaVuColors.PlaylistSelectedBg else DejaVuColors.LcdBackground,
+                    showDotGrid = false
+                )
+                .then(clickModifier),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = DejaVuColors.LcdGreenBright,
+                    modifier = Modifier.size(size * 0.68f)
+                )
+            }
+        }
+        return
+    }
+
     val bgColor by animateColorAsState(
         targetValue = if (checked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.06f),
         animationSpec = tween(150),
@@ -380,12 +677,6 @@ fun GlassCheckCircle(
         animationSpec = tween(150),
         label = "glassCheckBorder"
     )
-
-    val clickModifier = if (onClick != null) {
-        Modifier
-            .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick)
-            .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-    } else Modifier
 
     Box(
         modifier = modifier
@@ -424,6 +715,67 @@ fun GlassSegmentedControl(
     weightByLength: Boolean = false,
     height: Dp = 40.dp
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = maxOf(height, 40.dp))
+                .alpha(if (enabled) 1f else 0.45f)
+                .clip(DejaVuShapes.ControlShape)
+                .winampInsetLcd(
+                    bevelWidth = 1.5.dp,
+                    backgroundColor = DejaVuColors.ChassisDeep,
+                    showDotGrid = false
+                )
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            options.forEachIndexed { index, option ->
+                val isSelected = index == selectedIndex
+                val segWeight = if (weightByLength) option.label.length.coerceAtLeast(4).toFloat() else 1f
+                WinampChassisButton(
+                    onClick = { onSelect(index) },
+                    enabled = enabled,
+                    selected = isSelected,
+                    minHeight = (height - 6.dp).coerceAtLeast(34.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(segWeight)
+                ) {
+                    WinampLedDot(active = isSelected, size = 5.dp)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    if (option.icon != null) {
+                        Icon(
+                            imageVector = option.icon,
+                            contentDescription = null,
+                            tint = if (isSelected) DejaVuColors.LcdAmber else DejaVuColors.TextSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = option.label.uppercase(),
+                        style = DejaVuTypography.ButtonLabel,
+                        color = if (isSelected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (option.showDot) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        WinampLedDot(
+                            active = true,
+                            activeColor = DejaVuColors.LedAmberOn,
+                            glowColor = DejaVuColors.LedAmberGlow,
+                            size = 5.dp
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val shape = RoundedCornerShape(14.dp)
     val accent = MaterialTheme.colorScheme.primary
     Surface(
@@ -572,11 +924,12 @@ fun GlassSlider(
             .coerceIn(latestRange.start, latestRange.endInclusive)
     }
 
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val accent = MaterialTheme.colorScheme.primary
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .height(if (isDejaVu) 34.dp else 30.dp)
             .alpha(if (enabled) 1f else 0.42f)
             .onSizeChanged { trackWidthPx = it.width }
             .pointerInput(enabled) {
@@ -603,34 +956,65 @@ fun GlassSlider(
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier),
         contentAlignment = Alignment.CenterStart
     ) {
-        val thumbSize = 18.dp
-        val usableWidth = (maxWidth - thumbSize).coerceAtLeast(0.dp)
-        // Неактивный трек
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f))
-        )
-        // Активный трек
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction)
-                .height(5.dp)
-                .clip(CircleShape)
-                .background(accent)
-        )
-        // Стеклянный белый бегунок
-        Box(
-            modifier = Modifier
-                .offset(x = usableWidth * fraction)
-                .size(thumbSize)
-                .scale(thumbScale)
-                .clip(CircleShape)
-                .background(Color.White, CircleShape)
-                .border(0.75.dp, Color.Black.copy(alpha = 0.15f), CircleShape)
-        )
+        if (isDejaVu) {
+            val thumbWidth = 24.dp
+            val thumbHeight = 18.dp
+            val usableWidth = (maxWidth - thumbWidth).coerceAtLeast(0.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(9.dp)
+                    .clip(DejaVuShapes.LcdShape)
+                    .winampInsetLcd(
+                        bevelWidth = 1.dp,
+                        backgroundColor = DejaVuColors.LcdBackground,
+                        showDotGrid = false
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(5.dp)
+                    .padding(horizontal = 2.dp)
+                    .background(DejaVuColors.LcdGreen)
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = usableWidth * fraction)
+                    .size(width = thumbWidth, height = thumbHeight)
+                    .clip(DejaVuShapes.ControlShape)
+                    .winampSilverBevel(pressed = isDragging, bevelWidth = 1.5.dp)
+            )
+        } else {
+            val thumbSize = 18.dp
+            val usableWidth = (maxWidth - thumbSize).coerceAtLeast(0.dp)
+            // Неактивный трек
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+            )
+            // Активный трек
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            // Стеклянный белый бегунок
+            Box(
+                modifier = Modifier
+                    .offset(x = usableWidth * fraction)
+                    .size(thumbSize)
+                    .scale(thumbScale)
+                    .clip(CircleShape)
+                    .background(Color.White, CircleShape)
+                    .border(0.75.dp, Color.Black.copy(alpha = 0.15f), CircleShape)
+            )
+        }
     }
 }
 
@@ -652,6 +1036,87 @@ fun GlassTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+
+    if (isDejaVu) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .alpha(if (enabled) 1f else 0.55f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (!label.isNullOrBlank()) {
+                Text(
+                    text = label.uppercase(),
+                    style = DejaVuTypography.SectionHeader.copy(fontSize = 10.sp),
+                    color = when {
+                        isError -> DejaVuColors.LcdRed
+                        isFocused -> DejaVuColors.LcdAmber
+                        else -> DejaVuColors.TextSecondary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(DejaVuShapes.LcdShape)
+                    .winampInsetLcd(
+                        bevelWidth = 1.5.dp,
+                        backgroundColor = DejaVuColors.LcdBackground,
+                        topLeftShadow = if (isError) DejaVuColors.LcdRed else if (isFocused) DejaVuColors.LcdGreen else DejaVuColors.BevelDeepShadow,
+                        showDotGrid = false
+                    )
+                    .padding(horizontal = 10.dp, vertical = if (singleLine) 8.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (leadingIcon != null) {
+                    CompositionLocalProvider(LocalContentColor provides DejaVuColors.LcdGreenMuted) {
+                        leadingIcon()
+                    }
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (value.isEmpty() && !placeholder.isNullOrBlank()) {
+                        Text(
+                            text = placeholder,
+                            style = DejaVuTypography.PlaylistRow,
+                            color = DejaVuColors.LcdGreenDim,
+                            maxLines = if (singleLine) 1 else maxLines,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        enabled = enabled,
+                        singleLine = singleLine,
+                        maxLines = maxLines,
+                        textStyle = DejaVuTypography.PlaylistRow.copy(color = DejaVuColors.LcdGreenBright),
+                        cursorBrush = SolidColor(DejaVuColors.LcdAmber),
+                        visualTransformation = visualTransformation,
+                        keyboardOptions = keyboardOptions,
+                        keyboardActions = keyboardActions,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isFocused = it.isFocused }
+                    )
+                }
+                if (trailingIcon != null) {
+                    CompositionLocalProvider(LocalContentColor provides DejaVuColors.LcdAmber) {
+                        trailingIcon()
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val accent = MaterialTheme.colorScheme.primary
     val errorColor = MaterialTheme.colorScheme.error
     val borderColor by animateColorAsState(
@@ -751,6 +1216,18 @@ fun GlassPrimaryButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     content: @Composable RowScope.() -> Unit
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampSilverButton(
+            onClick = onClick,
+            enabled = enabled,
+            minHeight = 40.dp,
+            contentPadding = contentPadding,
+            modifier = modifier,
+            content = content
+        )
+        return
+    }
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -807,6 +1284,18 @@ fun GlassSecondaryButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
     content: @Composable RowScope.() -> Unit
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampChassisButton(
+            onClick = onClick,
+            enabled = enabled,
+            minHeight = 40.dp,
+            contentPadding = contentPadding,
+            modifier = modifier,
+            content = content
+        )
+        return
+    }
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -859,6 +1348,48 @@ fun GlassDangerButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
     content: @Composable RowScope.() -> Unit
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val isPressed by interactionSource.collectIsPressedAsState()
+        val surface = when {
+            solid && isPressed -> Color(0xFF7A141D)
+            solid -> Color(0xFF9E1B24)
+            isPressed -> Color(0xFF311419)
+            else -> Color(0xFF3E1920)
+        }
+        val textColor = if (solid) Color.White else Color(0xFFFF8A8A)
+        Row(
+            modifier = modifier
+                .defaultMinSize(minHeight = 40.dp)
+                .alpha(if (enabled) 1f else 0.45f)
+                .clip(DejaVuShapes.ControlShape)
+                .winampOutsetBevel(
+                    bevelWidth = 1.5.dp,
+                    surfaceColor = surface,
+                    lightColor = if (isPressed) DejaVuColors.BevelDark else Color(0xFFC45C66),
+                    darkColor = if (isPressed) Color(0xFFC45C66) else DejaVuColors.BevelDeepShadow
+                )
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick
+                )
+                .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CompositionLocalProvider(LocalContentColor provides textColor) {
+                ProvideTextStyle(DejaVuTypography.ButtonLabel.copy(color = textColor)) {
+                    content()
+                }
+            }
+        }
+        return
+    }
+
     val err = MaterialTheme.colorScheme.error
     GlassSecondaryButton(
         onClick = onClick,
@@ -882,20 +1413,22 @@ fun GlassTextAction(
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
     content: @Composable RowScope.() -> Unit
 ) {
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    val effectiveColor = if (isDejaVu) DejaVuColors.LcdGreenBright else contentColor
     Row(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.40f)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(if (isDejaVu) DejaVuShapes.ControlShape else RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(if (enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
             .padding(contentPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
+        CompositionLocalProvider(LocalContentColor provides effectiveColor) {
             ProvideTextStyle(
-                MaterialTheme.typography.labelLarge.copy(
-                    color = contentColor,
+                (if (isDejaVu) DejaVuTypography.ButtonLabel else MaterialTheme.typography.labelLarge).copy(
+                    color = effectiveColor,
                     fontWeight = FontWeight.SemiBold
                 )
             ) {
@@ -913,6 +1446,28 @@ fun GlassChip(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampChassisButton(
+            onClick = onClick,
+            enabled = enabled,
+            selected = selected,
+            minHeight = 32.dp,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            modifier = modifier
+        ) {
+            WinampLedDot(active = selected, size = 5.dp)
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = DejaVuTypography.ButtonLabel,
+                color = if (selected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        return
+    }
+
     val accent = MaterialTheme.colorScheme.primary
     val bg by animateColorAsState(
         targetValue = if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
@@ -1008,6 +1563,47 @@ fun GlassSelectionRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(DejaVuShapes.ControlShape)
+                .winampOutsetBevel(
+                    bevelWidth = 1.5.dp,
+                    surfaceColor = if (selected) DejaVuColors.PlaylistSelectedBg else DejaVuColors.ChassisSurface,
+                    lightColor = if (selected) DejaVuColors.LcdCyan.copy(alpha = 0.6f) else DejaVuColors.BevelLight,
+                    darkColor = DejaVuColors.BevelDark
+                )
+                .clickable(role = Role.RadioButton, onClick = onClick)
+                .pointerHoverIcon(PointerIcon.Hand)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DejaVuColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            GlassCheckCircle(checked = selected)
+        }
+        return
+    }
+
     val accent = MaterialTheme.colorScheme.primary
     val bg by animateColorAsState(
         targetValue = if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f),

@@ -64,6 +64,12 @@ import io.github.audiz.models.localizeGenre
 import io.github.audiz.models.resolvedYandexTrackId
 import io.github.audiz.playlist.PlaylistDownloadProgress
 import io.github.audiz.tracklist.TrackListScrollRequest
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampPanel
+import io.github.audiz.ui.dejavu.WinampSilverButton
+import io.github.audiz.ui.dejavu.WinampTitleBar
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 
 internal sealed interface AlbumDisplayRow {
     data class DiscHeader(val discNumber: Int) : AlbumDisplayRow
@@ -240,19 +246,28 @@ fun ArtistTracksList(
     val listState = rememberLazyListState()
     listState.OnBottomReached { if (canLoadMore) onLoadMore() }
 
+    val isDejaVu = designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val isDarkTheme = isAppThemeDark()
-    val cardContainerColor = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        Color.White.copy(alpha = 0.84f)
+    val cardContainerColor = when {
+        isDejaVu -> DejaVuColors.ChassisSurface
+        isDarkTheme -> Color.White.copy(alpha = 0.08f)
+        else -> Color.White.copy(alpha = 0.84f)
     }
-    val cardBorderColor = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color(0xFFCBD5E1).copy(alpha = 0.78f)
+    val cardBorderColor = when {
+        isDejaVu -> DejaVuColors.BevelLight
+        isDarkTheme -> Color.White.copy(alpha = 0.14f)
+        else -> Color(0xFFCBD5E1).copy(alpha = 0.78f)
     }
-    val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
-    val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.70f) else Color(0xFF475569)
+    val primaryTextColor = when {
+        isDejaVu -> DejaVuColors.TextPrimary
+        isDarkTheme -> Color.White
+        else -> Color(0xFF0F172A)
+    }
+    val secondaryTextColor = when {
+        isDejaVu -> DejaVuColors.LcdGreenMuted
+        isDarkTheme -> Color.White.copy(alpha = 0.70f)
+        else -> Color(0xFF475569)
+    }
 
     var isShuffleFabVisible by rememberSaveable(title) { mutableStateOf(true) }
     val accentPalette = LocalLiquidAccentPalette.current
@@ -411,7 +426,7 @@ fun ArtistTracksList(
                         .fillMaxSize()
                         .then(if (onShufflePlayClick != null) Modifier.hazeSource(state = fabHazeState) else Modifier),
                     contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 0.dp else 8.dp)
                 ) {
                     if (showAlbumContextCard) {
                         item(key = "album_context_header") {
@@ -467,13 +482,31 @@ fun ArtistTracksList(
                     ) { _, row ->
                         when (row) {
                             is AlbumDisplayRow.DiscHeader -> {
-                                Text(
-                                    text = "Диск ${row.discNumber}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = secondaryTextColor,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                                )
+                                if (isDejaVu) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .winampOutsetBevel(
+                                                bevelWidth = 1.dp,
+                                                surfaceColor = DejaVuColors.ChassisElevated
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = "DISC ${row.discNumber}",
+                                            style = DejaVuTypography.TitleBar,
+                                            color = DejaVuColors.LcdAmber
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Диск ${row.discNumber}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = secondaryTextColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
 
                             is AlbumDisplayRow.TrackRow -> {
@@ -557,7 +590,7 @@ fun ArtistTracksList(
                     state = listState
                 )
 
-                // 🔀 Плавающая стеклянная кнопка перемешивания в правом нижнем углу
+                // 🔀 Плавающая кнопка перемешивания в правом нижнем углу
                 androidx.compose.animation.AnimatedVisibility(
                     visible = onShufflePlayClick != null && isShuffleFabVisible,
                     enter = fadeIn() + scaleIn(initialScale = 0.85f),
@@ -566,44 +599,59 @@ fun ArtistTracksList(
                         .align(Alignment.BottomEnd)
                         .padding(end = 4.dp, bottom = bottomPadding + 6.dp)
                 ) {
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val isPressed by interactionSource.collectIsPressedAsState()
-                    val pressScale by animateFloatAsState(
-                        targetValue = if (isPressed) 0.92f else 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        ),
-                        label = "shuffleFabScale"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .graphicsLayer {
-                                scaleX = pressScale
-                                scaleY = pressScale
-                            }
-                            .liquidGlassOpticalSurface(
-                                cornerRadius = 100.dp,
-                                variant = LiquidGlassVariant.CLEAR_GLASS,
-                                isDarkTheme = isDarkTheme,
-                                hazeState = fabHazeState,
-                                captureScale = 0.55f
+                    if (isDejaVu) {
+                        WinampSilverButton(
+                            onClick = { onShufflePlayClick?.invoke() },
+                            minHeight = 48.dp,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shuffle,
+                                contentDescription = "Перемешать и воспроизвести плейлист",
+                                modifier = Modifier.size(22.dp)
                             )
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                onClick = { onShufflePlayClick?.invoke() }
-                            )
-                            .pointerHoverIcon(PointerIcon.Hand),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Shuffle,
-                            contentDescription = "Перемешать и воспроизвести плейлист",
-                            tint = accentPalette.primary,
-                            modifier = Modifier.size(25.dp)
+                        }
+                    } else {
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val isPressed by interactionSource.collectIsPressedAsState()
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (isPressed) 0.92f else 1f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "shuffleFabScale"
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .graphicsLayer {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
+                                .liquidGlassOpticalSurface(
+                                    cornerRadius = 100.dp,
+                                    variant = LiquidGlassVariant.CLEAR_GLASS,
+                                    isDarkTheme = isDarkTheme,
+                                    hazeState = fabHazeState,
+                                    captureScale = 0.55f
+                                )
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = { onShufflePlayClick?.invoke() }
+                                )
+                                .pointerHoverIcon(PointerIcon.Hand),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shuffle,
+                                contentDescription = "Перемешать и воспроизвести плейлист",
+                                tint = accentPalette.primary,
+                                modifier = Modifier.size(25.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1099,13 +1147,163 @@ fun ArtistTracksListHeader(
     onArtistClick: ((artistId: String, artistName: String) -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     onLoadAllClick: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER")
     designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     artistId: String? = null,
     isArtistProfileScreen: Boolean = false,
     subtitleOverride: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val isDejaVu = designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    val total = if (totalTracksCount > tracksCount) totalTracksCount else tracksCount
+    val isArtistAi = io.github.audiz.ai.rememberArtistAiStatus(artistId ?: commonArtistId)
+    val subtitleText = subtitleOverride ?: when {
+        isArtistProfileScreen -> if (isLoading) "Загрузка профиля..." else "Профиль исполнителя"
+        isLoading && tracksCount == 0 -> "Загрузка треков..."
+        isLoading && tracksCount > 0 -> "Показано: $tracksCount (обновление...)"
+        tracksCount == 0 -> "Нет треков"
+        total > tracksCount -> "Показано: $tracksCount из $total"
+        else -> "Показано: $tracksCount"
+    }
+
+    if (isDejaVu) {
+        WinampPanel(modifier = modifier.fillMaxWidth(), bevelWidth = 1.5.dp) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                WinampTitleBar(
+                    title = if (isArtistProfileScreen) "ARTIST PROFILE" else "WINAMP PLAYLIST"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (onHomeClick != null) {
+                        WinampSilverButton(
+                            onClick = onHomeClick,
+                            minHeight = 40.dp,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Home,
+                                contentDescription = "Главная страница",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    WinampSilverButton(
+                        onClick = onBackClick,
+                        minHeight = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.height(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Назад",
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("BACK")
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = DejaVuTypography.PlaylistRow.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = DejaVuColors.LcdGreenBright,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (isArtistAi) {
+                                AiContentBadge(
+                                    description = "ИИ-исполнитель (Slopless)",
+                                    compact = true
+                                )
+                            }
+                        }
+                        Text(
+                            text = subtitleText,
+                            style = DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal),
+                            color = DejaVuColors.LcdAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (commonArtistId != null && commonArtistName != null && onArtistClick != null) {
+                        WinampSilverButton(
+                            onClick = { onArtistClick(commonArtistId, commonArtistName) },
+                            minHeight = 40.dp,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Person,
+                                contentDescription = "Исполнитель: $commonArtistName",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (onRefresh != null) {
+                        WinampSilverButton(
+                            onClick = onRefresh,
+                            minHeight = 40.dp,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Обновить список",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (!isArtistProfileScreen && canLoadMore && total > tracksCount) {
+                        WinampSilverButton(
+                            onClick = onLoadAllClick,
+                            enabled = !isLoadingAllPages,
+                            minHeight = 40.dp,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            if (isLoadingAllPages) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = DejaVuColors.SilverGlyph
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.UnfoldMore,
+                                    contentDescription = "Прогрузить весь список треков",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val isDarkTheme = isAppThemeDark()
     val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.72f) else Color(0xFF334155)
@@ -1163,8 +1361,6 @@ fun ArtistTracksListHeader(
             )
         }
         Spacer(modifier = Modifier.width(16.dp))
-        val total = if (totalTracksCount > tracksCount) totalTracksCount else tracksCount
-        val isArtistAi = io.github.audiz.ai.rememberArtistAiStatus(artistId ?: commonArtistId)
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1187,14 +1383,7 @@ fun ArtistTracksListHeader(
                 }
             }
             Text(
-                text = subtitleOverride ?: when {
-                    isArtistProfileScreen -> if (isLoading) "Загрузка профиля..." else "Профиль исполнителя"
-                    isLoading && tracksCount == 0 -> "Загрузка треков..."
-                    isLoading && tracksCount > 0 -> "Показано: $tracksCount (обновление...)"
-                    tracksCount == 0 -> "Нет треков"
-                    total > tracksCount -> "Показано: $tracksCount из $total"
-                    else -> "Показано: $tracksCount"
-                },
+                text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
                 color = secondaryTextColor,
                 maxLines = 1,

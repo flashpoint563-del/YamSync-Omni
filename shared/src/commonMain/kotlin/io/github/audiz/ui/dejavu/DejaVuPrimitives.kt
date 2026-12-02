@@ -1,0 +1,1728 @@
+package io.github.audiz.ui.dejavu
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.audiz.dsp.AudioVisualizer
+import io.github.audiz.ui.BouncingMarqueeText
+import io.github.audiz.ui.DecorFrameTicker
+import io.github.audiz.ui.LocalBackdropObscured
+import kotlinx.coroutines.isActive
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Форматирование времени в стиле Winamp (всегда двузначные минуты, например `00:04` или `-02:15`).
+ */
+fun formatWinampTime(ms: Long, negative: Boolean = false): String {
+    val safeSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val minutes = safeSeconds / 60L
+    val seconds = safeSeconds % 60L
+    val minStr = if (minutes < 10L) "0$minutes" else minutes.toString()
+    val secStr = if (seconds < 10L) "0$seconds" else seconds.toString()
+    return if (negative) "-$minStr:$secStr" else "$minStr:$secStr"
+}
+
+/**
+ * Классическая заголовочная полоса окна Winamp с тёмным фоном, золотистыми рёбрами слева и справа
+ * от центрированного названия и кнопками управления окном.
+ */
+@Composable
+fun WinampTitleBar(
+    title: String,
+    modifier: Modifier = Modifier,
+    isActive: Boolean = true,
+    onVerticalDrag: ((Float) -> Unit)? = null,
+    onVerticalDragEnd: (() -> Unit)? = null,
+    onMinimize: (() -> Unit)? = null,
+    onClose: (() -> Unit)? = null,
+    leadingContent: (@Composable RowScope.() -> Unit)? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null
+) {
+    val bgColor = if (isActive) DejaVuColors.TitleBarBackground else DejaVuColors.TitleBarInactiveBackground
+    val titleColor = if (isActive) DejaVuColors.TitleText else DejaVuColors.TitleTextInactive
+    val dragModifier = if (onVerticalDrag != null) {
+        Modifier.pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onVerticalDrag = { change, dragAmount ->
+                    change.consume()
+                    onVerticalDrag(dragAmount)
+                },
+                onDragEnd = { onVerticalDragEnd?.invoke() },
+                onDragCancel = { onVerticalDragEnd?.invoke() }
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(DejaVuDimens.TitleBarHeight)
+            .background(bgColor)
+            .drawBehind {
+                drawRect(
+                    color = DejaVuColors.BevelSoftLight,
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, 1.dp.toPx())
+                )
+                drawRect(
+                    color = DejaVuColors.BevelDeepShadow,
+                    topLeft = Offset(0f, size.height - 1.dp.toPx()),
+                    size = Size(size.width, 1.dp.toPx())
+                )
+            }
+            .then(dragModifier)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (leadingContent != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                content = leadingContent
+            )
+        }
+
+        WinampGoldRibs(
+            isActive = isActive,
+            modifier = Modifier.weight(1f).height(10.dp)
+        )
+
+        Text(
+            text = title.uppercase(),
+            style = DejaVuTypography.TitleBar,
+            color = titleColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        WinampGoldRibs(
+            isActive = isActive,
+            modifier = Modifier.weight(1f).height(10.dp)
+        )
+
+        if (trailingContent != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                content = trailingContent
+            )
+        }
+
+        if (onMinimize != null) {
+            WinampTitleIconButton(
+                onClick = onMinimize,
+                contentDescription = "Свернуть"
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Свернуть",
+                    tint = DejaVuColors.SilverGlyph,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        if (onClose != null) {
+            WinampTitleIconButton(
+                onClick = onClose,
+                contentDescription = "Закрыть"
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Закрыть",
+                    tint = DejaVuColors.SilverGlyph,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WinampGoldRibs(
+    isActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
+
+        val ribColor = if (isActive) DejaVuColors.TitleRibHighlight else DejaVuColors.BevelSoftLight
+        val ribMid = if (isActive) DejaVuColors.TitleRibMid else DejaVuColors.ChassisElevated
+        val ribShadow = if (isActive) DejaVuColors.TitleRibShadow else DejaVuColors.BevelDark
+        val barH = 2.dp.toPx().coerceAtLeast(1.5f)
+        val topY = (h * 0.22f)
+        val bottomY = (h * 0.68f)
+
+        // Верхнее ребро
+        drawRect(color = ribColor, topLeft = Offset(0f, topY), size = Size(w, barH * 0.55f))
+        drawRect(color = ribMid, topLeft = Offset(0f, topY + barH * 0.55f), size = Size(w, barH * 0.45f))
+        drawRect(color = ribShadow, topLeft = Offset(0f, topY + barH), size = Size(w, 1f))
+
+        // Нижнее ребро
+        drawRect(color = ribColor, topLeft = Offset(0f, bottomY), size = Size(w, barH * 0.55f))
+        drawRect(color = ribMid, topLeft = Offset(0f, bottomY + barH * 0.55f), size = Size(w, barH * 0.45f))
+        drawRect(color = ribShadow, topLeft = Offset(0f, bottomY + barH), size = Size(w, 1f))
+    }
+}
+
+@Composable
+fun WinampTitleIconButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    // Визуальная кнопка компактная (18x18 dp), а зона касания расширена до 36x28 dp по краю titlebar
+    Box(
+        modifier = modifier
+            .size(width = 30.dp, height = DejaVuDimens.TitleBarHeight)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick
+            )
+            .pointerHoverIcon(PointerIcon.Hand),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(DejaVuShapes.ControlShape)
+                .winampSilverBevel(pressed = isPressed, bevelWidth = 1.dp),
+            contentAlignment = Alignment.Center,
+            content = content
+        )
+    }
+}
+
+/**
+ * Основная рельефная панель Winamp-шасси.
+ */
+@Composable
+fun WinampPanel(
+    modifier: Modifier = Modifier,
+    elevated: Boolean = false,
+    bevelWidth: Dp = 1.5.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(DejaVuShapes.WindowShape)
+            .winampOutsetBevel(
+                bevelWidth = bevelWidth,
+                surfaceColor = if (elevated) DejaVuColors.ChassisElevated else DejaVuColors.ChassisSurface
+            ),
+        content = content
+    )
+}
+
+/**
+ * Вдавленный чёрный LCD-контейнер Winamp.
+ */
+@Composable
+fun WinampLcdBox(
+    modifier: Modifier = Modifier,
+    backgroundColor: Color = DejaVuColors.LcdBackground,
+    showDotGrid: Boolean = true,
+    bevelWidth: Dp = 1.5.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(DejaVuShapes.LcdShape)
+            .winampInsetLcd(
+                bevelWidth = bevelWidth,
+                backgroundColor = backgroundColor,
+                showDotGrid = showDotGrid
+            ),
+        content = content
+    )
+}
+
+/**
+ * Индикаторный LED-огонёк Winamp (зелёный или янтарный).
+ */
+@Composable
+fun WinampLedDot(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    activeColor: Color = DejaVuColors.LedGreenOn,
+    glowColor: Color = DejaVuColors.LedGreenGlow,
+    size: Dp = 7.dp
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val center = Offset(w / 2f, h / 2f)
+        if (active) {
+            val haloRadius = maxOf(w, h) * 1.55f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        glowColor.copy(alpha = 0.82f),
+                        glowColor.copy(alpha = 0.32f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = haloRadius
+                ),
+                radius = haloRadius,
+                center = center
+            )
+            val border = 0.5.dp.toPx()
+            drawRect(
+                color = DejaVuColors.BevelDeepShadow.copy(alpha = 0.45f),
+                topLeft = Offset(-border, -border),
+                size = Size(w + border * 2f, h + border * 2f)
+            )
+            drawRect(color = activeColor, topLeft = Offset.Zero, size = Size(w, h))
+            drawRect(
+                color = Color.White.copy(alpha = 0.65f),
+                topLeft = Offset(0f, 0f),
+                size = Size(w * 0.45f, h * 0.45f)
+            )
+        } else {
+            drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset.Zero, size = Size(w, h))
+            drawRect(
+                color = DejaVuColors.LedOff,
+                topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                size = Size((w - 1.dp.toPx()).coerceAtLeast(1f), (h - 1.dp.toPx()).coerceAtLeast(1f))
+            )
+        }
+    }
+}
+
+/**
+ * Контрастная серебристая 3D-кнопка Winamp с тактильной зоной не менее 44 dp.
+ */
+@Composable
+fun WinampSilverButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    pressedHighlight: Boolean = false,
+    minWidth: Dp = DejaVuDimens.MinTouchTarget,
+    minHeight: Dp = DejaVuDimens.MinTouchTarget,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+
+    val effectivePressed = enabled && (isPressed || pressedHighlight)
+    val contentColor = if (enabled) DejaVuColors.SilverGlyph else DejaVuColors.SilverGlyphMuted
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = minWidth, minHeight = minHeight)
+            .alpha(if (enabled) 1f else 0.52f)
+            .clip(DejaVuShapes.ControlShape)
+            .winampSilverBevel(pressed = effectivePressed, bevelWidth = 1.5.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            ProvideTextStyle(DejaVuTypography.ButtonLabel) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    content = content
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Тёмная рельефная 3D-кнопка в цвет корпуса Winamp (для плиток, вкладок и второстепенных действий).
+ */
+@Composable
+fun WinampChassisButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    minHeight: Dp = DejaVuDimens.MinTouchTarget,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+
+    val surface = when {
+        selected -> DejaVuColors.PlaylistSelectedBg
+        isPressed -> DejaVuColors.ChassisPressed
+        else -> DejaVuColors.ChassisElevated
+    }
+    val lightEdge = if (isPressed) DejaVuColors.BevelDark else if (selected) DejaVuColors.LcdCyan.copy(alpha = 0.65f) else DejaVuColors.BevelLight
+    val darkEdge = if (isPressed) DejaVuColors.BevelLight else DejaVuColors.BevelDark
+    val contentColor = when {
+        !enabled -> DejaVuColors.TextSecondary.copy(alpha = 0.5f)
+        selected -> DejaVuColors.LcdAmber
+        else -> DejaVuColors.TextPrimary
+    }
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = DejaVuDimens.MinTouchTarget, minHeight = minHeight)
+            .alpha(if (enabled) 1f else 0.52f)
+            .clip(DejaVuShapes.ControlShape)
+            .winampOutsetBevel(
+                bevelWidth = 1.5.dp,
+                surfaceColor = surface,
+                lightColor = lightEdge,
+                darkColor = darkEdge
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            ProvideTextStyle(DejaVuTypography.ButtonLabel) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    content = content
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Серебристый тумблер Winamp с зелёным LED-индикатором (SHUFFLE, REPEAT, EQ, PL, ON, AUTO).
+ */
+@Composable
+fun WinampLedToggleButton(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    activeLedColor: Color = DejaVuColors.LedGreenOn,
+    pinLedLeft: Boolean = false,
+    minWidth: Dp = DejaVuDimens.MinTouchTarget,
+    minHeight: Dp = DejaVuDimens.MinTouchTarget,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+    iconContentDescription: String? = null
+) {
+    val resolvedGlowColor = when (activeLedColor) {
+        DejaVuColors.LedAmberOn -> DejaVuColors.LedAmberGlow
+        DejaVuColors.LcdRed -> Color(0x66FF3B30)
+        else -> DejaVuColors.LedGreenGlow
+    }
+    WinampSilverButton(
+        onClick = onClick,
+        enabled = enabled,
+        pressedHighlight = false,
+        minWidth = minWidth,
+        minHeight = minHeight,
+        contentPadding = contentPadding,
+        modifier = modifier
+    ) {
+        if (pinLedLeft) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                WinampLedDot(
+                    active = checked,
+                    activeColor = activeLedColor,
+                    glowColor = resolvedGlowColor,
+                    size = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 4.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(start = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = iconContentDescription ?: label.ifEmpty { null },
+                            modifier = Modifier.size(14.dp)
+                        )
+                        if (label.isNotEmpty()) {
+                            Spacer(modifier = Modifier.width(3.dp))
+                        }
+                    }
+                    if (label.isNotEmpty()) {
+                        Text(
+                            text = label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        } else {
+            WinampLedDot(
+                active = checked,
+                activeColor = activeLedColor,
+                glowColor = resolvedGlowColor,
+                size = 6.dp
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = iconContentDescription ?: label.ifEmpty { null },
+                    modifier = Modifier.size(14.dp)
+                )
+                if (label.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+            }
+            if (label.isNotEmpty()) {
+                Text(
+                    text = label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+enum class WinampGlyphType {
+    PREV,
+    PLAY,
+    PAUSE,
+    STOP,
+    NEXT
+}
+
+/**
+ * Рельефный металлический символ транспортных клавиш Winamp с объёмным тиснением
+ * (светлая фаска снизу-справа, тёмная кромка сверху-слева и углублённая сердцевина).
+ */
+@Composable
+fun WinampTransportGlyph(
+    type: WinampGlyphType,
+    modifier: Modifier = Modifier,
+    activeFillColor: Color? = null,
+    size: Dp = 20.dp
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val s = minOf(w, h)
+        if (s <= 2f) return@Canvas
+        val ox = (w - s) / 2f
+        val oy = (h - s) / 2f
+
+        fun buildGlyphPaths(dx: Float, dy: Float): List<Path> {
+            val sx = ox + dx
+            val sy = oy + dy
+            return when (type) {
+                WinampGlyphType.PREV -> listOf(
+                    Path().apply {
+                        moveTo(sx + s * 0.16f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.29f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.29f, sy + s * 0.82f)
+                        lineTo(sx + s * 0.16f, sy + s * 0.82f)
+                        close()
+                    },
+                    Path().apply {
+                        moveTo(sx + s * 0.30f, sy + s * 0.50f)
+                        lineTo(sx + s * 0.84f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.84f, sy + s * 0.82f)
+                        close()
+                    }
+                )
+                WinampGlyphType.PLAY -> listOf(
+                    Path().apply {
+                        moveTo(sx + s * 0.25f, sy + s * 0.16f)
+                        lineTo(sx + s * 0.83f, sy + s * 0.50f)
+                        lineTo(sx + s * 0.25f, sy + s * 0.84f)
+                        close()
+                    }
+                )
+                WinampGlyphType.PAUSE -> listOf(
+                    Path().apply {
+                        moveTo(sx + s * 0.22f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.42f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.42f, sy + s * 0.82f)
+                        lineTo(sx + s * 0.22f, sy + s * 0.82f)
+                        close()
+                    },
+                    Path().apply {
+                        moveTo(sx + s * 0.58f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.78f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.78f, sy + s * 0.82f)
+                        lineTo(sx + s * 0.58f, sy + s * 0.82f)
+                        close()
+                    }
+                )
+                WinampGlyphType.STOP -> listOf(
+                    Path().apply {
+                        moveTo(sx + s * 0.22f, sy + s * 0.22f)
+                        lineTo(sx + s * 0.78f, sy + s * 0.22f)
+                        lineTo(sx + s * 0.78f, sy + s * 0.78f)
+                        lineTo(sx + s * 0.22f, sy + s * 0.78f)
+                        close()
+                    }
+                )
+                WinampGlyphType.NEXT -> listOf(
+                    Path().apply {
+                        moveTo(sx + s * 0.16f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.70f, sy + s * 0.50f)
+                        lineTo(sx + s * 0.16f, sy + s * 0.82f)
+                        close()
+                    },
+                    Path().apply {
+                        moveTo(sx + s * 0.71f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.84f, sy + s * 0.18f)
+                        lineTo(sx + s * 0.84f, sy + s * 0.82f)
+                        lineTo(sx + s * 0.71f, sy + s * 0.82f)
+                        close()
+                    }
+                )
+            }
+        }
+
+        val d = 1.05.dp.toPx()
+        val highlightPaths = buildGlyphPaths(d, d)
+        val shadowPaths = buildGlyphPaths(-d * 0.65f, -d * 0.65f)
+        val mainPaths = buildGlyphPaths(0f, 0f)
+        val coreColor = activeFillColor ?: DejaVuColors.SilverEngravedFill
+        val rimStroke = Stroke(width = 0.8.dp.toPx(), join = StrokeJoin.Miter)
+
+        highlightPaths.forEach { drawPath(it, color = DejaVuColors.SilverEdgeLight.copy(alpha = 0.95f)) }
+        shadowPaths.forEach { drawPath(it, color = DejaVuColors.SilverEngravedOutline) }
+        mainPaths.forEach {
+            drawPath(it, color = coreColor)
+            drawPath(it, color = DejaVuColors.SilverEngravedOutline.copy(alpha = 0.72f), style = rimStroke)
+        }
+    }
+}
+
+private fun DrawScope.drawHorizontalSegment(
+    x: Float,
+    y: Float,
+    length: Float,
+    thickness: Float,
+    color: Color
+) {
+    if (length <= thickness || thickness <= 0.5f) return
+    val ht = thickness / 2f
+    val path = Path().apply {
+        moveTo(x + ht, y)
+        lineTo(x + length - ht, y)
+        lineTo(x + length, y + ht)
+        lineTo(x + length - ht, y + thickness)
+        lineTo(x + ht, y + thickness)
+        lineTo(x, y + ht)
+        close()
+    }
+    drawPath(path, color = color)
+}
+
+private fun DrawScope.drawVerticalSegment(
+    x: Float,
+    y: Float,
+    length: Float,
+    thickness: Float,
+    color: Color
+) {
+    if (length <= thickness || thickness <= 0.5f) return
+    val ht = thickness / 2f
+    val path = Path().apply {
+        moveTo(x + ht, y)
+        lineTo(x + thickness, y + ht)
+        lineTo(x + thickness, y + length - ht)
+        lineTo(x + ht, y + length)
+        lineTo(x, y + length - ht)
+        lineTo(x, y + ht)
+        close()
+    }
+    drawPath(path, color = color)
+}
+
+private fun DrawScope.drawSevenSegmentDigit(
+    char: Char,
+    x: Float,
+    y: Float,
+    w: Float,
+    h: Float,
+    litColor: Color,
+    unlitColor: Color
+) {
+    // Bitmask: bit 0=a, 1=b, 2=c, 3=d, 4=e, 5=f, 6=g
+    val mask = when (char) {
+        '0' -> 0b0111111
+        '1' -> 0b0000110
+        '2' -> 0b1011011
+        '3' -> 0b1001111
+        '4' -> 0b1100110
+        '5' -> 0b1101101
+        '6' -> 0b1111101
+        '7' -> 0b0000111
+        '8' -> 0b1111111
+        '9' -> 0b1101111
+        '-' -> 0b1000000
+        else -> 0
+    }
+    val t = (w * 0.145f).coerceIn(1.1.dp.toPx(), 2.0.dp.toPx())
+    val gap = (t * 0.30f).coerceAtLeast(0.55f)
+    val midY = y + h / 2f
+    val vLen = (h / 2f - gap - t * 0.1f).coerceAtLeast(t + 1f)
+    val hLen = (w - gap * 2f).coerceAtLeast(t + 1f)
+
+    val drawGhost = char in '0'..'9'
+    fun segColor(bit: Int): Color? = when {
+        (mask and (1 shl bit)) != 0 -> litColor
+        drawGhost -> unlitColor
+        else -> null
+    }
+
+    segColor(0)?.let { drawHorizontalSegment(x + gap, y, hLen, t, it) } // a
+    segColor(1)?.let { drawVerticalSegment(x + w - t, y + gap, vLen, t, it) } // b
+    segColor(2)?.let { drawVerticalSegment(x + w - t, midY + t * 0.1f, vLen, t, it) } // c
+    segColor(3)?.let { drawHorizontalSegment(x + gap, y + h - t, hLen, t, it) } // d
+    segColor(4)?.let { drawVerticalSegment(x, midY + t * 0.1f, vLen, t, it) } // e
+    segColor(5)?.let { drawVerticalSegment(x, y + gap, vLen, t, it) } // f
+    segColor(6)?.let { drawHorizontalSegment(x + gap, midY - t / 2f, hLen, t, it) } // g
+}
+
+/**
+ * Семисегментный LCD-таймер Winamp с индикатором состояния (`▶`, `⏸`, `■`) и переключением elapsed / remaining.
+ */
+@Composable
+fun WinampLcdTimer(
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    isPaused: Boolean,
+    showRemaining: Boolean,
+    onToggleMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val displayTime = remember(positionMs, durationMs, showRemaining) {
+        if (showRemaining && durationMs > 0L) {
+            val remaining = (durationMs - positionMs).coerceAtLeast(0L)
+            formatWinampTime(remaining, negative = true)
+        } else {
+            formatWinampTime(positionMs, negative = false)
+        }
+    }
+
+    val statusType = when {
+        isPlaying && !isPaused -> WinampGlyphType.PLAY
+        isPaused -> WinampGlyphType.PAUSE
+        else -> WinampGlyphType.STOP
+    }
+    val statusColor = when {
+        isPlaying && !isPaused -> DejaVuColors.LcdGreenBright
+        isPaused -> DejaVuColors.LcdAmber
+        else -> DejaVuColors.LcdGreenMuted
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(30.dp)
+            .clip(DejaVuShapes.LcdShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleMode
+            )
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val availW = size.width
+            val availH = size.height
+            if (availW <= 4f || availH <= 4f) return@Canvas
+
+            val digitAspect = 0.54f
+            val colonAspect = 0.22f
+            val minusAspect = 0.36f
+            val charGapAspect = 0.16f
+            val iconAspect = 0.40f
+            val iconGapAspect = 0.26f
+
+            val hasMinus = displayTime.startsWith('-')
+            val timeBody = if (hasMinus) displayTime.drop(1) else displayTime
+
+            // Всегда резервируем место под '-' (формат "-88:88"), чтобы размер и позиция цифр не прыгали при переключении
+            val reservedBodyUnits = 4f * digitAspect + colonAspect + 4f * charGapAspect
+            var actualBodyUnits = 0f
+            timeBody.forEachIndexed { idx, ch ->
+                actualBodyUnits += if (ch == ':') colonAspect else digitAspect
+                if (idx < timeBody.lastIndex) actualBodyUnits += charGapAspect
+            }
+            val totalUnits = iconAspect + iconGapAspect + minusAspect + charGapAspect + maxOf(reservedBodyUnits, actualBodyUnits)
+
+            val maxDigitH = 20.dp.toPx()
+            val digitH = minOf(availH * 0.72f, availW / totalUnits, maxDigitH).coerceAtLeast(10f)
+            val digitW = digitH * digitAspect
+            val colonW = digitH * colonAspect
+            val minusW = digitH * minusAspect
+            val charGap = digitH * charGapAspect
+            val iconSize = digitH * iconAspect
+            val iconGap = digitH * iconGapAspect
+
+            val topY = (availH - digitH) / 2f
+            var cursorX = 0f
+
+            // Индикатор воспроизведения слева (▶ / ⏸ / ■)
+            val iconTop = (availH - iconSize) / 2f
+            when (statusType) {
+                WinampGlyphType.PLAY -> {
+                    val path = Path().apply {
+                        moveTo(cursorX, iconTop)
+                        lineTo(cursorX + iconSize, iconTop + iconSize / 2f)
+                        lineTo(cursorX, iconTop + iconSize)
+                        close()
+                    }
+                    drawPath(path, color = statusColor)
+                }
+                WinampGlyphType.PAUSE -> {
+                    val barW = (iconSize * 0.32f).coerceAtLeast(1.5f)
+                    drawRect(statusColor, topLeft = Offset(cursorX + iconSize * 0.1f, iconTop), size = Size(barW, iconSize))
+                    drawRect(statusColor, topLeft = Offset(cursorX + iconSize * 0.58f, iconTop), size = Size(barW, iconSize))
+                }
+                else -> {
+                    drawRect(statusColor, topLeft = Offset(cursorX, iconTop), size = Size(iconSize, iconSize))
+                }
+            }
+            cursorX += iconSize + iconGap
+
+            // Зарезервированный слот для знака '-'
+            if (hasMinus) {
+                val t = (digitW * 0.145f).coerceIn(1.1.dp.toPx(), 2.0.dp.toPx())
+                drawHorizontalSegment(
+                    x = cursorX,
+                    y = topY + digitH / 2f - t / 2f,
+                    length = minusW,
+                    thickness = t,
+                    color = DejaVuColors.LcdGreenBright
+                )
+            }
+            cursorX += minusW + charGap
+
+            // Семисегментные цифры и разделитель ':'
+            timeBody.forEachIndexed { idx, ch ->
+                when (ch) {
+                    ':' -> {
+                        val dotSize = (digitH * 0.095f).coerceAtLeast(1.4.dp.toPx())
+                        val dotX = cursorX + (colonW - dotSize) / 2f
+                        drawRect(
+                            color = DejaVuColors.LcdGreenBright,
+                            topLeft = Offset(dotX, topY + digitH * 0.28f - dotSize / 2f),
+                            size = Size(dotSize, dotSize)
+                        )
+                        drawRect(
+                            color = DejaVuColors.LcdGreenBright,
+                            topLeft = Offset(dotX, topY + digitH * 0.72f - dotSize / 2f),
+                            size = Size(dotSize, dotSize)
+                        )
+                        cursorX += colonW
+                    }
+                    else -> {
+                        drawSevenSegmentDigit(
+                            char = ch,
+                            x = cursorX,
+                            y = topY,
+                            w = digitW,
+                            h = digitH,
+                            litColor = DejaVuColors.LcdGreenBright,
+                            unlitColor = DejaVuColors.LcdUnlitSegment
+                        )
+                        cursorX += digitW
+                    }
+                }
+                if (idx < timeBody.lastIndex) {
+                    cursorX += charGap
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Бегущая строка Winamp в чёрном LCD-экране с опциональной длительностью трека справа.
+ */
+@Composable
+fun WinampMarqueeLcd(
+    text: String,
+    modifier: Modifier = Modifier,
+    durationText: String? = null,
+    textColor: Color = DejaVuColors.LcdGreenBright,
+    onClick: (() -> Unit)? = null
+) {
+    WinampLcdBox(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClick
+                        )
+                        .pointerHoverIcon(PointerIcon.Hand)
+                } else Modifier
+            ),
+        showDotGrid = true
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BouncingMarqueeText(
+                text = text,
+                style = DejaVuTypography.LcdTicker,
+                color = textColor,
+                modifier = Modifier.weight(1f)
+            )
+            if (!durationText.isNullOrBlank()) {
+                Text(
+                    text = durationText,
+                    style = DejaVuTypography.LcdBadge,
+                    color = DejaVuColors.LcdAmber,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Канвас 25-полосного сегментированного спектра Winamp Pro с матрицей погасших пикселей и затуханием на паузе.
+ */
+@Composable
+fun WinampSpectrumCanvas(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    showPeakCaps: Boolean = true
+) {
+    val isObscured = LocalBackdropObscured.current
+    val effectivePlaying = isPlaying && !isObscured
+    val frameState = remember {
+        mutableStateOf(AudioVisualizer.advanceSpectrumFrame(0.016f, effectivePlaying))
+    }
+    var pauseDecayFactor by remember { mutableFloatStateOf(if (effectivePlaying) 1f else 0f) }
+
+    LaunchedEffect(effectivePlaying) {
+        if (effectivePlaying) {
+            pauseDecayFactor = 1f
+            val ticker = DecorFrameTicker()
+            while (isActive) {
+                ticker.awaitFrame { _, dt ->
+                    frameState.value = AudioVisualizer.advanceSpectrumFrame(dt.coerceIn(0.005f, 0.05f), true)
+                }
+            }
+        } else {
+            val ticker = DecorFrameTicker()
+            while (isActive && pauseDecayFactor > 0.001f) {
+                ticker.awaitFrame { _, dt ->
+                    val safeDt = dt.coerceIn(0.005f, 0.05f)
+                    frameState.value = AudioVisualizer.advanceSpectrumFrame(safeDt, false)
+                    pauseDecayFactor = (pauseDecayFactor - safeDt * 2.4f).coerceAtLeast(0f)
+                }
+            }
+            pauseDecayFactor = 0f
+            frameState.value = AudioVisualizer.advanceSpectrumFrame(0.016f, false)
+        }
+    }
+
+    val numBars = AudioVisualizer.SPECTRUM_BAND_COUNT
+
+    Canvas(modifier = modifier) {
+        val frame = frameState.value
+        val levels = frame.levels
+        val caps = frame.peakCaps
+        val totalW = size.width
+        val maxH = size.height
+        if (totalW <= 0f || maxH <= 0f) return@Canvas
+
+        val spacing = 1.5.dp.toPx()
+        val barW = ((totalW - (numBars - 1) * spacing) / numBars).coerceAtLeast(1.5.dp.toPx())
+        val totalBarsW = numBars * barW + (numBars - 1) * spacing
+        val startX = (totalW - totalBarsW) / 2f
+
+        val segmentH = 2.dp.toPx().coerceAtLeast(1.5f)
+        val segmentGap = 1.dp.toPx().coerceAtLeast(1f)
+        val stepY = segmentH + segmentGap
+        val peakH = 1.8.dp.toPx()
+        val decay = pauseDecayFactor
+
+        for (i in 0 until numBars) {
+            val rawLevel = if (i < levels.size) levels[i] else AudioVisualizer.RESTING_LEVEL
+            val scaledLevel = (rawLevel * decay).coerceIn(0f, 1f)
+            val activeH = maxH * scaledLevel
+            val x = startX + i * (barW + spacing)
+
+            // Едва заметная матрица погасших пиксельных ячеек на фоне
+            var bgBottom = maxH
+            while (bgBottom - segmentH >= -0.5f) {
+                val bgTop = (bgBottom - segmentH).coerceAtLeast(0f)
+                drawRect(
+                    color = DejaVuColors.LcdUnlitSegment,
+                    topLeft = Offset(x, bgTop),
+                    size = Size(barW, (bgBottom - bgTop).coerceAtLeast(1f))
+                )
+                bgBottom -= stepY
+            }
+
+            // Активные LED-сегменты снизу вверх (затухают до нуля при паузе)
+            if (activeH >= segmentH * 0.45f) {
+                var segBottom = maxH
+                while (segBottom > maxH - activeH && segBottom - segmentH >= -0.5f) {
+                    val segTop = (segBottom - segmentH).coerceAtLeast(0f)
+                    val heightRatio = ((maxH - segTop) / maxH).coerceIn(0f, 1f)
+                    val segColor = when {
+                        heightRatio > 0.82f -> DejaVuColors.SpectrumPeak
+                        heightRatio > 0.58f -> DejaVuColors.SpectrumHigh
+                        heightRatio > 0.34f -> DejaVuColors.SpectrumMid
+                        else -> DejaVuColors.SpectrumLow
+                    }
+                    drawRect(
+                        color = segColor,
+                        topLeft = Offset(x, segTop),
+                        size = Size(barW, (segBottom - segTop).coerceAtLeast(1f))
+                    )
+                    segBottom -= stepY
+                }
+            }
+
+            if (showPeakCaps && decay > 0.05f) {
+                val rawCap = if (i < caps.size) caps[i].coerceAtLeast(rawLevel) else rawLevel
+                val scaledCap = (rawCap * decay).coerceIn(0f, 1f)
+                if (scaledCap > 0.04f) {
+                    val capY = (maxH - maxH * scaledCap).coerceIn(0f, maxH - peakH)
+                    drawRect(
+                        color = DejaVuColors.SpectrumPeakCap,
+                        topLeft = Offset(x, capY),
+                        size = Size(barW, peakH)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 25-полосный сегментированный спектральный анализатор Winamp Pro с парящими пиками в отдельном LCD-окошке.
+ */
+@Composable
+fun WinampSpectrumAnalyzer(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    showPeakCaps: Boolean = true,
+    onClick: (() -> Unit)? = null
+) {
+    WinampLcdBox(
+        modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClick
+                        )
+                        .pointerHoverIcon(PointerIcon.Hand)
+                } else Modifier
+            ),
+        showDotGrid = false
+    ) {
+        WinampSpectrumCanvas(
+            isPlaying = isPlaying,
+            showPeakCaps = showPeakCaps,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 5.dp, vertical = 4.dp)
+        )
+    }
+}
+
+/**
+ * Компактный 5-полосный спектр Winamp для мини-плеера Windowshade с затуханием на паузе.
+ */
+@Composable
+fun WinampMiniSpectrum(
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val isObscured = LocalBackdropObscured.current
+    val effectivePlaying = isPlaying && !isObscured
+    val frameState = remember {
+        mutableStateOf(AudioVisualizer.advanceFrame(0.016f, effectivePlaying))
+    }
+    var pauseDecayFactor by remember { mutableFloatStateOf(if (effectivePlaying) 1f else 0f) }
+
+    LaunchedEffect(effectivePlaying) {
+        if (effectivePlaying) {
+            pauseDecayFactor = 1f
+            val ticker = DecorFrameTicker()
+            while (isActive) {
+                ticker.awaitFrame { _, dt ->
+                    frameState.value = AudioVisualizer.advanceFrame(dt.coerceIn(0.005f, 0.05f), true)
+                }
+            }
+        } else {
+            val ticker = DecorFrameTicker()
+            while (isActive && pauseDecayFactor > 0.001f) {
+                ticker.awaitFrame { _, dt ->
+                    val safeDt = dt.coerceIn(0.005f, 0.05f)
+                    frameState.value = AudioVisualizer.advanceFrame(safeDt, false)
+                    pauseDecayFactor = (pauseDecayFactor - safeDt * 2.4f).coerceAtLeast(0f)
+                }
+            }
+            pauseDecayFactor = 0f
+            frameState.value = AudioVisualizer.advanceFrame(0.016f, false)
+        }
+    }
+
+    WinampLcdBox(
+        modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClick
+                        )
+                        .pointerHoverIcon(PointerIcon.Hand)
+                } else Modifier
+            ),
+        showDotGrid = false
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+        ) {
+            val frame = frameState.value
+            val levels = frame.levels
+            val caps = frame.peakCaps
+            val count = AudioVisualizer.BAND_COUNT
+            val totalW = size.width
+            val maxH = size.height
+            if (totalW <= 0f || maxH <= 0f) return@Canvas
+
+            val spacing = 1.5.dp.toPx()
+            val barW = ((totalW - (count - 1) * spacing) / count).coerceAtLeast(2f)
+            val segmentH = 2.dp.toPx()
+            val stepY = segmentH + 1.dp.toPx()
+            val peakH = 1.5.dp.toPx()
+            val decay = pauseDecayFactor
+
+            for (i in 0 until count) {
+                val rawLevel = if (i < levels.size) levels[i] else AudioVisualizer.RESTING_LEVEL
+                val scaledLevel = (rawLevel * decay).coerceIn(0f, 1f)
+                val activeH = maxH * scaledLevel
+                val x = i * (barW + spacing)
+
+                var bgBottom = maxH
+                while (bgBottom - segmentH >= -0.5f) {
+                    val bgTop = (bgBottom - segmentH).coerceAtLeast(0f)
+                    drawRect(
+                        color = DejaVuColors.LcdUnlitSegment,
+                        topLeft = Offset(x, bgTop),
+                        size = Size(barW, (bgBottom - bgTop).coerceAtLeast(1f))
+                    )
+                    bgBottom -= stepY
+                }
+
+                if (activeH >= segmentH * 0.45f) {
+                    var segBottom = maxH
+                    while (segBottom > maxH - activeH && segBottom - segmentH >= -0.5f) {
+                        val segTop = (segBottom - segmentH).coerceAtLeast(0f)
+                        val ratio = ((maxH - segTop) / maxH).coerceIn(0f, 1f)
+                        val color = when {
+                            ratio > 0.78f -> DejaVuColors.SpectrumPeak
+                            ratio > 0.50f -> DejaVuColors.SpectrumHigh
+                            else -> DejaVuColors.SpectrumLow
+                        }
+                        drawRect(
+                            color = color,
+                            topLeft = Offset(x, segTop),
+                            size = Size(barW, (segBottom - segTop).coerceAtLeast(1f))
+                        )
+                        segBottom -= stepY
+                    }
+                }
+
+                if (decay > 0.05f) {
+                    val rawCap = if (i < caps.size) caps[i].coerceAtLeast(rawLevel) else rawLevel
+                    val scaledCap = (rawCap * decay).coerceIn(0f, 1f)
+                    if (scaledCap > 0.04f) {
+                        val capY = (maxH - maxH * scaledCap).coerceIn(0f, maxH - peakH)
+                        drawRect(
+                            color = DejaVuColors.SpectrumPeakCap,
+                            topLeft = Offset(x, capY),
+                            size = Size(barW, peakH)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Полоса перемотки Winamp (POSBAR) с широкой и низкой латунной кареткой и горизонтальной насечкой.
+ */
+@Composable
+fun WinampSeekBar(
+    progress: Float,
+    onSeekChange: (Float) -> Unit,
+    onSeekEnd: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    onSeekStart: ((Float) -> Unit)? = null,
+    enabled: Boolean = true,
+    progressProvider: (() -> Float)? = null
+) {
+    val currentOnStart by rememberUpdatedState(onSeekStart)
+    val currentOnChange by rememberUpdatedState(onSeekChange)
+    val currentOnEnd by rememberUpdatedState(onSeekEnd)
+    val haptic = LocalHapticFeedback.current
+    var isDragging by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val width = size.width.toFloat().coerceAtLeast(1f)
+                    val thumbHalfW = 21.dp.toPx()
+                    val usableW = (width - thumbHalfW * 2f).coerceAtLeast(1f)
+                    fun calcFraction(x: Float): Float = ((x - thumbHalfW) / usableW).coerceIn(0f, 1f)
+
+                    isDragging = true
+                    var currentFraction = calcFraction(down.position.x)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnStart?.invoke(currentFraction)
+                    currentOnChange(currentFraction)
+
+                    val pointerId = down.id
+                    var finished = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId }
+                            if (change == null || !change.pressed) {
+                                finished = true
+                                isDragging = false
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnEnd(currentFraction)
+                                break
+                            }
+                            change.consume()
+                            currentFraction = calcFraction(change.position.x)
+                            currentOnChange(currentFraction)
+                        }
+                    } finally {
+                        if (!finished) {
+                            isDragging = false
+                            currentOnEnd(currentFraction)
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            val grooveH = 9.dp.toPx()
+            val grooveTop = (h - grooveH) / 2f
+            val bw = 1.4.dp.toPx()
+
+            // Вдавленная тёмная канавка
+            drawRect(color = DejaVuColors.LcdBackground, topLeft = Offset(0f, grooveTop), size = Size(w, grooveH))
+            drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset(0f, grooveTop), size = Size(w, bw))
+            drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset(0f, grooveTop), size = Size(bw, grooveH))
+            drawRect(color = DejaVuColors.BevelSoftLight, topLeft = Offset(0f, grooveTop + grooveH - bw), size = Size(w, bw))
+            drawRect(color = DejaVuColors.BevelSoftLight, topLeft = Offset(w - bw, grooveTop), size = Size(bw, grooveH))
+
+            val fraction = (progressProvider?.invoke() ?: progress).coerceIn(0f, 1f)
+            val thumbW = 42.dp.toPx()
+            val thumbH = 14.dp.toPx()
+            val travelW = (w - thumbW).coerceAtLeast(0f)
+            val thumbX = travelW * fraction
+            val thumbTop = (h - thumbH) / 2f
+
+            // Широкий и узкий золото-латунный 3D-ползунок (Brass POSBAR thumb)
+            val thumbBrush = Brush.verticalGradient(
+                colors = if (isDragging) {
+                    listOf(DejaVuColors.BrassMid, DejaVuColors.BrassTop, DejaVuColors.BrassMid)
+                } else {
+                    listOf(DejaVuColors.BrassTop, DejaVuColors.BrassMid, DejaVuColors.BrassBottom)
+                },
+                startY = thumbTop,
+                endY = thumbTop + thumbH
+            )
+            drawRect(
+                brush = thumbBrush,
+                topLeft = Offset(thumbX, thumbTop),
+                size = Size(thumbW, thumbH)
+            )
+            // 3D-фаска ползунка
+            val thumbBw = 1.2.dp.toPx()
+            drawRect(color = Color(0xFFFFF4C2), topLeft = Offset(thumbX, thumbTop), size = Size(thumbW, thumbBw))
+            drawRect(color = Color(0xFFFFF4C2), topLeft = Offset(thumbX, thumbTop), size = Size(thumbBw, thumbH))
+            drawRect(color = DejaVuColors.BrassNotch, topLeft = Offset(thumbX, thumbTop + thumbH - thumbBw), size = Size(thumbW, thumbBw))
+            drawRect(color = DejaVuColors.BrassNotch, topLeft = Offset(thumbX + thumbW - thumbBw, thumbTop), size = Size(thumbBw, thumbH))
+
+            // Горизонтальная полоска-тиснение по центру ползунка
+            val grooveLineW = (thumbW - 10.dp.toPx()).coerceAtLeast(8f)
+            val grooveLineX = thumbX + (thumbW - grooveLineW) / 2f
+            val grooveLineY = thumbTop + thumbH / 2f - 0.9.dp.toPx()
+            drawRect(
+                color = DejaVuColors.BrassNotch,
+                topLeft = Offset(grooveLineX, grooveLineY),
+                size = Size(grooveLineW, 1.3.dp.toPx())
+            )
+            drawRect(
+                color = Color(0xFFFFF4C2).copy(alpha = 0.78f),
+                topLeft = Offset(grooveLineX, grooveLineY + 1.3.dp.toPx()),
+                size = Size(grooveLineW, 0.9.dp.toPx())
+            )
+        }
+    }
+}
+
+/**
+ * Слайдер громкости Winamp с зелёно-жёлто-красным пазом и металлическим бегунком [|||].
+ */
+@Composable
+fun WinampVolumeSlider(
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val currentOnChange by rememberUpdatedState(onVolumeChange)
+    val haptic = LocalHapticFeedback.current
+
+    Box(
+        modifier = modifier
+            .height(DejaVuDimens.SliderTouchHeight)
+            .alpha(if (enabled) 1f else 0.45f)
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val width = size.width.toFloat().coerceAtLeast(1f)
+                    val thumbHalfW = 10.dp.toPx()
+                    val usableW = (width - thumbHalfW * 2f).coerceAtLeast(1f)
+                    fun calcVol(x: Float): Float = ((x - thumbHalfW) / usableW).coerceIn(0f, 1f)
+
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnChange(calcVol(down.position.x))
+                    val pointerId = down.id
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId }
+                        if (change == null || !change.pressed) break
+                        change.consume()
+                        currentOnChange(calcVol(change.position.x))
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+
+            val grooveH = 10.dp.toPx()
+            val grooveTop = (h - grooveH) / 2f
+            val bw = 1.2.dp.toPx()
+
+            drawRect(color = DejaVuColors.LcdBackground, topLeft = Offset(0f, grooveTop), size = Size(w, grooveH))
+            val innerW = (w - bw * 2f).coerceAtLeast(1f)
+            val innerH = (grooveH - bw * 2f).coerceAtLeast(1f)
+            val volFraction = volume.coerceIn(0f, 1f)
+
+            if (volFraction > 0.01f) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            DejaVuColors.LcdGreen,
+                            DejaVuColors.LcdAmber,
+                            DejaVuColors.LcdRed
+                        ),
+                        startX = bw,
+                        endX = bw + innerW
+                    ),
+                    topLeft = Offset(bw, grooveTop + bw),
+                    size = Size(innerW * volFraction, innerH)
+                )
+            }
+
+            drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset(0f, grooveTop), size = Size(w, bw))
+            drawRect(color = DejaVuColors.BevelSoftLight, topLeft = Offset(0f, grooveTop + grooveH - bw), size = Size(w, bw))
+
+            val thumbW = 20.dp.toPx()
+            val thumbH = 20.dp.toPx()
+            val thumbX = ((w - thumbW).coerceAtLeast(0f)) * volFraction
+            val thumbTop = (h - thumbH) / 2f
+
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(DejaVuColors.SilverTop, DejaVuColors.SilverBottom),
+                    startY = thumbTop,
+                    endY = thumbTop + thumbH
+                ),
+                topLeft = Offset(thumbX, thumbTop),
+                size = Size(thumbW, thumbH)
+            )
+            drawRect(color = DejaVuColors.SilverEdgeLight, topLeft = Offset(thumbX, thumbTop), size = Size(thumbW, bw))
+            drawRect(color = DejaVuColors.SilverEdgeLight, topLeft = Offset(thumbX, thumbTop), size = Size(bw, thumbH))
+            drawRect(color = DejaVuColors.SilverEdgeShadow, topLeft = Offset(thumbX, thumbTop + thumbH - bw), size = Size(thumbW, bw))
+            drawRect(color = DejaVuColors.SilverEdgeShadow, topLeft = Offset(thumbX + thumbW - bw, thumbTop), size = Size(bw, thumbH))
+
+            // Вертикальные риски [|||]
+            val lineTop = thumbTop + 4.dp.toPx()
+            val lineH = thumbH - 8.dp.toPx()
+            for (offset in listOf(-3.dp.toPx(), 0f, 3.dp.toPx())) {
+                drawRect(
+                    color = DejaVuColors.SilverGlyph,
+                    topLeft = Offset(thumbX + thumbW / 2f + offset - 0.5.dp.toPx(), lineTop),
+                    size = Size(1.dp.toPx(), lineH)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Вертикальный слайдер полосы эквалайзера Winamp:
+ * - Жёлто-золотое заполнение канавки и серебристый прямоугольный бегунок `[=]`.
+ * - Тап и вертикальное перетаскивание (шаг 0.5 дБ), двойной тап сбрасывает полосу в 0 дБ.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun WinampVerticalEqSlider(
+    gainDb: Float,
+    freqLabel: String,
+    enabled: Boolean,
+    onGainChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    trackHeight: Dp = 118.dp
+) {
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnGainChange by rememberUpdatedState(onGainChange)
+    val haptic = LocalHapticFeedback.current
+
+    val dbText = remember(gainDb) {
+        val rounded = (gainDb * 10f).roundToInt() / 10f
+        when {
+            rounded > 0.05f -> "+${if (rounded % 1f == 0f) rounded.toInt().toString() else rounded.toString()}"
+            rounded < -0.05f -> if (rounded % 1f == 0f) rounded.toInt().toString() else rounded.toString()
+            else -> "0"
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .widthIn(min = DejaVuDimens.EqSliderTouchWidth)
+            .alpha(if (enabled) 1f else 0.45f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = dbText,
+            style = DejaVuTypography.LcdBadge.copy(fontSize = 9.sp),
+            color = if (abs(gainDb) > 0.4f) DejaVuColors.LcdAmber else DejaVuColors.TextSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+
+        Box(
+            modifier = Modifier
+                .height(trackHeight)
+                .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = enabled,
+                    onClick = {},
+                    onDoubleClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnGainChange(0f)
+                    }
+                )
+                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        if (!currentEnabled) return@awaitEachGesture
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        val thumbHalfH = 8.dp.toPx()
+                        val usableH = (h - thumbHalfH * 2f).coerceAtLeast(1f)
+                        fun calcGain(y: Float): Float {
+                            val fraction = (1f - ((y - thumbHalfH) / usableH)).coerceIn(0f, 1f)
+                            val raw = (fraction * 24f - 12f).coerceIn(-12f, 12f)
+                            return (raw * 2f).roundToInt() / 2f
+                        }
+
+                        var lastReported = calcGain(down.position.y)
+                        val startPos = down.position
+                        var moved = false
+
+                        val pointerId = down.id
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == pointerId }
+                            if (change == null || !change.pressed) break
+
+                            val dy = abs(change.position.y - startPos.y)
+                            val dx = abs(change.position.x - startPos.x)
+                            if (moved || (dy > viewConfiguration.touchSlop * 0.5f && dy >= dx)) {
+                                moved = true
+                                change.consume()
+                                val next = calcGain(change.position.y)
+                                if (next != lastReported) {
+                                    lastReported = next
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                currentOnGainChange(next)
+                            }
+                        }
+                    }
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+
+                val grooveW = 8.dp.toPx()
+                val grooveLeft = (w - grooveW) / 2f
+                val bw = 1.2.dp.toPx()
+
+                // Вдавленный паз
+                drawRect(color = DejaVuColors.LcdBackground, topLeft = Offset(grooveLeft, 0f), size = Size(grooveW, h))
+
+                // Центральная риска 0 dB
+                drawLine(
+                    color = DejaVuColors.BevelLight,
+                    start = Offset((w - 16.dp.toPx()) / 2f, h / 2f),
+                    end = Offset((w + 16.dp.toPx()) / 2f, h / 2f),
+                    strokeWidth = 1.dp.toPx()
+                )
+
+                val norm = ((gainDb + 12f) / 24f).coerceIn(0f, 1f)
+                val fillTop = (h - bw) * (1f - norm)
+                val fillH = (h - bw - fillTop).coerceAtLeast(0f)
+
+                if (fillH > 1f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(DejaVuColors.EqTrackYellowTop, DejaVuColors.EqTrackYellowBottom),
+                            startY = fillTop,
+                            endY = h - bw
+                        ),
+                        topLeft = Offset(grooveLeft + bw, fillTop.coerceAtLeast(bw)),
+                        size = Size((grooveW - bw * 2f).coerceAtLeast(2f), fillH)
+                    )
+                }
+
+                // Фаски паза
+                drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset(grooveLeft, 0f), size = Size(grooveW, bw))
+                drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset(grooveLeft, 0f), size = Size(bw, h))
+                drawRect(color = DejaVuColors.BevelSoftLight, topLeft = Offset(grooveLeft, h - bw), size = Size(grooveW, bw))
+                drawRect(color = DejaVuColors.BevelSoftLight, topLeft = Offset(grooveLeft + grooveW - bw, 0f), size = Size(bw, h))
+
+                // Серебристый бегунок [=]
+                val thumbW = 24.dp.toPx().coerceAtMost(w - 2.dp.toPx())
+                val thumbH = 16.dp.toPx()
+                val thumbLeft = (w - thumbW) / 2f
+                val thumbTop = (h - thumbH) * (1f - norm)
+
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(DejaVuColors.SilverTop, DejaVuColors.SilverBottom),
+                        startY = thumbTop,
+                        endY = thumbTop + thumbH
+                    ),
+                    topLeft = Offset(thumbLeft, thumbTop),
+                    size = Size(thumbW, thumbH)
+                )
+                drawRect(color = DejaVuColors.SilverEdgeLight, topLeft = Offset(thumbLeft, thumbTop), size = Size(thumbW, bw))
+                drawRect(color = DejaVuColors.SilverEdgeLight, topLeft = Offset(thumbLeft, thumbTop), size = Size(bw, thumbH))
+                drawRect(color = DejaVuColors.SilverEdgeShadow, topLeft = Offset(thumbLeft, thumbTop + thumbH - bw), size = Size(thumbW, bw))
+                drawRect(color = DejaVuColors.SilverEdgeShadow, topLeft = Offset(thumbLeft + thumbW - bw, thumbTop), size = Size(bw, thumbH))
+
+                // Риска в центре бегунка
+                drawRect(
+                    color = if (abs(gainDb) > 0.4f) DejaVuColors.LcdGreen else DejaVuColors.SilverGlyph,
+                    topLeft = Offset(thumbLeft + 4.dp.toPx(), thumbTop + thumbH / 2f - 1.dp.toPx()),
+                    size = Size((thumbW - 8.dp.toPx()).coerceAtLeast(4f), 2.dp.toPx())
+                )
+            }
+        }
+
+        Text(
+            text = freqLabel,
+            style = DejaVuTypography.LcdBadge.copy(fontSize = 9.sp),
+            color = DejaVuColors.TextSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Мини-экран АЧХ эквалайзера Winamp с жёлтой кривой отклика на чёрном фоне.
+ */
+@Composable
+fun WinampEqCurveDisplay(
+    gains: FloatArray,
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    WinampLcdBox(
+        modifier = modifier,
+        showDotGrid = true
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 5.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+            if (w <= 2f || h <= 2f) return@Canvas
+
+            val midY = h / 2f
+            // Базовая линия 0 dB
+            val dashW = 3.dp.toPx()
+            val dashGap = 3.dp.toPx()
+            var xCursor = 0f
+            while (xCursor < w) {
+                drawLine(
+                    color = DejaVuColors.LcdAmberDim,
+                    start = Offset(xCursor, midY),
+                    end = Offset((xCursor + dashW).coerceAtMost(w), midY),
+                    strokeWidth = 1.dp.toPx()
+                )
+                xCursor += dashW + dashGap
+            }
+
+            if (gains.isEmpty()) return@Canvas
+            val path = Path()
+            val count = gains.size
+            for (i in 0 until count) {
+                val norm = ((gains[i] + 12f) / 24f).coerceIn(0f, 1f)
+                val px = if (count == 1) w / 2f else (i.toFloat() / (count - 1).toFloat()) * w
+                val py = h - norm * h
+                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+
+            drawPath(
+                path = path,
+                color = if (enabled) DejaVuColors.EqCurveYellow else DejaVuColors.LcdAmberDim,
+                style = Stroke(
+                    width = 2.dp.toPx(),
+                    cap = StrokeCap.Square,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+    }
+}

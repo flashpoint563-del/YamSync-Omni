@@ -30,6 +30,10 @@ import io.github.audiz.ui.LiquidGlassVariant
 import io.github.audiz.ui.LocalAppDesignStyle
 import io.github.audiz.ui.isAppThemeDark
 import io.github.audiz.ui.liquidGlassOpticalSurface
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampChassisButton
+import io.github.audiz.ui.dejavu.WinampLedDot
 
 /**
  * 🟢 Компактный статус-индикатор активного соединения YamSync в панели навигации
@@ -75,48 +79,80 @@ fun YamSyncPill(
         is YamSyncConnectionState.Disconnected -> Triple(Color.Gray, "", Icons.Default.Wifi)
     }
 
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val isDarkTheme = isAppThemeDark()
     val pillTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
 
     Box(modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .heightIn(min = 36.dp)
-                .liquidGlassOpticalSurface(
-                    cornerRadius = 16.dp,
-                    variant = LiquidGlassVariant.OPTICAL_GLASS,
-                    isDarkTheme = isDarkTheme
-                )
-                .clickable { isMenuOpen = true }
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+        if (isDejaVu) {
+            WinampChassisButton(
+                onClick = { isMenuOpen = true },
+                minHeight = 44.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(badgeColor)
+                WinampLedDot(
+                    active = true,
+                    activeColor = badgeColor,
+                    size = 7.dp
                 )
+                Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = deviceIcon,
                     contentDescription = null,
-                    tint = pillTextColor,
+                    tint = DejaVuColors.TextPrimary,
                     modifier = Modifier.size(16.dp)
                 )
                 if (!isCompact && statusText.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = statusText,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = pillTextColor
-                        ),
+                        style = DejaVuTypography.LcdBadge,
+                        color = DejaVuColors.LcdGreenBright,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = 16.dp,
+                        variant = LiquidGlassVariant.OPTICAL_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
+                    .clickable { isMenuOpen = true }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor)
+                    )
+                    Icon(
+                        imageVector = deviceIcon,
+                        contentDescription = null,
+                        tint = pillTextColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    if (!isCompact && statusText.isNotBlank()) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pillTextColor
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

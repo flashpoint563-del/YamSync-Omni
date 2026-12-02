@@ -56,6 +56,10 @@ import androidx.compose.ui.unit.dp
 import io.github.audiz.YandexCookieService
 import io.github.audiz.isPlatformPickerSupported
 import io.github.audiz.launchDirectoryPicker
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.WinampLedDot
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 import kotlin.math.roundToInt
 
 /**
@@ -213,8 +217,13 @@ fun SettingsDialog(
                                     }
                                 )
                             }
-                            .padding(horizontal = 16.dp)
-                            .padding(bottom = 12.dp)
+                            .then(
+                                if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+                                    Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
+                                } else {
+                                    Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                                }
+                            )
                     ) {
                         GlassDialogHeader(
                             title = "Настройки",
@@ -398,24 +407,29 @@ fun SettingsDialog(
                             GlassSectionCard(
                                 contentPadding = PaddingValues(14.dp)
                             ) {
-                                Text(
-                                    text = "Тема оформления",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                GlassSegmentedControl(
-                                    labels = listOf("Светлая", "Тёмная"),
-                                    selectedIndex = if (state.appTheme == "Light") 0 else 1,
-                                    onSelect = { idx ->
-                                        actions.onSaveTheme(if (idx == 0) "Light" else "Dark")
-                                    }
-                                )
+                                val isDejaVuStyle = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
+                                    LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
 
-                                Spacer(modifier = Modifier.height(12.dp))
-                                GlassDivider()
-                                Spacer(modifier = Modifier.height(10.dp))
+                                if (!isDejaVuStyle) {
+                                    Text(
+                                        text = "Тема оформления",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    GlassSegmentedControl(
+                                        labels = listOf("Светлая", "Тёмная"),
+                                        selectedIndex = if (state.appTheme == "Light") 0 else 1,
+                                        onSelect = { idx ->
+                                            actions.onSaveTheme(if (idx == 0) "Light" else "Dark")
+                                        }
+                                    )
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    GlassDivider()
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                }
 
                                 // 💎 Стиль оформления (Дизайн-система)
                                 Text(
@@ -438,271 +452,330 @@ fun SettingsDialog(
                                     AppDesignStyle.entries.forEach { style ->
                                         val isAvailable = style.isAvailable
                                         val isSelected = isAvailable && state.appDesignStyle == style
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = when {
-                                                isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                                !isAvailable -> Color.White.copy(alpha = 0.03f)
-                                                else -> Color.White.copy(alpha = 0.06f)
-                                            },
-                                            border = BorderStroke(
-                                                width = if (isSelected) 1.25.dp else 0.75.dp,
-                                                color = when {
-                                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-                                                    !isAvailable -> Color.White.copy(alpha = 0.08f)
-                                                    else -> Color.White.copy(alpha = 0.14f)
-                                                }
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .alpha(if (isAvailable) 1f else 0.55f)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .then(
-                                                    if (isAvailable) {
-                                                        Modifier
-                                                            .clickable { actions.onSaveDesignStyle(style) }
-                                                            .pointerHoverIcon(PointerIcon.Hand)
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
-                                        ) {
-                                            Column(modifier = Modifier.padding(10.dp)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Text(
-                                                        text = style.title,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = Color.White,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
+                                        if (isDejaVuStyle) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .alpha(if (isAvailable) 1f else 0.55f)
+                                                    .clip(DejaVuShapes.ControlShape)
+                                                    .winampOutsetBevel(
+                                                        bevelWidth = 1.5.dp,
+                                                        surfaceColor = if (isSelected) DejaVuColors.PlaylistSelectedBg else DejaVuColors.ChassisSurface,
+                                                        lightColor = if (isSelected) DejaVuColors.LcdCyan.copy(alpha = 0.65f) else DejaVuColors.BevelLight,
+                                                        darkColor = DejaVuColors.BevelDark
                                                     )
-                                                    if (isSelected) {
-                                                        GlassCheckCircle(checked = true, size = 18.dp)
-                                                    } else if (!isAvailable) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(6.dp),
-                                                            color = Color.White.copy(alpha = 0.10f)
+                                                    .then(
+                                                        if (isAvailable) {
+                                                            Modifier
+                                                                .clickable { actions.onSaveDesignStyle(style) }
+                                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                            modifier = Modifier.weight(1f, fill = false)
                                                         ) {
+                                                            WinampLedDot(active = isSelected, size = 6.dp)
                                                             Text(
-                                                                text = "Скоро",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = Color.White.copy(alpha = 0.72f),
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                                maxLines = 1
+                                                                text = style.title,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isSelected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
+                                                        if (isSelected) {
+                                                            GlassCheckCircle(checked = true, size = 18.dp)
+                                                        }
                                                     }
-                                                }
-                                                Spacer(Modifier.height(4.dp))
-                                                Text(
-                                                    text = style.description,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = Color.White.copy(alpha = 0.65f)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-                                GlassDivider()
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                // 🌊 Стиль фона полноэкранного плеера
-                                Text(
-                                    text = "Стиль фона плеера",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Эффект перетекания цветов обложки при воспроизведении",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.65f)
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PlayerBackgroundStyle.entries.forEach { bgStyle ->
-                                        val isSelected = state.playerBackgroundStyle == bgStyle
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                            } else {
-                                                Color.White.copy(alpha = 0.06f)
-                                            },
-                                            border = BorderStroke(
-                                                width = if (isSelected) 1.25.dp else 0.75.dp,
-                                                color = if (isSelected) {
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-                                                } else {
-                                                    Color.White.copy(alpha = 0.14f)
-                                                }
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .clickable { actions.onSavePlayerBackgroundStyle(bgStyle) }
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                        ) {
-                                            Column(modifier = Modifier.padding(10.dp)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
+                                                    Spacer(Modifier.height(4.dp))
                                                     Text(
-                                                        text = bgStyle.title,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = Color.White,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
+                                                        text = style.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = DejaVuColors.TextSecondary
                                                     )
-                                                    if (isSelected) {
-                                                        GlassCheckCircle(checked = true, size = 18.dp)
-                                                    }
                                                 }
-                                                Spacer(Modifier.height(4.dp))
-                                                Text(
-                                                    text = bgStyle.description,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = Color.White.copy(alpha = 0.65f)
-                                                )
+                                            }
+                                        } else {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = when {
+                                                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                                    !isAvailable -> Color.White.copy(alpha = 0.03f)
+                                                    else -> Color.White.copy(alpha = 0.06f)
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (isSelected) 1.25.dp else 0.75.dp,
+                                                    color = when {
+                                                        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                                        !isAvailable -> Color.White.copy(alpha = 0.08f)
+                                                        else -> Color.White.copy(alpha = 0.14f)
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .alpha(if (isAvailable) 1f else 0.55f)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .then(
+                                                        if (isAvailable) {
+                                                            Modifier
+                                                                .clickable { actions.onSaveDesignStyle(style) }
+                                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Text(
+                                                            text = style.title,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = Color.White,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                        if (isSelected) {
+                                                            GlassCheckCircle(checked = true, size = 18.dp)
+                                                        } else if (!isAvailable) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(6.dp),
+                                                                color = Color.White.copy(alpha = 0.10f)
+                                                            ) {
+                                                                Text(
+                                                                    text = "Скоро",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = Color.White.copy(alpha = 0.72f),
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Text(
+                                                        text = style.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color.White.copy(alpha = 0.65f)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(12.dp))
-                                GlassDivider()
-                                Spacer(modifier = Modifier.height(10.dp))
+                                if (!isDejaVuStyle) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    GlassDivider()
+                                    Spacer(modifier = Modifier.height(10.dp))
 
-                                // 🎨 Цветовой акцент
-                                val selectedAccent = AppAccentColor.fromKey(state.accentColor)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                    // 🌊 Стиль фона полноэкранного плеера
                                     Text(
-                                        text = "Цветовой акцент",
+                                        text = "Стиль фона плеера",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (selectedAccent.isAccentEnabled) {
-                                            selectedAccent.previewColor.copy(alpha = 0.22f)
-                                        } else {
-                                            Color.White.copy(alpha = 0.10f)
-                                        },
-                                        border = BorderStroke(
-                                            0.75.dp,
-                                            if (selectedAccent.isAccentEnabled) {
-                                                selectedAccent.previewColor.copy(alpha = 0.55f)
-                                            } else {
-                                                Color.White.copy(alpha = 0.22f)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Эффект перетекания цветов обложки при воспроизведении",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.65f)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        PlayerBackgroundStyle.entries.forEach { bgStyle ->
+                                            val isSelected = state.playerBackgroundStyle == bgStyle
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.06f)
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (isSelected) 1.25.dp else 0.75.dp,
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                                    } else {
+                                                        Color.White.copy(alpha = 0.14f)
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable { actions.onSavePlayerBackgroundStyle(bgStyle) }
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Text(
+                                                            text = bgStyle.title,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = Color.White,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                        if (isSelected) {
+                                                            GlassCheckCircle(checked = true, size = 18.dp)
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Text(
+                                                        text = bgStyle.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color.White.copy(alpha = 0.65f)
+                                                    )
+                                                }
                                             }
-                                        )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    GlassDivider()
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    // 🎨 Цветовой акцент
+                                    val selectedAccent = AppAccentColor.fromKey(state.accentColor)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (selectedAccent.isAccentEnabled) selectedAccent.title else "Выключен",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "Цветовой акцент",
+                                            style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (selectedAccent.isAccentEnabled) selectedAccent.previewColor else Color.White.copy(alpha = 0.85f),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            color = Color.White
                                         )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "По умолчанию выключен — интерфейс остаётся нейтральным стеклом; при выборе окрашивает акценты, кнопки и индикаторы",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.65f)
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                GlassSelectionRow(
-                                    title = "Нейтральное стекло (выключен)",
-                                    subtitle = "Чистые монохромные блики без цветового акцента",
-                                    selected = !selectedAccent.isAccentEnabled,
-                                    onClick = { actions.onSaveAccentColor(AppAccentColor.NONE.key) }
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                    val columns = if (maxWidth >= 420.dp) 5 else 4
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        AppAccentColor.selectableSwatches.chunked(columns).forEach { rowItems ->
-                                            Row(modifier = Modifier.fillMaxWidth()) {
-                                                rowItems.forEach { accent ->
-                                                    val isSelected = accent == selectedAccent
-                                                    val checkTint = if (accent.previewColor.luminance() > 0.55f) {
-                                                        Color(0xFF0F172A)
-                                                    } else {
-                                                        Color.White
-                                                    }
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .clickable {
-                                                                val nextKey = if (isSelected) AppAccentColor.NONE.key else accent.key
-                                                                actions.onSaveAccentColor(nextKey)
-                                                            }
-                                                            .pointerHoverIcon(PointerIcon.Hand)
-                                                            .padding(vertical = 4.dp),
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(42.dp)
-                                                                .border(
-                                                                    width = if (isSelected) 2.dp else 0.75.dp,
-                                                                    color = if (isSelected) accent.previewColor else Color.White.copy(alpha = 0.18f),
-                                                                    shape = CircleShape
-                                                                )
-                                                                .padding(4.dp)
-                                                                .background(
-                                                                    Brush.linearGradient(
-                                                                        listOf(accent.previewColor, accent.secondaryColor)
-                                                                    ),
-                                                                    CircleShape
-                                                                ),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            if (isSelected) {
-                                                                Icon(
-                                                                    imageVector = Icons.Filled.Check,
-                                                                    contentDescription = null,
-                                                                    tint = checkTint,
-                                                                    modifier = Modifier.size(18.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        Text(
-                                                            text = accent.title,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.65f),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (selectedAccent.isAccentEnabled) {
+                                                selectedAccent.previewColor.copy(alpha = 0.22f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.10f)
+                                            },
+                                            border = BorderStroke(
+                                                0.75.dp,
+                                                if (selectedAccent.isAccentEnabled) {
+                                                    selectedAccent.previewColor.copy(alpha = 0.55f)
+                                                } else {
+                                                    Color.White.copy(alpha = 0.22f)
                                                 }
-                                                repeat(columns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                                            )
+                                        ) {
+                                            Text(
+                                                text = if (selectedAccent.isAccentEnabled) selectedAccent.title else "Выключен",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (selectedAccent.isAccentEnabled) selectedAccent.previewColor else Color.White.copy(alpha = 0.85f),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "По умолчанию выключен — интерфейс остаётся нейтральным стеклом; при выборе окрашивает акценты, кнопки и индикаторы",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.65f)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    GlassSelectionRow(
+                                        title = "Нейтральное стекло (выключен)",
+                                        subtitle = "Чистые монохромные блики без цветового акцента",
+                                        selected = !selectedAccent.isAccentEnabled,
+                                        onClick = { actions.onSaveAccentColor(AppAccentColor.NONE.key) }
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                        val columns = if (maxWidth >= 420.dp) 5 else 4
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            AppAccentColor.selectableSwatches.chunked(columns).forEach { rowItems ->
+                                                Row(modifier = Modifier.fillMaxWidth()) {
+                                                    rowItems.forEach { accent ->
+                                                        val isSelected = accent == selectedAccent
+                                                        val checkTint = if (accent.previewColor.luminance() > 0.55f) {
+                                                            Color(0xFF0F172A)
+                                                        } else {
+                                                            Color.White
+                                                        }
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .clickable {
+                                                                    val nextKey = if (isSelected) AppAccentColor.NONE.key else accent.key
+                                                                    actions.onSaveAccentColor(nextKey)
+                                                                }
+                                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                                .padding(vertical = 4.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(42.dp)
+                                                                    .border(
+                                                                        width = if (isSelected) 2.dp else 0.75.dp,
+                                                                        color = if (isSelected) accent.previewColor else Color.White.copy(alpha = 0.18f),
+                                                                        shape = CircleShape
+                                                                    )
+                                                                    .padding(4.dp)
+                                                                    .background(
+                                                                        Brush.linearGradient(
+                                                                            listOf(accent.previewColor, accent.secondaryColor)
+                                                                        ),
+                                                                        CircleShape
+                                                                    ),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                if (isSelected) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Check,
+                                                                        contentDescription = null,
+                                                                        tint = checkTint,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Text(
+                                                                text = accent.title,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.65f),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                    repeat(columns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                                                }
                                             }
                                         }
                                     }
@@ -1319,16 +1392,11 @@ fun SettingsDialog(
                     }
                 }
             }
-            LiquidGlassDarkThemeOverlay {
-                Box(
-                    modifier = cardModifier.liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-                ) {
-                    settingsBody()
-                }
+            AppDialogSurface(
+                modifier = cardModifier,
+                isDarkTheme = isDarkTheme
+            ) {
+                settingsBody()
             }
         }
     }

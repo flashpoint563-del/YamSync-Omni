@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.TrackOrigin
 import io.github.audiz.models.effectiveCoverUri
+import io.github.audiz.ui.dejavu.DejaVuTrackItemRow
 
 /**
  * 📦 Состояние отображения трека в списке
@@ -76,12 +77,21 @@ fun TrackItemCard(
     modifier: Modifier = Modifier,
     @Suppress("UNUSED_PARAMETER") showAlbum: Boolean = true,
 ) {
-    LiquidGlassTrackItemRow(
-        track = track,
-        state = state,
-        actions = actions,
-        modifier = modifier
-    )
+    if (state.designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        DejaVuTrackItemRow(
+            track = track,
+            state = state,
+            actions = actions,
+            modifier = modifier
+        )
+    } else {
+        LiquidGlassTrackItemRow(
+            track = track,
+            state = state,
+            actions = actions,
+            modifier = modifier
+        )
+    }
 }
 
 /**

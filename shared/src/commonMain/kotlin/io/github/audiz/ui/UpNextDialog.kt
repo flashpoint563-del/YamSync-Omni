@@ -179,16 +179,11 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                     }
                 }
             }
-            LiquidGlassDarkThemeOverlay {
-                Box(
-                    modifier = dialogModifier.liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-                ) {
-                    bodyContent()
-                }
+            AppDialogSurface(
+                modifier = dialogModifier,
+                isDarkTheme = isDarkTheme
+            ) {
+                bodyContent()
             }
         }
     }

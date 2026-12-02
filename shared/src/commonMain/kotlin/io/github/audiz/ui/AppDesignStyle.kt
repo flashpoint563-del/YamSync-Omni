@@ -18,8 +18,8 @@ enum class AppDesignStyle(
     DEJA_VU(
         key = "deja_vu",
         title = "Deja Vu",
-        description = "Новый стиль интерфейса — скоро появится",
-        isAvailable = false
+        description = "Классический интерфейс в духе Winamp 2.x для сенсорного управления",
+        isAvailable = true
     );
 
     companion object {

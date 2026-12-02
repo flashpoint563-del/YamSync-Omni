@@ -100,6 +100,9 @@ import io.github.audiz.ui.PredictiveBackHandler
 import io.github.audiz.ui.WaveThemesDialog
 import io.github.audiz.ui.LocalAppDesignStyle
 import io.github.audiz.ui.LocalHazeState
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuFullPlayerSheet
+import io.github.audiz.ui.dejavu.WinampPanel
 import io.github.audiz.ui.GlassBox
 import io.github.audiz.ui.GlassStyle
 import io.github.audiz.dsp.EqualizerEngine
@@ -202,10 +205,13 @@ fun App() {
         buildLiquidAccentPalette(isDarkTheme, selectedAccent)
     }
 
+    val isDejaVu = searchViewModel.appDesignStyle == AppDesignStyle.DEJA_VU
+
     // 🎨 Настройка белого/темного текста системного статус-бара
-    io.github.audiz.ui.SetStatusBarDarkContent(darkContent = !isDarkTheme)
+    io.github.audiz.ui.SetStatusBarDarkContent(darkContent = !isDarkTheme && !isDejaVu)
 
     MaterialTheme(colorScheme = colors) {
+        val screenBgColor = if (isDejaVu) DejaVuColors.ChassisDeep else MaterialTheme.colorScheme.background
         val hazeState = remember { HazeState() }
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
@@ -215,7 +221,7 @@ fun App() {
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background
+                color = screenBgColor
             ) {
 
 
@@ -833,7 +839,7 @@ fun App() {
                     modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = hazeState)
-                        .background(MaterialTheme.colorScheme.background)
+                        .background(screenBgColor)
                 ) {
                     BackHandler(
                         enabled = !showTracksScreen &&
@@ -856,7 +862,7 @@ fun App() {
                                 scaleY = s
                             }
                         }
-                        .background(MaterialTheme.colorScheme.background)
+                        .background(screenBgColor)
                         .then(
                             if (showTracksScreen && (!isShowingPreviousScreen || !isBackGoingToScreenA)) {
                                 Modifier.clearAndSetSemantics { }
@@ -934,15 +940,26 @@ fun App() {
                                             }
                                         }
                                     }
-                                    GlassBox(
-                                        shape = RoundedCornerShape(16.dp),
-                                        style = GlassStyle.ULTRA_THIN,
-                                        tintColor = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = homeFloatingTopPadding)
-                                    ) {
-                                        errorBody()
+                                    if (isDejaVu) {
+                                        WinampPanel(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = homeFloatingTopPadding),
+                                            bevelWidth = 1.5.dp
+                                        ) {
+                                            errorBody()
+                                        }
+                                    } else {
+                                        GlassBox(
+                                            shape = RoundedCornerShape(16.dp),
+                                            style = GlassStyle.ULTRA_THIN,
+                                            tintColor = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = homeFloatingTopPadding)
+                                        ) {
+                                            errorBody()
+                                        }
                                     }
                                     Spacer(modifier = Modifier.height(8.dp))
                                 }
@@ -1095,13 +1112,24 @@ fun App() {
                                 scaleX = s
                                 scaleY = s
                             }
-                        LiquidGlassFullPlayerSheet(
-                            state = playerBarState,
-                            actions = playerBarActions,
-                            onDismiss = {},
-                            enableBackHandler = false,
-                            modifier = previewModifier
-                        )
+                        if (searchViewModel.appDesignStyle == AppDesignStyle.DEJA_VU) {
+                            DejaVuFullPlayerSheet(
+                                state = playerBarState,
+                                actions = playerBarActions,
+                                onDismiss = {},
+                                enableBackHandler = false,
+                                queueTracks = searchViewModel.activeQueueTracks,
+                                modifier = previewModifier
+                            )
+                        } else {
+                            LiquidGlassFullPlayerSheet(
+                                state = playerBarState,
+                                actions = playerBarActions,
+                                onDismiss = {},
+                                enableBackHandler = false,
+                                modifier = previewModifier
+                            )
+                        }
                     } else if (isShowingPreviousScreen && hasParentTrackList && previousCoordinator != null && previousCoordinatorKey != null) {
                         val prevHazeState = remember(previousCoordinatorKey) { HazeState() }
                         val prevCoordinator = previousCoordinator
@@ -1134,7 +1162,7 @@ fun App() {
                                     scaleX = s
                                     scaleY = s
                                 }
-                                .background(MaterialTheme.colorScheme.background)
+                                .background(screenBgColor)
                         )
                     }
 
@@ -1234,7 +1262,7 @@ fun App() {
                                         clip = true
                                     }
                                 }
-                                .background(MaterialTheme.colorScheme.background)
+                                .background(screenBgColor)
                                 .pointerInput(Unit) {
                                     awaitPointerEventScope {
                                         while (true) {
@@ -1341,20 +1369,36 @@ fun App() {
                             else Modifier
                         )
                 ) {
-                    LiquidGlassFullPlayerSheet(
-                        state = playerBarState,
-                        actions = playerBarActions,
-                        onDismiss = {
-                            pendingInitialVelocityY = 0f
-                            updateMobilePlayerExpanded(false)
-                        },
-                        morphProgressProvider = liquidMorphProgressProvider,
-                        expandBounceRatioProvider = liquidExpandBounceRatioProvider,
-                        collapsedBottomMarginPx = with(density) { miniIslandBottomMarginDp.toPx() },
-                        collapsedHorizontalInsetPx = with(density) { 14.dp.toPx() },
-                        collapsedHeightPx = with(density) { miniIslandHeightDp.toPx() },
-                        dialogHazeState = fullPlayerHazeState
-                    )
+                    if (searchViewModel.appDesignStyle == AppDesignStyle.DEJA_VU) {
+                        DejaVuFullPlayerSheet(
+                            state = playerBarState,
+                            actions = playerBarActions,
+                            onDismiss = {
+                                pendingInitialVelocityY = 0f
+                                updateMobilePlayerExpanded(false)
+                            },
+                            morphProgressProvider = liquidMorphProgressProvider,
+                            queueTracks = searchViewModel.activeQueueTracks,
+                            onSelectQueueTrack = { track ->
+                                searchViewModel.playTrackFromActiveQueue(track)
+                            }
+                        )
+                    } else {
+                        LiquidGlassFullPlayerSheet(
+                            state = playerBarState,
+                            actions = playerBarActions,
+                            onDismiss = {
+                                pendingInitialVelocityY = 0f
+                                updateMobilePlayerExpanded(false)
+                            },
+                            morphProgressProvider = liquidMorphProgressProvider,
+                            expandBounceRatioProvider = liquidExpandBounceRatioProvider,
+                            collapsedBottomMarginPx = with(density) { miniIslandBottomMarginDp.toPx() },
+                            collapsedHorizontalInsetPx = with(density) { 14.dp.toPx() },
+                            collapsedHeightPx = with(density) { miniIslandHeightDp.toPx() },
+                            dialogHazeState = fullPlayerHazeState
+                        )
+                    }
                 }
             }
 
@@ -1504,22 +1548,43 @@ fun App() {
                     )
             ) {
                 val msg = statusToastMessage.orEmpty()
-                GlassBox(
-                    shape = LiquidGlassTokens.PillShape,
-                    style = GlassStyle.REGULAR,
-                    useHaze = true,
-                    customHazeState = activeDialogHazeState,
-                    onClick = { statusToastMessage = null }
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    )
+                if (isDejaVu) {
+                    io.github.audiz.ui.dejavu.WinampPanel(
+                        modifier = Modifier.clickable { statusToastMessage = null },
+                        elevated = true
+                    ) {
+                        io.github.audiz.ui.dejavu.WinampLcdBox(
+                            modifier = Modifier.padding(4.dp),
+                            showDotGrid = false
+                        ) {
+                            Text(
+                                text = msg,
+                                style = io.github.audiz.ui.dejavu.DejaVuTypography.LcdTicker,
+                                color = io.github.audiz.ui.dejavu.DejaVuColors.LcdGreenBright,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                } else {
+                    GlassBox(
+                        shape = LiquidGlassTokens.PillShape,
+                        style = GlassStyle.REGULAR,
+                        useHaze = true,
+                        customHazeState = activeDialogHazeState,
+                        onClick = { statusToastMessage = null }
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
 

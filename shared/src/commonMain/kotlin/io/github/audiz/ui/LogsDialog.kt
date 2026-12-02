@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.audiz.getLogFilePath
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.winampInsetLcd
 import io.github.audiz.util.AppLogger
 
 @Composable
@@ -98,23 +101,31 @@ fun LogsDialog(
                     }
                 }
 
-                val logShape = RoundedCornerShape(16.dp)
+                val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+                val logShape = if (isDejaVu) DejaVuShapes.LcdShape else RoundedCornerShape(16.dp)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(
-                            color = Color.Black.copy(alpha = 0.28f),
-                            shape = logShape
+                        .then(
+                            if (isDejaVu) {
+                                Modifier.winampInsetLcd(bevelWidth = 1.5.dp, showDotGrid = false)
+                            } else {
+                                Modifier
+                                    .background(
+                                        color = Color.Black.copy(alpha = 0.28f),
+                                        shape = logShape
+                                    )
+                                    .border(0.75.dp, Color.White.copy(alpha = 0.13f), logShape)
+                            }
                         )
-                        .border(0.75.dp, Color.White.copy(alpha = 0.13f), logShape)
                         .padding(10.dp)
                 ) {
                     if (logs.isEmpty()) {
                         Text(
                             text = "Логов пока нет",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.60f),
+                            color = if (isDejaVu) DejaVuColors.LcdGreenMuted else Color.White.copy(alpha = 0.60f),
                             modifier = Modifier.align(Alignment.Center)
                         )
                     } else {
@@ -126,8 +137,8 @@ fun LogsDialog(
                                 val color = when {
                                     logLine.startsWith("[ERROR]") -> MaterialTheme.colorScheme.error
                                     logLine.startsWith("[WARN]") -> Color(0xFFFFA000)
-                                    logLine.startsWith("[INFO]") -> MaterialTheme.colorScheme.primary
-                                    else -> Color.White.copy(alpha = 0.90f)
+                                    logLine.startsWith("[INFO]") -> if (isDejaVu) DejaVuColors.LcdGreenBright else MaterialTheme.colorScheme.primary
+                                    else -> if (isDejaVu) DejaVuColors.LcdGreen else Color.White.copy(alpha = 0.90f)
                                 }
                                 Text(
                                     text = logLine,
@@ -143,20 +154,14 @@ fun LogsDialog(
             }
         }
 
-        LiquidGlassDarkThemeOverlay {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 12.dp)
-                    .fillMaxHeight(0.92f)
-                    .liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-            ) {
-                bodyContent()
-            }
+        AppDialogSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp)
+                .fillMaxHeight(0.92f),
+            isDarkTheme = isDarkTheme
+        ) {
+            bodyContent()
         }
     }
 }

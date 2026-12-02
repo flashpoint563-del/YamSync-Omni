@@ -5,9 +5,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.audiz.SearchViewModel
+import io.github.audiz.ui.dejavu.DejaVuHomeHub
 
 /**
- * 🏠 Главный экран-хаб приложения (Home Hub) в стиле Liquid Glass.
+ * 🏠 Главный экран-хаб приложения (Home Hub).
  */
 @Composable
 fun HomeHub(
@@ -18,12 +19,23 @@ fun HomeHub(
     bottomPadding: Dp = 120.dp,
     modifier: Modifier = Modifier
 ) {
-    LiquidGlassHomeHub(
-        viewModel = viewModel,
-        onOpenMediaLibrary = onOpenMediaLibrary,
-        onOpenDevices = onOpenDevices,
-        topPadding = topPadding,
-        bottomPadding = bottomPadding,
-        modifier = modifier
-    )
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        DejaVuHomeHub(
+            viewModel = viewModel,
+            onOpenMediaLibrary = onOpenMediaLibrary,
+            onOpenDevices = onOpenDevices,
+            topPadding = topPadding,
+            bottomPadding = bottomPadding,
+            modifier = modifier
+        )
+    } else {
+        LiquidGlassHomeHub(
+            viewModel = viewModel,
+            onOpenMediaLibrary = onOpenMediaLibrary,
+            onOpenDevices = onOpenDevices,
+            topPadding = topPadding,
+            bottomPadding = bottomPadding,
+            modifier = modifier
+        )
+    }
 }

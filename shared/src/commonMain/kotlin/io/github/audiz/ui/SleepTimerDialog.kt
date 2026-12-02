@@ -95,15 +95,11 @@ fun SleepTimerDialog(
                     onClick = {}
                 )
 
-            LiquidGlassDarkThemeOverlay {
-                Box(
-                    modifier = dialogModifier.liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-                ) {
-                    Column(
+            AppDialogSurface(
+                modifier = dialogModifier,
+                isDarkTheme = isDarkTheme
+            ) {
+                Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
@@ -211,7 +207,6 @@ fun SleepTimerDialog(
             }
         }
     }
-}
 
 /**
  * 🌀 Интерактивный спиральный круговой регулятор времени сна (1..180 мин).

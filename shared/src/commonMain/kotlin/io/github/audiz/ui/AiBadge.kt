@@ -2,12 +2,15 @@ package io.github.audiz.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
@@ -15,6 +18,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.winampInsetLcd
 
 /**
  * Компактный бейдж «ИИ» в стиле проекта Slopless для маркировки треков и исполнителей,
@@ -28,6 +35,39 @@ fun AiContentBadge(
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        Box(
+            modifier = modifier
+                .semantics { contentDescription = description }
+                .clip(DejaVuShapes.LcdShape)
+                .winampInsetLcd(
+                    bevelWidth = 1.dp,
+                    backgroundColor = Color(0xFF190608),
+                    topLeftShadow = DejaVuColors.BevelDeepShadow,
+                    bottomRightHighlight = Color(0xFF562126),
+                    showDotGrid = false
+                )
+                .padding(
+                    horizontal = if (compact) 4.dp else 5.dp,
+                    vertical = if (compact) 1.5.dp else 2.dp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label.uppercase(),
+                style = DejaVuTypography.LcdBadge.copy(
+                    fontSize = if (compact) 9.5.sp else 10.5.sp,
+                    lineHeight = if (compact) 11.sp else 12.sp,
+                    letterSpacing = 0.5.sp
+                ),
+                color = DejaVuColors.LcdRed,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        return
+    }
+
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val accentRed = when {
         onPlayerSurface && isDark -> Color(0xFFFF7A7A)

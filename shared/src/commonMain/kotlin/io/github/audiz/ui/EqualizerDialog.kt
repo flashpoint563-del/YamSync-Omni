@@ -28,6 +28,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.dsp.EqualizerEngine
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.WinampVerticalEqSlider
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -669,19 +673,13 @@ fun EqualizerDialog(
                 }
             }
         }
-        LiquidGlassDarkThemeOverlay {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 12.dp)
-                    .liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-            ) {
-                containerContent()
-            }
+        AppDialogSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            isDarkTheme = isDarkTheme
+        ) {
+            containerContent()
         }
     }
 }
@@ -691,6 +689,19 @@ private fun ValueBadgePill(
     text: String,
     active: Boolean
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampLcdBox(showDotGrid = false) {
+            Text(
+                text = text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = DejaVuTypography.LcdBadge,
+                color = if (active) DejaVuColors.LcdGreenBright else DejaVuColors.LcdGreenMuted,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        return
+    }
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f)
@@ -718,6 +729,16 @@ private fun VerticalBandSlider(
     onGainChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampVerticalEqSlider(
+            gainDb = gainDb,
+            freqLabel = freqLabel,
+            enabled = enabled,
+            onGainChange = onGainChange,
+            modifier = modifier
+        )
+        return
+    }
     val trackHeight = 120.dp
     val trackWidth = 6.dp
     val thumbSize = 16.dp

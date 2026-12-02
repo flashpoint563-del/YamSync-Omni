@@ -37,6 +37,9 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 import kotlinx.coroutines.launch
 
 /**
@@ -151,6 +154,28 @@ fun Modifier.glassMaterial(
             .pointerHoverIcon(PointerIcon.Hand)
     } else {
         Modifier
+    }
+
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    if (isDejaVu) {
+        val pressClickModifier = if (onClick != null) {
+            Modifier
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick
+                )
+                .pointerHoverIcon(PointerIcon.Hand)
+        } else {
+            Modifier
+        }
+        return@composed this
+            .clip(DejaVuShapes.WindowShape)
+            .winampOutsetBevel(
+                bevelWidth = 1.5.dp,
+                surfaceColor = DejaVuColors.ChassisSurface
+            )
+            .then(pressClickModifier)
     }
 
     // 🎨 Цвета материалов

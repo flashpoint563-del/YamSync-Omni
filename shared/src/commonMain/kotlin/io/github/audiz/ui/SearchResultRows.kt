@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.effectiveCoverUri
+import io.github.audiz.ui.dejavu.DejaVuEntityRow
+import io.github.audiz.ui.dejavu.DejaVuSearchTrackRow
 
 private val CompactButtonSize = 28.dp
 
@@ -54,21 +56,34 @@ internal fun CompactEntityRow(
     meta: List<String>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
+    designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     entityType: String = "",
     coverUri: String? = null,
     artistId: String? = null
 ) {
-    LiquidGlassEntityRow(
-        title = title,
-        typeLabel = typeLabel,
-        meta = meta,
-        entityType = entityType,
-        coverUri = coverUri,
-        artistId = artistId,
-        onClick = onClick,
-        modifier = modifier
-    )
+    if (designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        DejaVuEntityRow(
+            title = title,
+            typeLabel = typeLabel,
+            meta = meta,
+            entityType = entityType,
+            coverUri = coverUri,
+            artistId = artistId,
+            onClick = onClick,
+            modifier = modifier
+        )
+    } else {
+        LiquidGlassEntityRow(
+            title = title,
+            typeLabel = typeLabel,
+            meta = meta,
+            entityType = entityType,
+            coverUri = coverUri,
+            artistId = artistId,
+            onClick = onClick,
+            modifier = modifier
+        )
+    }
 }
 
 @Composable
@@ -233,12 +248,21 @@ internal fun CompactTrackRow(
     actions: TrackItemActions,
     modifier: Modifier = Modifier
 ) {
-    LiquidGlassSearchTrackRow(
-        track = track,
-        state = state,
-        actions = actions,
-        modifier = modifier
-    )
+    if (state.designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        DejaVuSearchTrackRow(
+            track = track,
+            state = state,
+            actions = actions,
+            modifier = modifier
+        )
+    } else {
+        LiquidGlassSearchTrackRow(
+            track = track,
+            state = state,
+            actions = actions,
+            modifier = modifier
+        )
+    }
 }
 
 /**

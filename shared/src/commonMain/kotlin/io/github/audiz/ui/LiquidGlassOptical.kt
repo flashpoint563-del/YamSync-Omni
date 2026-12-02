@@ -20,6 +20,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import dev.chrisbanes.haze.HazeState
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.WinampPanel
+import io.github.audiz.ui.dejavu.WinampTitleBar
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 
 /**
  * Текущий стиль дизайна приложения (передаётся из App.kt ко всем диалогам и всплывающим меню).
@@ -151,13 +157,80 @@ expect fun Modifier.liquidGlassOpticalSurface(
 ): Modifier
 
 /**
+ * Палитра MaterialTheme для модальных окон и меню в стиле Deja Vu (Winamp 2.x).
+ */
+@Composable
+fun DejaVuThemeOverlay(
+    content: @Composable () -> Unit
+) {
+    val dejaVuPalette = androidx.compose.runtime.remember {
+        LiquidAccentPalette(
+            accent = AppAccentColor.EMERALD,
+            isAccentEnabled = true,
+            primary = DejaVuColors.LcdGreen,
+            secondary = DejaVuColors.LcdAmber,
+            onSolid = DejaVuColors.SilverGlyph,
+            tintContainer = DejaVuColors.PlaylistSelectedBg,
+            tintBorder = DejaVuColors.BevelLight,
+            badgeGradientStart = DejaVuColors.ChassisElevated,
+            badgeGradientEnd = DejaVuColors.ChassisDeep,
+            ambientPrimary = DejaVuColors.LcdGreen,
+            ambientSecondary = DejaVuColors.LcdAmber
+        )
+    }
+
+    val dejaVuScheme = darkColorScheme(
+        primary = DejaVuColors.LcdGreen,
+        onPrimary = DejaVuColors.SilverGlyph,
+        primaryContainer = DejaVuColors.PlaylistSelectedBg,
+        onPrimaryContainer = DejaVuColors.LcdAmber,
+        secondary = DejaVuColors.LcdAmber,
+        onSecondary = DejaVuColors.SilverGlyph,
+        secondaryContainer = DejaVuColors.ChassisElevated,
+        onSecondaryContainer = DejaVuColors.TextPrimary,
+        tertiary = DejaVuColors.LcdCyan,
+        background = DejaVuColors.ChassisDeep,
+        onBackground = DejaVuColors.TextPrimary,
+        surface = DejaVuColors.ChassisSurface,
+        onSurface = DejaVuColors.TextPrimary,
+        surfaceVariant = DejaVuColors.ChassisElevated,
+        onSurfaceVariant = DejaVuColors.TextSecondary,
+        surfaceContainerLowest = DejaVuColors.LcdBackground,
+        surfaceContainerLow = DejaVuColors.ChassisDeep,
+        surfaceContainer = DejaVuColors.ChassisSurface,
+        surfaceContainerHigh = DejaVuColors.ChassisElevated,
+        surfaceContainerHighest = DejaVuColors.ChassisElevated,
+        outline = DejaVuColors.BevelLight,
+        outlineVariant = DejaVuColors.BevelSoftLight,
+        error = DejaVuColors.LcdRed,
+        onError = Color.White,
+        errorContainer = Color(0xFF4A1219),
+        onErrorContainer = Color(0xFFFFE4E6)
+    )
+
+    MaterialTheme(colorScheme = dejaVuScheme) {
+        CompositionLocalProvider(
+            LocalContentColor provides DejaVuColors.TextPrimary,
+            LocalLiquidAccentPalette provides dejaVuPalette
+        ) {
+            content()
+        }
+    }
+}
+
+/**
  * Обёртка MaterialTheme для окон, диалогов и всплывающих меню на тёмном стекле (Variant C):
- * принудительно задаёт белый текст и контрастные элементы управления как для светлой, так и для тёмной темы приложения.
+ * в режиме Deja Vu автоматически переключается на палитру Winamp 2.x.
  */
 @Composable
 fun LiquidGlassDarkThemeOverlay(
     content: @Composable () -> Unit
 ) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        DejaVuThemeOverlay(content = content)
+        return
+    }
+
     val current = MaterialTheme.colorScheme
     val currentPalette = LocalLiquidAccentPalette.current
     val overlayPalette = androidx.compose.runtime.remember(currentPalette) {
@@ -211,7 +284,44 @@ fun LiquidGlassDarkThemeOverlay(
 }
 
 /**
- * Универсальное выпадающее меню: в стиле Liquid Glass использует Variant C с белым текстом.
+ * Универсальный контейнер модального диалога/шторки:
+ * - Liquid Glass: тёмное оптическое стекло Variant C.
+ * - Deja Vu: рельефное 3D-шасси Winamp без размытия и скруглений.
+ */
+@Composable
+fun AppDialogSurface(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = LiquidGlassTokens.DialogCornerRadius,
+    isDarkTheme: Boolean = isAppThemeDark(),
+    content: @Composable BoxScope.() -> Unit
+) {
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        DejaVuThemeOverlay {
+            WinampPanel(
+                modifier = modifier,
+                elevated = false,
+                bevelWidth = 2.dp,
+                content = content
+            )
+        }
+    } else {
+        LiquidGlassDarkThemeOverlay {
+            Box(
+                modifier = modifier.liquidGlassOpticalSurface(
+                    cornerRadius = cornerRadius,
+                    variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                    isDarkTheme = isDarkTheme
+                ),
+                content = content
+            )
+        }
+    }
+}
+
+/**
+ * Универсальное выпадающее меню:
+ * - Liquid Glass: Variant C с белым текстом.
+ * - Deja Vu: чёткое 3D-окно Winamp-шасси.
  */
 @Composable
 fun AppDropdownMenu(
@@ -225,6 +335,28 @@ fun AppDropdownMenu(
     @Suppress("UNUSED_PARAMETER") containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    if (isDejaVu) {
+        DejaVuThemeOverlay {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = onDismissRequest,
+                offset = offset,
+                properties = properties,
+                shape = DejaVuShapes.WindowShape,
+                containerColor = DejaVuColors.ChassisSurface,
+                tonalElevation = 0.dp,
+                shadowElevation = 6.dp,
+                modifier = modifier.winampOutsetBevel(
+                    bevelWidth = 1.5.dp,
+                    surfaceColor = DejaVuColors.ChassisSurface
+                ),
+                content = content
+            )
+        }
+        return
+    }
+
     val isDark = isAppThemeDark()
     LiquidGlassDarkThemeOverlay {
         DropdownMenu(
@@ -247,7 +379,9 @@ fun AppDropdownMenu(
 }
 
 /**
- * Универсальный AlertDialog: в стиле Liquid Glass использует Variant C с белым текстом.
+ * Универсальный AlertDialog:
+ * - Liquid Glass: Variant C с белым текстом.
+ * - Deja Vu: окно Winamp с титульной полосой и рельефным корпусом.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -261,6 +395,7 @@ fun AppAlertDialog(
     text: (@Composable () -> Unit)? = null,
     properties: DialogProperties = DialogProperties()
 ) {
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val isDark = isAppThemeDark()
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -270,6 +405,96 @@ fun AppAlertDialog(
             usePlatformDefaultWidth = false
         )
     ) {
+        if (isDejaVu) {
+            DejaVuThemeOverlay {
+                WinampPanel(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .widthIn(min = 280.dp, max = 440.dp),
+                    bevelWidth = 2.dp
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        WinampTitleBar(
+                            title = "YAMSYNC",
+                            onClose = onDismissRequest
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            if (icon != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    WinampLcdBox(
+                                        modifier = Modifier.size(44.dp),
+                                        showDotGrid = false
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            icon()
+                                        }
+                                    }
+                                }
+                            }
+                            if (title != null) {
+                                ProvideTextStyle(
+                                    MaterialTheme.typography.titleMedium.copy(
+                                        color = DejaVuColors.LcdAmber,
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 8.dp),
+                                        contentAlignment = if (icon != null) Alignment.Center else Alignment.CenterStart
+                                    ) {
+                                        title()
+                                    }
+                                }
+                            }
+                            if (text != null) {
+                                ProvideTextStyle(
+                                    MaterialTheme.typography.bodyMedium.copy(
+                                        color = DejaVuColors.TextPrimary
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 16.dp)
+                                    ) {
+                                        text()
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    dismissButton?.invoke()
+                                    confirmButton()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return@Dialog
+        }
+
         LiquidGlassDarkThemeOverlay {
             Box(
                 modifier = modifier

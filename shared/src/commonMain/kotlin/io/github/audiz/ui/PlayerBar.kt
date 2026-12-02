@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Lyrics
 import io.github.audiz.models.TrackLyrics
 import io.github.audiz.models.TrackOrigin
+import io.github.audiz.ui.dejavu.DejaVuMiniPlayerBar
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -124,15 +125,27 @@ fun PlayerBar(
     collapsedTravelPx: Float = 0f
 ) {
     if (state.isMobile) {
-        LiquidGlassMiniPlayerBar(
-            state = state,
-            actions = actions,
-            onExpand = { actions.onExpandMobilePlayer?.invoke() },
-            modifier = modifier,
-            morphProgress = morphProgress,
-            morphProgressProvider = morphProgressProvider,
-            collapsedTravelPx = collapsedTravelPx
-        )
+        if (state.designStyle == AppDesignStyle.DEJA_VU) {
+            DejaVuMiniPlayerBar(
+                state = state,
+                actions = actions,
+                onExpand = { actions.onExpandMobilePlayer?.invoke() },
+                modifier = modifier,
+                morphProgress = morphProgress,
+                morphProgressProvider = morphProgressProvider,
+                collapsedTravelPx = collapsedTravelPx
+            )
+        } else {
+            LiquidGlassMiniPlayerBar(
+                state = state,
+                actions = actions,
+                onExpand = { actions.onExpandMobilePlayer?.invoke() },
+                modifier = modifier,
+                morphProgress = morphProgress,
+                morphProgressProvider = morphProgressProvider,
+                collapsedTravelPx = collapsedTravelPx
+            )
+        }
     } else {
         DesktopPlayerBar(
             state = state,

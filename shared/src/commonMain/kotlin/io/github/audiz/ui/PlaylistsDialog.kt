@@ -215,20 +215,14 @@ fun PlaylistsDialog(
                 }
             }
         }
-        LiquidGlassDarkThemeOverlay {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 12.dp)
-                    .fillMaxHeight(0.92f)
-                    .liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-            ) {
-                bodyContent()
-            }
+        AppDialogSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp)
+                .fillMaxHeight(0.92f),
+            isDarkTheme = isDarkTheme
+        ) {
+            bodyContent()
         }
     }
 

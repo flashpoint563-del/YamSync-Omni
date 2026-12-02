@@ -32,6 +32,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.audiz.SearchViewModel
 import io.github.audiz.models.ThematicWavePreset
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 
 @Composable
 internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit) {
@@ -115,16 +119,11 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                     }
                 }
             }
-            LiquidGlassDarkThemeOverlay {
-                Box(
-                    modifier = dialogModifier.liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-                ) {
-                    bodyContent()
-                }
+            AppDialogSurface(
+                modifier = dialogModifier,
+                isDarkTheme = isDarkTheme
+            ) {
+                bodyContent()
             }
         }
     }
@@ -139,6 +138,70 @@ private fun WaveThemeItem(
     onDismiss: () -> Unit
 ) {
     val selected = viewModel.isWaveMode && viewModel.currentWaveSeeds == theme?.seeds.orEmpty()
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    if (isDejaVu) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(DejaVuShapes.ControlShape)
+                .winampOutsetBevel(
+                    bevelWidth = 1.5.dp,
+                    surfaceColor = if (selected) DejaVuColors.PlaylistSelectedBg else DejaVuColors.ChassisElevated,
+                    lightColor = if (selected) DejaVuColors.LcdCyan.copy(alpha = 0.6f) else DejaVuColors.BevelLight,
+                    darkColor = DejaVuColors.BevelDark
+                )
+                .clickable(enabled = !viewModel.isWaveLoading, role = Role.Button) {
+                    viewModel.selectWaveTheme(theme)
+                    onDismiss()
+                }
+                .pointerHoverIcon(PointerIcon.Hand)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            WinampLcdBox(modifier = Modifier.size(32.dp), showDotGrid = false) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Waves,
+                        contentDescription = null,
+                        tint = if (selected) DejaVuColors.LcdAmber else DejaVuColors.LcdGreen,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DejaVuColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            WinampLcdBox(modifier = Modifier.size(28.dp), showDotGrid = false) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (selected) Icons.Filled.Check else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = if (selected) DejaVuColors.LcdGreenBright else DejaVuColors.LcdAmber,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val accent = MaterialTheme.colorScheme.primary
     val itemShape = RoundedCornerShape(14.dp)
     val containerColor = if (selected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.065f)

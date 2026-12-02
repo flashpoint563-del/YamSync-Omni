@@ -43,6 +43,7 @@ import io.github.audiz.models.YandexMusicResponse
 import io.github.audiz.models.isLocal
 import io.github.audiz.models.localizeGenre
 import io.github.audiz.models.localizeGenres
+import io.github.audiz.ui.dejavu.DejaVuWaveResultRow
 
 @Composable
 fun SearchResultsList(
@@ -308,6 +309,14 @@ private fun ResultCard(
     if (item.type != "wave") return
 
     val wave = item.wave
+    if (designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        DejaVuWaveResultRow(
+            title = wave?.title ?: "Моя Волна",
+            subtitle = wave?.subTitle,
+            onClick = { wave?.let { onWaveClick?.invoke(it) } }
+        )
+        return
+    }
     val isDarkTheme = isAppThemeDark()
     val accentPalette = LocalLiquidAccentPalette.current
     val cardContainerColor = if (isDarkTheme) {

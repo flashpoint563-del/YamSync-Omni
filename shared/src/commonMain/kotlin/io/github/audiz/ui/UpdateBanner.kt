@@ -24,6 +24,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampChassisButton
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.WinampPanel
+import io.github.audiz.ui.dejavu.WinampSilverButton
 import io.github.audiz.update.UpdateInfo
 
 @Composable
@@ -39,6 +45,88 @@ fun UpdateBanner(
             uriHandler.openUri(update.url)
         } catch (_: Throwable) {
         }
+    }
+
+    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        WinampPanel(
+            modifier = modifier.clickable(onClick = openUpdate),
+            elevated = true
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                WinampLcdBox(modifier = Modifier.size(34.dp), showDotGrid = false) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdateAlt,
+                            contentDescription = null,
+                            tint = DejaVuColors.LcdGreenBright,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "ОБНОВЛЕНИЕ",
+                            style = DejaVuTypography.SectionHeader,
+                            color = DejaVuColors.LcdAmber,
+                            maxLines = 1
+                        )
+                        WinampLcdBox(showDotGrid = false) {
+                            Text(
+                                text = update.version,
+                                style = DejaVuTypography.LcdBadge,
+                                color = DejaVuColors.LcdGreenBright,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Доступна новая версия Omni",
+                        style = DejaVuTypography.LcdTicker.copy(fontSize = 11.sp),
+                        color = DejaVuColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                WinampSilverButton(
+                    onClick = openUpdate,
+                    minHeight = 36.dp,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text("ОТКРЫТЬ")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+                WinampChassisButton(
+                    onClick = onDismiss,
+                    minHeight = 36.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Скрыть",
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+        return
     }
 
     GlassBox(

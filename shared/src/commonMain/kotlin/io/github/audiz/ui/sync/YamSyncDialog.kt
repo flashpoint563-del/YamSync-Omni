@@ -12,15 +12,12 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.audiz.acquireSyncScreenWakeLock
 import io.github.audiz.models.YamSyncDiffState
 import io.github.audiz.sync.YamSyncManager
+import io.github.audiz.ui.AppDialogSurface
 import io.github.audiz.ui.BackHandler
 import io.github.audiz.ui.GlassDivider
 import io.github.audiz.ui.GlassDragHandle
 import io.github.audiz.ui.GlassSegmentedControl
-import io.github.audiz.ui.LiquidGlassDarkThemeOverlay
-import io.github.audiz.ui.LiquidGlassTokens
-import io.github.audiz.ui.LiquidGlassVariant
 import io.github.audiz.ui.isAppThemeDark
-import io.github.audiz.ui.liquidGlassOpticalSurface
 
 /**
  * ⚡ Главный диалог управления P2P Wi-Fi синхронизацией YamSync
@@ -105,16 +102,11 @@ fun YamSyncDialog(
                     onClick = {}
                 )
 
-            LiquidGlassDarkThemeOverlay {
-                Box(
-                    modifier = innerModifier.liquidGlassOpticalSurface(
-                        cornerRadius = LiquidGlassTokens.DialogCornerRadius,
-                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-                ) {
-                    dialogContent()
-                }
+            AppDialogSurface(
+                modifier = innerModifier,
+                isDarkTheme = isDarkTheme
+            ) {
+                dialogContent()
             }
         }
     }

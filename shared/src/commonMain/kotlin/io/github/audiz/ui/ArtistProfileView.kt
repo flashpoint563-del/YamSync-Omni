@@ -40,6 +40,15 @@ import io.github.audiz.models.AlbumReleaseType
 import io.github.audiz.models.ArtistAlbumItem
 import io.github.audiz.models.ArtistBriefInfo
 import io.github.audiz.models.localizeGenres
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampChassisButton
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.WinampLedDot
+import io.github.audiz.ui.dejavu.WinampSilverButton
+import io.github.audiz.ui.dejavu.winampInsetLcd
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 
 private enum class ArtistDiscographyFilter(val label: String) {
     ALL("Все"),
@@ -63,20 +72,29 @@ fun ArtistProfileView(
     bottomPadding: Dp = 100.dp,
     modifier: Modifier = Modifier
 ) {
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val isDarkTheme = isAppThemeDark()
     val accentPalette = LocalLiquidAccentPalette.current
-    val cardContainerColor = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        Color.White.copy(alpha = 0.82f)
+    val cardContainerColor = when {
+        isDejaVu -> DejaVuColors.ChassisSurface
+        isDarkTheme -> Color.White.copy(alpha = 0.08f)
+        else -> Color.White.copy(alpha = 0.82f)
     }
-    val cardBorderColor = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color(0xFFCBD5E1).copy(alpha = 0.75f)
+    val cardBorderColor = when {
+        isDejaVu -> DejaVuColors.BevelLight
+        isDarkTheme -> Color.White.copy(alpha = 0.14f)
+        else -> Color(0xFFCBD5E1).copy(alpha = 0.75f)
     }
-    val primaryTextColor = if (isDarkTheme) Color.White else Color(0xFF0F172A)
-    val secondaryTextColor = if (isDarkTheme) Color.White.copy(alpha = 0.68f) else Color(0xFF475569)
+    val primaryTextColor = when {
+        isDejaVu -> DejaVuColors.TextPrimary
+        isDarkTheme -> Color.White
+        else -> Color(0xFF0F172A)
+    }
+    val secondaryTextColor = when {
+        isDejaVu -> DejaVuColors.TextSecondary
+        isDarkTheme -> Color.White.copy(alpha = 0.68f)
+        else -> Color(0xFF475569)
+    }
 
     val listState = rememberLazyListState()
     var selectedFilter by rememberSaveable(artistId) { mutableStateOf(ArtistDiscographyFilter.ALL) }
@@ -164,32 +182,46 @@ fun ArtistProfileView(
                     // 1. 🧑‍🎤 Hero-карточка исполнителя
                     item(key = "artist_hero") {
                         val coverBitmap = rememberCoverBitmap(artistInfo?.coverUri, 400)
-                        Box(
-                            modifier = Modifier
+                        val heroModifier = if (isDejaVu) {
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(DejaVuShapes.WindowShape)
+                                .winampOutsetBevel(surfaceColor = DejaVuColors.ChassisSurface)
+                                .padding(14.dp)
+                        } else {
+                            Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(22.dp))
                                 .background(cardContainerColor)
                                 .border(0.85.dp, cardBorderColor, RoundedCornerShape(22.dp))
                                 .padding(16.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        }
+                        Box(modifier = heroModifier) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Box(
-                                        modifier = Modifier
-                                            .size(72.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(
-                                                        accentPalette.badgeGradientStart,
-                                                        accentPalette.badgeGradientEnd
+                                        modifier = if (isDejaVu) {
+                                            Modifier
+                                                .size(72.dp)
+                                                .winampInsetLcd(bevelWidth = 1.5.dp, showDotGrid = false)
+                                                .padding(2.dp)
+                                        } else {
+                                            Modifier
+                                                .size(72.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(
+                                                            accentPalette.badgeGradientStart,
+                                                            accentPalette.badgeGradientEnd
+                                                        )
                                                     )
                                                 )
-                                            )
-                                            .border(1.dp, cardBorderColor, CircleShape),
+                                                .border(1.dp, cardBorderColor, CircleShape)
+                                        },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (coverBitmap != null) {
@@ -257,35 +289,51 @@ fun ArtistProfileView(
                                 }
 
                                 if (onStartArtistWave != null && !resolvedId.isNullOrBlank()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(accentPalette.tintContainer)
-                                            .border(
-                                                0.75.dp,
-                                                accentPalette.tintBorder,
-                                                RoundedCornerShape(14.dp)
+                                    if (isDejaVu) {
+                                        WinampSilverButton(
+                                            onClick = { onStartArtistWave(resolvedId, resolvedName) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Waves,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
                                             )
-                                            .clickable { onStartArtistWave(resolvedId, resolvedName) }
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Waves,
-                                            contentDescription = null,
-                                            tint = accentPalette.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Моя волна по исполнителю",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = accentPalette.primary
-                                        )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("МОЯ ВОЛНА ПО ИСПОЛНИТЕЛЮ")
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(accentPalette.tintContainer)
+                                                .border(
+                                                    0.75.dp,
+                                                    accentPalette.tintBorder,
+                                                    RoundedCornerShape(14.dp)
+                                                )
+                                                .clickable { onStartArtistWave(resolvedId, resolvedName) }
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Waves,
+                                                contentDescription = null,
+                                                tint = accentPalette.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Моя волна по исполнителю",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = accentPalette.primary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -295,8 +343,20 @@ fun ArtistProfileView(
                     // 2. 🔥 Кнопка «Популярные треки» (без подзаголовка, со счётчиком треков справа)
                     item(key = "popular_tracks_button") {
                         val totalTracks = artistInfo?.trackCount ?: 0
-                        Box(
-                            modifier = Modifier
+                        val popModifier = if (isDejaVu) {
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(DejaVuShapes.WindowShape)
+                                .winampOutsetBevel(surfaceColor = DejaVuColors.ChassisSurface)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onOpenPopularTracks
+                                )
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        } else {
+                            Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(cardContainerColor)
@@ -308,45 +368,59 @@ fun ArtistProfileView(
                                 )
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .padding(horizontal = 14.dp, vertical = 13.dp)
-                        ) {
+                        }
+                        Box(modifier = popModifier) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            if (accentPalette.isAccentEnabled) {
-                                                Brush.linearGradient(
-                                                    listOf(accentPalette.primary, accentPalette.secondary)
-                                                )
-                                            } else {
-                                                Brush.linearGradient(
-                                                    listOf(
-                                                        accentPalette.badgeGradientStart,
-                                                        accentPalette.badgeGradientEnd
+                                if (isDejaVu) {
+                                    WinampLcdBox(modifier = Modifier.size(44.dp), showDotGrid = false) {
+                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.LocalFireDepartment,
+                                                contentDescription = null,
+                                                tint = DejaVuColors.LcdAmber,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (accentPalette.isAccentEnabled) {
+                                                    Brush.linearGradient(
+                                                        listOf(accentPalette.primary, accentPalette.secondary)
                                                     )
-                                                )
-                                            }
+                                                } else {
+                                                    Brush.linearGradient(
+                                                        listOf(
+                                                            accentPalette.badgeGradientStart,
+                                                            accentPalette.badgeGradientEnd
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                            .then(
+                                                if (!accentPalette.isAccentEnabled) {
+                                                    Modifier.border(0.75.dp, cardBorderColor, RoundedCornerShape(12.dp))
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = if (accentPalette.isAccentEnabled) accentPalette.onSolid else primaryTextColor,
+                                            modifier = Modifier.size(22.dp)
                                         )
-                                        .then(
-                                            if (!accentPalette.isAccentEnabled) {
-                                                Modifier.border(0.75.dp, cardBorderColor, RoundedCornerShape(12.dp))
-                                            } else {
-                                                Modifier
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LocalFireDepartment,
-                                        contentDescription = null,
-                                        tint = if (accentPalette.isAccentEnabled) accentPalette.onSolid else primaryTextColor,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    }
                                 }
 
                                 Text(
@@ -423,35 +497,52 @@ fun ArtistProfileView(
                                 ) {
                                     items(ArtistDiscographyFilter.entries) { filter ->
                                         val selected = selectedFilter == filter
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(LiquidGlassTokens.PillShape)
-                                                .background(
-                                                    if (selected) {
-                                                        accentPalette.tintContainer
-                                                    } else {
-                                                        cardContainerColor
-                                                    }
+                                        if (isDejaVu) {
+                                            WinampChassisButton(
+                                                onClick = { selectedFilter = filter },
+                                                selected = selected,
+                                                minHeight = 34.dp,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                WinampLedDot(active = selected, size = 5.dp)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = filter.label.uppercase(),
+                                                    style = DejaVuTypography.ButtonLabel,
+                                                    color = if (selected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary
                                                 )
-                                                .border(
-                                                    0.75.dp,
-                                                    if (selected) {
-                                                        accentPalette.tintBorder
-                                                    } else {
-                                                        cardBorderColor
-                                                    },
-                                                    LiquidGlassTokens.PillShape
+                                            }
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(LiquidGlassTokens.PillShape)
+                                                    .background(
+                                                        if (selected) {
+                                                            accentPalette.tintContainer
+                                                        } else {
+                                                            cardContainerColor
+                                                        }
+                                                    )
+                                                    .border(
+                                                        0.75.dp,
+                                                        if (selected) {
+                                                            accentPalette.tintBorder
+                                                        } else {
+                                                            cardBorderColor
+                                                        },
+                                                        LiquidGlassTokens.PillShape
+                                                    )
+                                                    .clickable { selectedFilter = filter }
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                            ) {
+                                                Text(
+                                                    text = filter.label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (selected) accentPalette.primary else primaryTextColor
                                                 )
-                                                .clickable { selectedFilter = filter }
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                                .padding(horizontal = 14.dp, vertical = 7.dp)
-                                        ) {
-                                            Text(
-                                                text = filter.label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (selected) accentPalette.primary else primaryTextColor
-                                            )
+                                            }
                                         }
                                     }
                                 }
@@ -523,31 +614,51 @@ private fun ArtistAlbumRow(
         if (album.trackCount > 0) add("${album.trackCount} треков")
     }.joinToString(" • ")
 
-    Row(
-        modifier = Modifier
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    val rowModifier = if (isDejaVu) {
+        Modifier
+            .fillMaxWidth()
+            .clip(DejaVuShapes.ControlShape)
+            .winampOutsetBevel(bevelWidth = 1.5.dp, surfaceColor = DejaVuColors.ChassisSurface)
+            .clickable(onClick = onClick)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    } else {
+        Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(containerColor)
             .border(0.75.dp, borderColor, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    }
+
+    Row(
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         val accentPalette = LocalLiquidAccentPalette.current
         Box(
-            modifier = Modifier
-                .size(58.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            accentPalette.badgeGradientStart,
-                            accentPalette.badgeGradientEnd
+            modifier = if (isDejaVu) {
+                Modifier
+                    .size(56.dp)
+                    .winampInsetLcd(bevelWidth = 1.dp, showDotGrid = false)
+                    .padding(1.5.dp)
+            } else {
+                Modifier
+                    .size(58.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                accentPalette.badgeGradientStart,
+                                accentPalette.badgeGradientEnd
+                            )
                         )
                     )
-                ),
+            },
             contentAlignment = Alignment.Center
         ) {
             if (coverBitmap != null) {

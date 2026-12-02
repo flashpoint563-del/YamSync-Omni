@@ -39,6 +39,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import io.github.audiz.getPlatform
 import io.github.audiz.search.SearchSuggestion
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampSilverButton
+import io.github.audiz.ui.dejavu.winampInsetLcd
+import io.github.audiz.ui.dejavu.winampOutsetBevel
 
 @Composable
 fun SearchInputField(
@@ -48,7 +54,7 @@ fun SearchInputField(
     isLoading: Boolean,
     onClear: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
-    @Suppress("UNUSED_PARAMETER") designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
+    designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     modifier: Modifier = Modifier,
     loadSuggestions: suspend (String) -> List<SearchSuggestion> = { emptyList() },
     onSuggestionClick: (SearchSuggestion) -> Unit = {},
@@ -103,14 +109,44 @@ fun SearchInputField(
 
     var isCompactState by remember { mutableStateOf(false) }
 
+    val isDejaVu = designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val isDarkTheme = isAppThemeDark()
     val fieldShape = RoundedCornerShape(16.dp)
     val glassPrimaryText = if (isDarkTheme) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF0F172A)
     val glassSecondaryText = if (isDarkTheme) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.72f) else androidx.compose.ui.graphics.Color(0xFF334155)
 
+    val inputPrimaryText = if (isDejaVu) DejaVuColors.LcdGreenBright else glassPrimaryText
+    val inputSecondaryText = if (isDejaVu) DejaVuColors.LcdGreenMuted else glassSecondaryText
+    val inputIconTint = if (isDejaVu) {
+        if (isLink || isFocused) DejaVuColors.LcdAmber else DejaVuColors.LcdGreenMuted
+    } else {
+        if (isLink || isFocused) MaterialTheme.colorScheme.primary else glassSecondaryText
+    }
+    val inputTextStyle = if (isDejaVu) {
+        DejaVuTypography.LcdTicker.copy(color = inputPrimaryText)
+    } else {
+        MaterialTheme.typography.bodyMedium.copy(color = glassPrimaryText)
+    }
+
     val inputField: @Composable RowScope.() -> Unit = {
-        Row(
-            modifier = Modifier
+        val boxModifier = if (isDejaVu) {
+            Modifier
+                .weight(1f)
+                .height(44.dp)
+                .clip(DejaVuShapes.LcdShape)
+                .winampInsetLcd(
+                    bevelWidth = 1.5.dp,
+                    backgroundColor = DejaVuColors.LcdBackground,
+                    showDotGrid = false
+                )
+                .then(
+                    if (isFocused || isLink) {
+                        Modifier.border(1.dp, DejaVuColors.LcdAmber.copy(alpha = 0.8f), DejaVuShapes.LcdShape)
+                    } else Modifier
+                )
+                .padding(horizontal = 10.dp)
+        } else {
+            Modifier
                 .weight(1f)
                 .height(44.dp)
                 .liquidGlassOpticalSurface(
@@ -127,13 +163,17 @@ fun SearchInputField(
                         )
                     } else Modifier
                 )
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 12.dp)
+        }
+
+        Row(
+            modifier = boxModifier,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = if (isLink) Icons.Filled.Link else Icons.Filled.Search,
                 contentDescription = if (isLink) "Ссылка на трек" else "Поиск",
-                tint = if (isLink || isFocused) MaterialTheme.colorScheme.primary else glassSecondaryText,
+                tint = inputIconTint,
                 modifier = Modifier.size(18.dp)
             )
 
@@ -145,12 +185,12 @@ fun SearchInputField(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Поиск: трек, артист, альбом",
+                        text = if (isDejaVu) "SEARCH: ТРЕК, АРТИСТ..." else "Поиск: трек, артист, альбом",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         softWrap = false,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = glassSecondaryText
+                        style = if (isDejaVu) DejaVuTypography.LcdTicker else MaterialTheme.typography.bodyMedium,
+                        color = inputSecondaryText
                     )
                 }
 
@@ -181,10 +221,8 @@ fun SearchInputField(
                         }
                     },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = glassPrimaryText
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    textStyle = inputTextStyle,
+                    cursorBrush = SolidColor(if (isDejaVu) DejaVuColors.LcdAmber else MaterialTheme.colorScheme.primary),
                     interactionSource = interactionSource,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
@@ -200,7 +238,7 @@ fun SearchInputField(
             if (query.isEmpty()) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(28.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -218,7 +256,7 @@ fun SearchInputField(
                     Icon(
                         imageVector = Icons.Filled.ContentPaste,
                         contentDescription = "Вставить из буфера",
-                        tint = glassSecondaryText,
+                        tint = inputSecondaryText,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -226,7 +264,7 @@ fun SearchInputField(
                 Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(28.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -241,7 +279,7 @@ fun SearchInputField(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Очистить поиск",
-                        tint = glassPrimaryText,
+                        tint = inputPrimaryText,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -251,131 +289,114 @@ fun SearchInputField(
 
     val searchButton: @Composable (Modifier) -> Unit = { buttonModifier ->
         val enabled = query.isNotBlank() && !isLoading
-        val primaryTint = MaterialTheme.colorScheme.primary
-        val pillShape = RoundedCornerShape(16.dp)
-        val tintOverlay = primaryTint.copy(
-            alpha = if (enabled) (if (isDarkTheme) 0.24f else 0.18f) else 0.06f
-        )
-        val pillBorderColor = if (enabled) {
-            primaryTint.copy(alpha = if (isDarkTheme) 0.50f else 0.40f)
-        } else {
-            androidx.compose.ui.graphics.Color.White.copy(alpha = if (isDarkTheme) 0.12f else 0.35f)
-        }
-        val labelTint = if (enabled) glassPrimaryText else glassSecondaryText.copy(alpha = 0.55f)
-        Box(
-            modifier = buttonModifier
-                .height(44.dp)
-                .liquidGlassOpticalSurface(
-                    cornerRadius = 16.dp,
-                    variant = LiquidGlassVariant.OPTICAL_GLASS,
-                    isDarkTheme = isDarkTheme
-                )
-                .background(tintOverlay, pillShape)
-                .border(0.85.dp, pillBorderColor, pillShape)
-                .clickable(enabled = enabled, role = Role.Button, onClick = handleSearch)
-                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
-                .padding(horizontal = 15.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        if (isDejaVu) {
+            WinampSilverButton(
+                onClick = handleSearch,
+                enabled = enabled,
+                minHeight = 44.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = buttonModifier
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(15.dp),
                         strokeWidth = 2.dp,
-                        color = primaryTint
+                        color = DejaVuColors.SilverGlyph
                     )
                 } else {
                     Icon(
                         imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
                         contentDescription = null,
-                        tint = if (enabled) primaryTint else labelTint,
                         modifier = Modifier.size(16.dp)
                     )
                 }
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = when {
-                        isLoading -> "Загрузка..."
-                        isLink -> "Включить"
-                        else -> "Найти"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = labelTint
+                        isLoading -> "..."
+                        isLink -> "PLAY"
+                        else -> "FIND"
+                    }
                 )
+            }
+        } else {
+            val primaryTint = MaterialTheme.colorScheme.primary
+            val pillShape = RoundedCornerShape(16.dp)
+            val tintOverlay = primaryTint.copy(
+                alpha = if (enabled) (if (isDarkTheme) 0.24f else 0.18f) else 0.06f
+            )
+            val pillBorderColor = if (enabled) {
+                primaryTint.copy(alpha = if (isDarkTheme) 0.50f else 0.40f)
+            } else {
+                androidx.compose.ui.graphics.Color.White.copy(alpha = if (isDarkTheme) 0.12f else 0.35f)
+            }
+            val labelTint = if (enabled) glassPrimaryText else glassSecondaryText.copy(alpha = 0.55f)
+            Box(
+                modifier = buttonModifier
+                    .height(44.dp)
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = 16.dp,
+                        variant = LiquidGlassVariant.OPTICAL_GLASS,
+                        isDarkTheme = isDarkTheme
+                    )
+                    .background(tintOverlay, pillShape)
+                    .border(0.85.dp, pillBorderColor, pillShape)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = handleSearch)
+                    .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+                    .padding(horizontal = 15.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = primaryTint
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = if (enabled) primaryTint else labelTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isLoading -> "Загрузка..."
+                            isLink -> "Включить"
+                            else -> "Найти"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = labelTint
+                    )
+                }
             }
         }
     }
 
     val trailingButton: @Composable () -> Unit = {
         if (isFocused) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .liquidGlassOpticalSurface(
-                        cornerRadius = 16.dp,
-                        variant = LiquidGlassVariant.OPTICAL_GLASS,
-                        isDarkTheme = isDarkTheme
-                    )
-                    .clickable(role = Role.Button) {
+            if (isDejaVu) {
+                WinampSilverButton(
+                    onClick = {
                         keyboardController?.hide()
                         focusManager.clearFocus()
-                    }
-                    .pointerHoverIcon(PointerIcon.Hand),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Скрыть клавиатуру",
-                    tint = glassPrimaryText,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        } else if (onSettingsClick != null) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .liquidGlassOpticalSurface(
-                        cornerRadius = 16.dp,
-                        variant = LiquidGlassVariant.OPTICAL_GLASS,
-                        isDarkTheme = isDarkTheme
+                    },
+                    minHeight = 44.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Скрыть клавиатуру",
+                        modifier = Modifier.size(19.dp)
                     )
-                    .clickable(role = Role.Button) {
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                        onSettingsClick()
-                    }
-                    .pointerHoverIcon(PointerIcon.Hand),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Настройки",
-                    tint = glassPrimaryText,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val isCompact = maxWidth < 480.dp
-        isCompactState = isCompact
-        // Одна и та же иерархия при любом состоянии, иначе поле теряет фокус при вводе первого символа
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            inputField()
-            if (!isCompact) {
-                if (!isMobile || !isFocused || query.isNotBlank()) searchButton(Modifier)
-                trailingButton()
-            } else if (query.isNotBlank()) {
-                val enabled = !isLoading
-                val primaryTint = MaterialTheme.colorScheme.primary
-                val btnShape = RoundedCornerShape(16.dp)
+                }
+            } else {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
@@ -384,39 +405,165 @@ fun SearchInputField(
                             variant = LiquidGlassVariant.OPTICAL_GLASS,
                             isDarkTheme = isDarkTheme
                         )
-                        .background(
-                            primaryTint.copy(
-                                alpha = if (enabled) (if (isDarkTheme) 0.24f else 0.18f) else 0.08f
-                            ),
-                            btnShape
-                        )
-                        .border(
-                            0.85.dp,
-                            primaryTint.copy(alpha = if (enabled) (if (isDarkTheme) 0.50f else 0.40f) else 0.18f),
-                            btnShape
-                        )
-                        .clickable(enabled = enabled, role = Role.Button, onClick = handleSearch)
-                        .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
+                        .clickable(role = Role.Button) {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        }
+                        .pointerHoverIcon(PointerIcon.Hand),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = primaryTint
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
-                            contentDescription = if (isLink) "Включить" else "Найти",
-                            tint = glassPrimaryText,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Скрыть клавиатуру",
+                        tint = glassPrimaryText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        } else if (onSettingsClick != null) {
+            if (isDejaVu) {
+                WinampSilverButton(
+                    onClick = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                        onSettingsClick()
+                    },
+                    minHeight = 44.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Настройки",
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             } else {
-                trailingButton()
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .liquidGlassOpticalSurface(
+                            cornerRadius = 16.dp,
+                            variant = LiquidGlassVariant.OPTICAL_GLASS,
+                            isDarkTheme = isDarkTheme
+                        )
+                        .clickable(role = Role.Button) {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onSettingsClick()
+                        }
+                        .pointerHoverIcon(PointerIcon.Hand),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Настройки",
+                        tint = glassPrimaryText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isCompact = maxWidth < 480.dp
+        isCompactState = isCompact
+        val barContent: @Composable () -> Unit = {
+            // Одна и та же иерархия при любом состоянии, иначе поле теряет фокус при вводе первого символа
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                inputField()
+                if (!isCompact) {
+                    if (!isMobile || !isFocused || query.isNotBlank()) searchButton(Modifier)
+                    trailingButton()
+                } else if (query.isNotBlank()) {
+                    val enabled = !isLoading
+                    if (isDejaVu) {
+                        WinampSilverButton(
+                            onClick = handleSearch,
+                            enabled = enabled,
+                            minHeight = 44.dp,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = DejaVuColors.SilverGlyph
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
+                                    contentDescription = if (isLink) "Включить" else "Найти",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        val primaryTint = MaterialTheme.colorScheme.primary
+                        val btnShape = RoundedCornerShape(16.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .liquidGlassOpticalSurface(
+                                    cornerRadius = 16.dp,
+                                    variant = LiquidGlassVariant.OPTICAL_GLASS,
+                                    isDarkTheme = isDarkTheme
+                                )
+                                .background(
+                                    primaryTint.copy(
+                                        alpha = if (enabled) (if (isDarkTheme) 0.24f else 0.18f) else 0.08f
+                                    ),
+                                    btnShape
+                                )
+                                .border(
+                                    0.85.dp,
+                                    primaryTint.copy(alpha = if (enabled) (if (isDarkTheme) 0.50f else 0.40f) else 0.18f),
+                                    btnShape
+                                )
+                                .clickable(enabled = enabled, role = Role.Button, onClick = handleSearch)
+                                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = primaryTint
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isLink) Icons.Filled.PlayArrow else Icons.Filled.Search,
+                                    contentDescription = if (isLink) "Включить" else "Найти",
+                                    tint = glassPrimaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    trailingButton()
+                }
+            }
+        }
+
+        if (isDejaVu) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(DejaVuShapes.WindowShape)
+                    .winampOutsetBevel(bevelWidth = 1.5.dp, surfaceColor = DejaVuColors.ChassisSurface)
+                    .padding(6.dp)
+            ) {
+                barContent()
+            }
+        } else {
+            barContent()
         }
         SearchSuggestionsMenu(
             expanded = suggestionsExpanded,
