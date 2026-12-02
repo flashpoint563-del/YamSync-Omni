@@ -11,7 +11,9 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
@@ -46,10 +48,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.audiz.dsp.AudioVisualizer
+import io.github.audiz.player.SleepTimerMath
 import io.github.audiz.ui.BouncingMarqueeText
 import io.github.audiz.ui.DecorFrameTicker
 import io.github.audiz.ui.LocalBackdropObscured
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -74,6 +78,11 @@ fun WinampTitleBar(
     title: String,
     modifier: Modifier = Modifier,
     isActive: Boolean = true,
+    barHeight: Dp = DejaVuDimens.TitleBarHeight,
+    actionButtonSize: Dp = 18.dp,
+    actionTouchWidth: Dp = 30.dp,
+    minimizeIconSize: Dp = 14.dp,
+    closeIconSize: Dp = 12.dp,
     onVerticalDrag: ((Float) -> Unit)? = null,
     onVerticalDragEnd: (() -> Unit)? = null,
     onMinimize: (() -> Unit)? = null,
@@ -101,7 +110,7 @@ fun WinampTitleBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(DejaVuDimens.TitleBarHeight)
+            .height(barHeight)
             .background(bgColor)
             .drawBehind {
                 drawRect(
@@ -118,7 +127,7 @@ fun WinampTitleBar(
             .then(dragModifier)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (leadingContent != null) {
             Row(
@@ -149,7 +158,7 @@ fun WinampTitleBar(
         if (trailingContent != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 content = trailingContent
             )
         }
@@ -157,13 +166,16 @@ fun WinampTitleBar(
         if (onMinimize != null) {
             WinampTitleIconButton(
                 onClick = onMinimize,
-                contentDescription = "Свернуть"
+                contentDescription = "Свернуть",
+                buttonSize = actionButtonSize,
+                touchWidth = actionTouchWidth,
+                touchHeight = barHeight
             ) {
                 Icon(
                     imageVector = Icons.Filled.KeyboardArrowDown,
                     contentDescription = "Свернуть",
                     tint = DejaVuColors.SilverGlyph,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(minimizeIconSize)
                 )
             }
         }
@@ -171,13 +183,16 @@ fun WinampTitleBar(
         if (onClose != null) {
             WinampTitleIconButton(
                 onClick = onClose,
-                contentDescription = "Закрыть"
+                contentDescription = "Закрыть",
+                buttonSize = actionButtonSize,
+                touchWidth = actionTouchWidth,
+                touchHeight = barHeight
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "Закрыть",
                     tint = DejaVuColors.SilverGlyph,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(closeIconSize)
                 )
             }
         }
@@ -218,14 +233,16 @@ fun WinampTitleIconButton(
     onClick: () -> Unit,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    buttonSize: Dp = 18.dp,
+    touchWidth: Dp = 30.dp,
+    touchHeight: Dp = DejaVuDimens.TitleBarHeight,
     content: @Composable BoxScope.() -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    // Визуальная кнопка компактная (18x18 dp), а зона касания расширена до 36x28 dp по краю titlebar
     Box(
         modifier = modifier
-            .size(width = 30.dp, height = DejaVuDimens.TitleBarHeight)
+            .size(width = touchWidth, height = touchHeight)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -238,7 +255,7 @@ fun WinampTitleIconButton(
     ) {
         Box(
             modifier = Modifier
-                .size(18.dp)
+                .size(buttonSize)
                 .clip(DejaVuShapes.ControlShape)
                 .winampSilverBevel(pressed = isPressed, bevelWidth = 1.dp),
             contentAlignment = Alignment.Center,
@@ -661,16 +678,16 @@ fun WinampTransportGlyph(
 
         val d = 1.05.dp.toPx()
         val highlightPaths = buildGlyphPaths(d, d)
-        val shadowPaths = buildGlyphPaths(-d * 0.65f, -d * 0.65f)
+        val shadowPaths = buildGlyphPaths(-d * 0.85f, -d * 0.85f)
         val mainPaths = buildGlyphPaths(0f, 0f)
         val coreColor = activeFillColor ?: DejaVuColors.SilverEngravedFill
-        val rimStroke = Stroke(width = 0.8.dp.toPx(), join = StrokeJoin.Miter)
+        val rimStroke = Stroke(width = 0.45.dp.toPx(), join = StrokeJoin.Miter)
 
-        highlightPaths.forEach { drawPath(it, color = DejaVuColors.SilverEdgeLight.copy(alpha = 0.95f)) }
-        shadowPaths.forEach { drawPath(it, color = DejaVuColors.SilverEngravedOutline) }
+        highlightPaths.forEach { drawPath(it, color = DejaVuColors.SilverEdgeLight.copy(alpha = 0.96f)) }
+        shadowPaths.forEach { drawPath(it, color = DejaVuColors.SilverEdgeShadow) }
         mainPaths.forEach {
             drawPath(it, color = coreColor)
-            drawPath(it, color = DejaVuColors.SilverEngravedOutline.copy(alpha = 0.72f), style = rimStroke)
+            drawPath(it, color = DejaVuColors.SilverEngravedOutline.copy(alpha = 0.45f), style = rimStroke)
         }
     }
 }
@@ -739,9 +756,12 @@ private fun DrawScope.drawSevenSegmentDigit(
         '8' -> 0b1111111
         '9' -> 0b1101111
         '-' -> 0b1000000
+        'E' -> 0b1111001
+        'n' -> 0b1010100
+        'd' -> 0b1011110
         else -> 0
     }
-    val t = (w * 0.145f).coerceIn(1.1.dp.toPx(), 2.0.dp.toPx())
+    val t = (w * 0.145f).coerceIn(0.85.dp.toPx(), 2.0.dp.toPx())
     val gap = (t * 0.30f).coerceAtLeast(0.55f)
     val midY = y + h / 2f
     val vLen = (h / 2f - gap - t * 0.1f).coerceAtLeast(t + 1f)
@@ -915,6 +935,105 @@ fun WinampLcdTimer(
                 }
                 if (idx < timeBody.lastIndex) {
                     cursorX += charGap
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Компактный 7-сегментный янтарный индикатор таймера сна для главного LCD-экрана.
+ */
+@Composable
+fun WinampLcdSleepTimer(
+    remainingSeconds: Long,
+    waitingForTrackEnd: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val displayText = remember(remainingSeconds, waitingForTrackEnd) {
+        if (waitingForTrackEnd) "End"
+        else SleepTimerMath.formatCountdown(remainingSeconds)
+    }
+
+    val digitH = 10.5.dp
+    val digitAspect = 0.54f
+    val colonAspect = 0.22f
+    val charGapAspect = 0.18f
+
+    val widthUnits = remember(displayText) {
+        var units = 0f
+        displayText.forEachIndexed { idx, ch ->
+            units += if (ch == ':') colonAspect else digitAspect
+            if (idx < displayText.lastIndex) units += charGapAspect
+        }
+        units
+    }
+    val canvasWidth = digitH * widthUnits
+
+    Row(
+        modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClick
+                        )
+                        .pointerHoverIcon(PointerIcon.Hand)
+                } else Modifier
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Bedtime,
+            contentDescription = "Таймер сна",
+            tint = DejaVuColors.LcdAmber,
+            modifier = Modifier.size(10.dp)
+        )
+        Canvas(
+            modifier = Modifier
+                .width(canvasWidth)
+                .height(digitH)
+        ) {
+            val digitPxH = size.height
+            val digitPxW = digitPxH * digitAspect
+            val colonPxW = digitPxH * colonAspect
+            val charGapPx = digitPxH * charGapAspect
+            var cursorX = 0f
+            val unlitAmber = DejaVuColors.LcdAmberDim.copy(alpha = 0.42f)
+
+            displayText.forEachIndexed { idx, ch ->
+                if (ch == ':') {
+                    val dotSize = (digitPxH * 0.12f).coerceAtLeast(1.1.dp.toPx())
+                    val dotX = cursorX + (colonPxW - dotSize) / 2f
+                    drawRect(
+                        color = DejaVuColors.LcdAmber,
+                        topLeft = Offset(dotX, digitPxH * 0.28f - dotSize / 2f),
+                        size = Size(dotSize, dotSize)
+                    )
+                    drawRect(
+                        color = DejaVuColors.LcdAmber,
+                        topLeft = Offset(dotX, digitPxH * 0.72f - dotSize / 2f),
+                        size = Size(dotSize, dotSize)
+                    )
+                    cursorX += colonPxW
+                } else {
+                    drawSevenSegmentDigit(
+                        char = ch,
+                        x = cursorX,
+                        y = 0f,
+                        w = digitPxW,
+                        h = digitPxH,
+                        litColor = DejaVuColors.LcdAmber,
+                        unlitColor = unlitAmber
+                    )
+                    cursorX += digitPxW
+                }
+                if (idx < displayText.lastIndex) {
+                    cursorX += charGapPx
                 }
             }
         }
@@ -1327,8 +1446,8 @@ fun WinampSeekBar(
             val grooveTop = (h - grooveH) / 2f
             val bw = 1.4.dp.toPx()
 
-            // Вдавленная тёмная канавка
-            drawRect(color = DejaVuColors.LcdBackground, topLeft = Offset(0f, grooveTop), size = Size(w, grooveH))
+            // Вдавленная канавка в цвете шасси
+            drawRect(color = DejaVuColors.ChassisDeep, topLeft = Offset(0f, grooveTop), size = Size(w, grooveH))
             drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset(0f, grooveTop), size = Size(w, bw))
             drawRect(color = DejaVuColors.BevelDeepShadow, topLeft = Offset(0f, grooveTop), size = Size(bw, grooveH))
             drawRect(color = DejaVuColors.BevelSoftLight, topLeft = Offset(0f, grooveTop + grooveH - bw), size = Size(w, bw))
@@ -1726,3 +1845,163 @@ fun WinampEqCurveDisplay(
         }
     }
 }
+
+/**
+ * Классический металлический вертикальный скроллбар Winamp для списков треков (Playlist Editor).
+ */
+@Composable
+fun WinampScrollbar(
+    state: LazyListState,
+    modifier: Modifier = Modifier
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val canScroll by remember {
+        derivedStateOf { state.canScrollBackward || state.canScrollForward }
+    }
+    if (!canScroll) return
+
+    val scrollInfo by remember {
+        derivedStateOf {
+            val layoutInfo = state.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            val visible = layoutInfo.visibleItemsInfo
+            if (total <= 0 || visible.isEmpty()) {
+                Triple(0f, 0.25f, 1)
+            } else {
+                val visibleCount = visible.size
+                val maxFirst = (total - visibleCount).coerceAtLeast(1)
+                val first = visible.first()
+                val itemH = first.size.coerceAtLeast(1).toFloat()
+                val fracIdx = first.index + (-first.offset.toFloat() / itemH).coerceIn(0f, 1f)
+                val fraction = (fracIdx / maxFirst.toFloat()).coerceIn(0f, 1f)
+                val ratio = (visibleCount.toFloat() / total.toFloat()).coerceIn(0.08f, 0.72f)
+                Triple(fraction, ratio, maxFirst)
+            }
+        }
+    }
+
+    val (scrollFraction, thumbRatio, maxFirstIndex) = scrollInfo
+    var isDragging by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .width(10.dp)
+            .fillMaxHeight()
+            .background(DejaVuColors.ChassisDeep),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        // Верхняя кнопка прокрутки [▲]
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .winampSilverBevel(pressed = false, bevelWidth = 1.dp)
+                .clickable {
+                    val step = (state.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
+                    val target = (state.firstVisibleItemIndex - step).coerceAtLeast(0)
+                    coroutineScope.launch { state.animateScrollToItem(target) }
+                }
+                .pointerHoverIcon(PointerIcon.Hand),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(6.dp)) {
+                val p = Path().apply {
+                    moveTo(size.width / 2f, size.height * 0.2f)
+                    lineTo(size.width * 0.85f, size.height * 0.8f)
+                    lineTo(size.width * 0.15f, size.height * 0.8f)
+                    close()
+                }
+                drawPath(p, color = DejaVuColors.SilverGlyph)
+            }
+        }
+
+        // Желоб и серебристый ползунок
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .winampInsetLcd(
+                    bevelWidth = 1.dp,
+                    backgroundColor = DejaVuColors.ChassisDeep,
+                    showDotGrid = false
+                )
+                .pointerHoverIcon(PointerIcon.Hand)
+                .pointerInput(maxFirstIndex) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        isDragging = true
+                        val trackH = size.height.toFloat().coerceAtLeast(1f)
+                        fun scrollToY(y: Float) {
+                            val frac = (y / trackH).coerceIn(0f, 1f)
+                            val targetIdx = (frac * maxFirstIndex).roundToInt().coerceIn(0, maxFirstIndex)
+                            coroutineScope.launch { state.scrollToItem(targetIdx) }
+                        }
+                        scrollToY(down.position.y)
+                        val pointerId = down.id
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId }
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                scrollToY(change.position.y)
+                            }
+                        } finally {
+                            isDragging = false
+                        }
+                    }
+                }
+        ) {
+            val thumbH = (maxHeight * thumbRatio).coerceIn(22.dp, maxHeight)
+            val travel = (maxHeight - thumbH).coerceAtLeast(0.dp)
+            Box(
+                modifier = Modifier
+                    .offset(y = travel * scrollFraction)
+                    .fillMaxWidth()
+                    .height(thumbH)
+                    .winampSilverBevel(pressed = isDragging, bevelWidth = 1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                // Классические горизонтальные насечки на бегунке
+                Canvas(modifier = Modifier.size(width = 6.dp, height = 7.dp)) {
+                    val lineH = 1.dp.toPx()
+                    for (idx in 0..2) {
+                        val y = idx * 2.5.dp.toPx()
+                        if (y + lineH <= size.height) {
+                            drawRect(
+                                color = DejaVuColors.SilverGlyphMuted,
+                                topLeft = Offset(0f, y),
+                                size = Size(size.width, lineH)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Нижняя кнопка прокрутки [▼]
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .winampSilverBevel(pressed = false, bevelWidth = 1.dp)
+                .clickable {
+                    val step = (state.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
+                    val target = (state.firstVisibleItemIndex + step).coerceAtMost(maxFirstIndex)
+                    coroutineScope.launch { state.animateScrollToItem(target) }
+                }
+                .pointerHoverIcon(PointerIcon.Hand),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(6.dp)) {
+                val p = Path().apply {
+                    moveTo(size.width * 0.15f, size.height * 0.2f)
+                    lineTo(size.width * 0.85f, size.height * 0.2f)
+                    lineTo(size.width / 2f, size.height * 0.8f)
+                    close()
+                }
+                drawPath(p, color = DejaVuColors.SilverGlyph)
+            }
+        }
+    }
+}
+

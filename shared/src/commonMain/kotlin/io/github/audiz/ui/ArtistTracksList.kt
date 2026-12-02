@@ -1,8 +1,14 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -65,10 +71,17 @@ import io.github.audiz.models.resolvedYandexTrackId
 import io.github.audiz.playlist.PlaylistDownloadProgress
 import io.github.audiz.tracklist.TrackListScrollRequest
 import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
 import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampChassisButton
+import io.github.audiz.ui.dejavu.WinampLcdBox
+import io.github.audiz.ui.dejavu.WinampLedToggleButton
 import io.github.audiz.ui.dejavu.WinampPanel
+import io.github.audiz.ui.dejavu.WinampScrollbar
 import io.github.audiz.ui.dejavu.WinampSilverButton
 import io.github.audiz.ui.dejavu.WinampTitleBar
+import io.github.audiz.ui.dejavu.formatWinampTime
+import io.github.audiz.ui.dejavu.winampInsetLcd
 import io.github.audiz.ui.dejavu.winampOutsetBevel
 
 internal sealed interface AlbumDisplayRow {
@@ -247,6 +260,9 @@ fun ArtistTracksList(
     listState.OnBottomReached { if (canLoadMore) onLoadMore() }
 
     val isDejaVu = designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    val showDejaVuScrollbar by remember {
+        derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
+    }
     val isDarkTheme = isAppThemeDark()
     val cardContainerColor = when {
         isDejaVu -> DejaVuColors.ChassisSurface
@@ -326,7 +342,7 @@ fun ArtistTracksList(
     }
 
     val showAlbumContextCard = albumDetails != null || resolvedContextArtists.isNotEmpty()
-    val showLikesBanner = isLikesPlaylist && albumDetails == null && tracks.isNotEmpty()
+    val showLikesBanner = isLikesPlaylist && albumDetails == null && tracks.isNotEmpty() && !isDejaVu
     val headerItemsCount = (if (showAlbumContextCard) 1 else 0) + (if (showLikesBanner) 1 else 0)
 
     LaunchedEffect(scrollToTrackRequest, displayRows, isLoading, canLoadMore) {
@@ -360,298 +376,523 @@ fun ArtistTracksList(
         }
     }
 
-    Column(modifier = modifier) {
-        if (showHeader) {
-            ArtistTracksListHeader(
-                title = title,
-                tracksCount = tracks.size,
-                totalTracksCount = totalTracksCount,
-                isLoading = isLoading,
-                canLoadMore = canLoadMore,
-                isLoadingAllPages = isLoadingAllPages,
-                commonArtistId = commonArtist?.id?.toString(),
-                commonArtistName = commonArtist?.name,
-                onBackClick = onBackClick,
-                onHomeClick = onHomeClick,
-                onArtistClick = onArtistClick,
-                onRefresh = onRefresh,
-                onLoadAllClick = onLoadAllClick,
-                designStyle = designStyle,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            if (tracks.isEmpty()) {
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(top = topPadding, bottom = bottomPadding),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(36.dp),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Загрузка треков...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(top = topPadding, bottom = bottomPadding),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = emptyText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
+    val renderListContent: @Composable (PaddingValues) -> Unit = { listContentPadding ->
+        val fabHazeState = remember { HazeState() }
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (!isDejaVu && onShufflePlayClick != null) Modifier.hazeSource(state = fabHazeState) else Modifier),
+                contentPadding = listContentPadding,
+                verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 0.dp else 8.dp)
+            ) {
+                if (showAlbumContextCard) {
+                    item(key = "album_context_header") {
+                        AlbumContextHeaderCard(
+                            albumDetails = albumDetails,
+                            contextArtists = resolvedContextArtists,
+                            tracks = tracks,
+                            totalTracksCount = totalTracksCount,
+                            isTrackDownloaded = isTrackDownloaded,
+                            trackOriginResolver = trackOriginResolver,
+                            playlistDownloadProgress = playlistDownloadProgress,
+                            onPlayAlbum = {
+                                val first = tracks.firstOrNull()
+                                if (first != null) {
+                                    onPlayTrack(first.id, first.title, first.artists.joinToString { it.name })
+                                }
+                            },
+                            onDownloadAlbum = onDownloadAlbum,
+                            onCancelDownload = onCancelPlaylistDownload,
+                            onArtistPillClick = onArtistPillClick,
+                            containerColor = cardContainerColor,
+                            borderColor = cardBorderColor,
+                            primaryTextColor = primaryTextColor,
+                            secondaryTextColor = secondaryTextColor,
+                            isDarkTheme = isDarkTheme,
+                            isDejaVu = isDejaVu
                         )
                     }
                 }
-            } else {
-                val fabHazeState = remember { HazeState() }
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(if (onShufflePlayClick != null) Modifier.hazeSource(state = fabHazeState) else Modifier),
-                    contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 0.dp else 8.dp)
-                ) {
-                    if (showAlbumContextCard) {
-                        item(key = "album_context_header") {
-                            AlbumContextHeaderCard(
-                                albumDetails = albumDetails,
-                                contextArtists = resolvedContextArtists,
-                                tracks = tracks,
-                                totalTracksCount = totalTracksCount,
-                                isTrackDownloaded = isTrackDownloaded,
-                                trackOriginResolver = trackOriginResolver,
-                                playlistDownloadProgress = playlistDownloadProgress,
-                                onPlayAlbum = {
-                                    val first = tracks.firstOrNull()
-                                    if (first != null) {
-                                        onPlayTrack(first.id, first.title, first.artists.joinToString { it.name })
-                                    }
-                                },
-                                onDownloadAlbum = onDownloadAlbum,
-                                onCancelDownload = onCancelPlaylistDownload,
-                                onArtistPillClick = onArtistPillClick,
-                                containerColor = cardContainerColor,
-                                borderColor = cardBorderColor,
-                                primaryTextColor = primaryTextColor,
-                                secondaryTextColor = secondaryTextColor,
-                                isDarkTheme = isDarkTheme
-                            )
-                        }
+                if (showLikesBanner) {
+                    item(key = "likes_download_banner") {
+                        LikesDownloadBannerCard(
+                            tracksCount = maxOf(totalTracksCount, tracks.size),
+                            playlistDownloadProgress = playlistDownloadProgress,
+                            onDownloadLikes = onDownloadLikes,
+                            onCancelDownload = onCancelPlaylistDownload,
+                            containerColor = cardContainerColor,
+                            borderColor = cardBorderColor,
+                            primaryTextColor = primaryTextColor,
+                            secondaryTextColor = secondaryTextColor
+                        )
                     }
+                }
 
-                    if (showLikesBanner) {
-                        item(key = "likes_download_banner") {
-                            LikesDownloadBannerCard(
-                                tracksCount = maxOf(totalTracksCount, tracks.size),
-                                playlistDownloadProgress = playlistDownloadProgress,
-                                onDownloadLikes = onDownloadLikes,
-                                onCancelDownload = onCancelPlaylistDownload,
-                                containerColor = cardContainerColor,
-                                borderColor = cardBorderColor,
-                                primaryTextColor = primaryTextColor,
-                                secondaryTextColor = secondaryTextColor
-                            )
-                        }
-                    }
-
-                    itemsIndexed(
-                        items = displayRows,
-                        key = { _, row ->
-                            when (row) {
-                                is AlbumDisplayRow.DiscHeader -> "disc_${row.discNumber}"
-                                is AlbumDisplayRow.TrackRow -> row.lazyKey
-                            }
-                        }
-                    ) { _, row ->
+                itemsIndexed(
+                    items = displayRows,
+                    key = { _, row ->
                         when (row) {
-                            is AlbumDisplayRow.DiscHeader -> {
-                                if (isDejaVu) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .winampOutsetBevel(
-                                                bevelWidth = 1.dp,
-                                                surfaceColor = DejaVuColors.ChassisElevated
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "DISC ${row.discNumber}",
-                                            style = DejaVuTypography.TitleBar,
-                                            color = DejaVuColors.LcdAmber
+                            is AlbumDisplayRow.DiscHeader -> "disc_${row.discNumber}"
+                            is AlbumDisplayRow.TrackRow -> row.lazyKey
+                        }
+                    }
+                ) { _, row ->
+                    when (row) {
+                        is AlbumDisplayRow.DiscHeader -> {
+                            if (isDejaVu) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .winampOutsetBevel(
+                                            bevelWidth = 1.dp,
+                                            surfaceColor = DejaVuColors.ChassisElevated
                                         )
-                                    }
-                                } else {
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
                                     Text(
-                                        text = "Диск ${row.discNumber}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = secondaryTextColor,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                        text = "DISC ${row.discNumber}",
+                                        style = DejaVuTypography.TitleBar,
+                                        color = DejaVuColors.LcdAmber
                                     )
                                 }
-                            }
-
-                            is AlbumDisplayRow.TrackRow -> {
-                                val track = row.track
-                                val artistsString = remember(track.id, track.artists) {
-                                    track.artists.joinToString { it.name }
-                                }
-                                val isCurrentTrackDownloading = isTrackDownloading && downloadingTrackId == track.id
-                                val isCurrentTrackActive = playingTrackId != null &&
-                                    matchesTrackTarget(track, playingTrackId) &&
-                                    (isPlaying || isPaused)
-                                val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
-                                val origin = trackOriginResolver(track)
-                                val isDownloaded = origin == TrackOrigin.YANDEX_DOWNLOADED ||
-                                    (origin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
-                                val isInPlaylist = isTrackInPlaylist?.invoke(track) ?: false
-                                val isExplicitlyHighlighted = highlightedTrackId != null &&
-                                    matchesTrackTarget(track, highlightedTrackId, highlightedTrackTitle)
-                                val isRowHighlighted = isExplicitlyHighlighted ||
-                                    (albumDetails != null && isCurrentTrackActive)
-
-                                TrackItemCard(
-                                    track = track,
-                                    state = TrackItemState(
-                                        isDownloading = isCurrentTrackDownloading,
-                                        isActive = isCurrentTrackActive,
-                                        isPlaying = isCurrentTrackPlaying,
-                                        isDownloaded = isDownloaded,
-                                        trackOrigin = origin,
-                                        isInPlaylist = isInPlaylist,
-                                        playbackPositionMs = if (isCurrentTrackActive) playbackPositionMs else 0L,
-                                        playbackDurationMs = if (isCurrentTrackActive) playbackDurationMs else 0L,
-                                        isHighlighted = isRowHighlighted,
-                                        trackNumber = row.trackNumber,
-                                        designStyle = designStyle
-                                    ),
-                                    actions = TrackItemActions(
-                                        onPlay = { onPlayTrack(track.id, track.title, artistsString) },
-                                        onTogglePlayPause = onTogglePlayPause,
-                                        onSeek = onSeek,
-                                        onDownload = { onDownloadTrack(track.id, track.title, artistsString) },
-                                        onDelete = if (onDeleteTrack != null) {
-                                            { onDeleteTrack(track.realId ?: track.id, track.title, artistsString) }
-                                        } else null,
-                                        onAddToPlaylist = if (onAddToPlaylist != null) {
-                                            { onAddToPlaylist(track) }
-                                        } else null,
-                                        onRemoveFromPlaylist = if (onRemoveFromPlaylist != null) {
-                                            { onRemoveFromPlaylist(track) }
-                                        } else null,
-                                        onPlayNext = if (onPlayNext != null) {
-                                            { onPlayNext(track) }
-                                        } else null,
-                                        onAddToQueue = if (onAddToQueue != null) {
-                                            { onAddToQueue(track) }
-                                        } else null,
-                                        onOpenArtist = if (onOpenTrackArtist != null) {
-                                            { onOpenTrackArtist(track) }
-                                        } else null,
-                                        onOpenAlbum = if (onOpenTrackAlbum != null) {
-                                            { onOpenTrackAlbum(track) }
-                                        } else null
-                                    ),
-                                    showAlbum = albumDetails == null
+                            } else {
+                                Text(
+                                    text = "Диск ${row.discNumber}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = secondaryTextColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
                             }
                         }
-                    }
 
-                    if (canLoadMore) {
-                        item(key = "load_more_indicator") {
-                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        is AlbumDisplayRow.TrackRow -> {
+                            val track = row.track
+                            val artistsString = remember(track.id, track.artists) {
+                                track.artists.joinToString { it.name }
                             }
+                            val isCurrentTrackDownloading = isTrackDownloading && downloadingTrackId == track.id
+                            val isCurrentTrackActive = playingTrackId != null &&
+                                matchesTrackTarget(track, playingTrackId) &&
+                                (isPlaying || isPaused)
+                            val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
+                            val origin = trackOriginResolver(track)
+                            val isDownloaded = origin == TrackOrigin.YANDEX_DOWNLOADED ||
+                                (origin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
+                            val isInPlaylist = isTrackInPlaylist?.invoke(track) ?: false
+                            val isExplicitlyHighlighted = highlightedTrackId != null &&
+                                matchesTrackTarget(track, highlightedTrackId, highlightedTrackTitle)
+                            val isRowHighlighted = isExplicitlyHighlighted ||
+                                (albumDetails != null && isCurrentTrackActive)
+
+                            TrackItemCard(
+                                track = track,
+                                state = TrackItemState(
+                                    isDownloading = isCurrentTrackDownloading,
+                                    isActive = isCurrentTrackActive,
+                                    isPlaying = isCurrentTrackPlaying,
+                                    isDownloaded = isDownloaded,
+                                    trackOrigin = origin,
+                                    isInPlaylist = isInPlaylist,
+                                    playbackPositionMs = if (isCurrentTrackActive) playbackPositionMs else 0L,
+                                    playbackDurationMs = if (isCurrentTrackActive) playbackDurationMs else 0L,
+                                    isHighlighted = isRowHighlighted,
+                                    trackNumber = row.trackNumber,
+                                    designStyle = designStyle
+                                ),
+                                actions = TrackItemActions(
+                                    onPlay = { onPlayTrack(track.id, track.title, artistsString) },
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onSeek = onSeek,
+                                    onDownload = { onDownloadTrack(track.id, track.title, artistsString) },
+                                    onDelete = if (onDeleteTrack != null) {
+                                        { onDeleteTrack(track.realId ?: track.id, track.title, artistsString) }
+                                    } else null,
+                                    onAddToPlaylist = if (onAddToPlaylist != null) {
+                                        { onAddToPlaylist(track) }
+                                    } else null,
+                                    onRemoveFromPlaylist = if (onRemoveFromPlaylist != null) {
+                                        { onRemoveFromPlaylist(track) }
+                                    } else null,
+                                    onPlayNext = if (onPlayNext != null) {
+                                        { onPlayNext(track) }
+                                    } else null,
+                                    onAddToQueue = if (onAddToQueue != null) {
+                                        { onAddToQueue(track) }
+                                    } else null,
+                                    onOpenArtist = if (onOpenTrackArtist != null) {
+                                        { onOpenTrackArtist(track) }
+                                    } else null,
+                                    onOpenAlbum = if (onOpenTrackAlbum != null) {
+                                        { onOpenTrackAlbum(track) }
+                                    } else null
+                                ),
+                                showAlbum = albumDetails == null
+                            )
                         }
                     }
                 }
 
+                if (canLoadMore) {
+                    item(key = "load_more_indicator") {
+                        Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = if (isDejaVu) DejaVuColors.LcdGreen else MaterialTheme.colorScheme.primary,
+                                strokeWidth = if (isDejaVu) 2.dp else 3.dp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isDejaVu) {
+                WinampScrollbar(
+                    state = listState,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(2.dp)
+                )
+            } else {
                 PlatformScrollbar(
                     modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
                     state = listState
                 )
+            }
 
-                // 🔀 Плавающая кнопка перемешивания в правом нижнем углу
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = onShufflePlayClick != null && isShuffleFabVisible,
-                    enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                    exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            // 🔀 Плавающая кнопка перемешивания в правом нижнем углу (только для Liquid Glass; в Deja Vu — нижняя панель окна)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isDejaVu && onShufflePlayClick != null && isShuffleFabVisible,
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 4.dp, bottom = bottomPadding + 6.dp)
+            ) {
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.92f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "shuffleFabScale"
+                )
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 4.dp, bottom = bottomPadding + 6.dp)
-                ) {
-                    if (isDejaVu) {
-                        WinampSilverButton(
-                            onClick = { onShufflePlayClick?.invoke() },
-                            minHeight = 48.dp,
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Shuffle,
-                                contentDescription = "Перемешать и воспроизвести плейлист",
-                                modifier = Modifier.size(22.dp)
-                            )
+                        .size(54.dp)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
                         }
-                    } else {
-                        val interactionSource = remember { MutableInteractionSource() }
-                        val isPressed by interactionSource.collectIsPressedAsState()
-                        val pressScale by animateFloatAsState(
-                            targetValue = if (isPressed) 0.92f else 1f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            ),
-                            label = "shuffleFabScale"
+                        .liquidGlassOpticalSurface(
+                            cornerRadius = 100.dp,
+                            variant = LiquidGlassVariant.CLEAR_GLASS,
+                            isDarkTheme = isDarkTheme,
+                            hazeState = fabHazeState,
+                            captureScale = 0.55f
                         )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = { onShufflePlayClick?.invoke() }
+                        )
+                        .pointerHoverIcon(PointerIcon.Hand),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shuffle,
+                        contentDescription = "Перемешать и воспроизвести плейлист",
+                        tint = accentPalette.primary,
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (isDejaVu) {
+        val renderDejaVuBody: @Composable (Modifier) -> Unit = { bodyModifier ->
+            Column(modifier = bodyModifier) {
+                WinampLcdBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 5.dp, vertical = 4.dp),
+                    backgroundColor = DejaVuColors.LcdPlaylistBackground,
+                    showDotGrid = false
+                ) {
+                    if (tracks.isEmpty()) {
                         Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .graphicsLayer {
-                                    scaleX = pressScale
-                                    scaleY = pressScale
-                                }
-                                .liquidGlassOpticalSurface(
-                                    cornerRadius = 100.dp,
-                                    variant = LiquidGlassVariant.CLEAR_GLASS,
-                                    isDarkTheme = isDarkTheme,
-                                    hazeState = fabHazeState,
-                                    captureScale = 0.55f
-                                )
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = null,
-                                    onClick = { onShufflePlayClick?.invoke() }
-                                )
-                                .pointerHoverIcon(PointerIcon.Hand),
+                            modifier = Modifier.fillMaxSize().padding(16.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Shuffle,
-                                contentDescription = "Перемешать и воспроизвести плейлист",
-                                tint = accentPalette.primary,
-                                modifier = Modifier.size(25.dp)
+                            if (isLoading) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(32.dp),
+                                        color = DejaVuColors.LcdGreen,
+                                        strokeWidth = 2.5.dp
+                                    )
+                                    Text(
+                                        text = "ЗАГРУЗКА ТРЕКОВ...",
+                                        style = DejaVuTypography.LcdBadge,
+                                        color = DejaVuColors.LcdGreen
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = emptyText,
+                                    style = DejaVuTypography.LcdBadge,
+                                    color = DejaVuColors.LcdGreenMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        renderListContent(
+                            PaddingValues(
+                                start = 2.dp,
+                                top = 2.dp,
+                                bottom = 2.dp,
+                                end = if (showDejaVuScrollbar) 14.dp else 2.dp
+                            )
+                        )
+                    }
+                }
+
+                DejaVuPlaylistBottomBar(
+                    tracks = tracks,
+                    totalTracksCount = totalTracksCount,
+                    isLikesPlaylist = isLikesPlaylist,
+                    albumDetails = albumDetails,
+                    playlistDownloadProgress = playlistDownloadProgress,
+                    onShufflePlayClick = onShufflePlayClick,
+                    onDownloadLikes = onDownloadLikes,
+                    onCancelDownload = onCancelPlaylistDownload
+                )
+            }
+        }
+
+        if (showHeader) {
+            WinampPanel(modifier = modifier, bevelWidth = 1.5.dp) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(1.5.dp)
+                ) {
+                    ArtistTracksListHeader(
+                        title = title,
+                        tracksCount = tracks.size,
+                        totalTracksCount = totalTracksCount,
+                        isLoading = isLoading,
+                        canLoadMore = canLoadMore,
+                        isLoadingAllPages = isLoadingAllPages,
+                        commonArtistId = commonArtist?.id?.toString(),
+                        commonArtistName = commonArtist?.name,
+                        onBackClick = onBackClick,
+                        onHomeClick = onHomeClick,
+                        onArtistClick = onArtistClick,
+                        onRefresh = onRefresh,
+                        onLoadAllClick = onLoadAllClick,
+                        designStyle = designStyle,
+                        isDockedInWindow = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(DejaVuColors.BevelDeepShadow))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(DejaVuColors.BevelSoftLight))
+                    renderDejaVuBody(Modifier.fillMaxWidth().weight(1f))
+                }
+            }
+        } else {
+            renderDejaVuBody(modifier)
+        }
+    } else {
+        Column(modifier = modifier) {
+            if (showHeader) {
+                ArtistTracksListHeader(
+                    title = title,
+                    tracksCount = tracks.size,
+                    totalTracksCount = totalTracksCount,
+                    isLoading = isLoading,
+                    canLoadMore = canLoadMore,
+                    isLoadingAllPages = isLoadingAllPages,
+                    commonArtistId = commonArtist?.id?.toString(),
+                    commonArtistName = commonArtist?.name,
+                    onBackClick = onBackClick,
+                    onHomeClick = onHomeClick,
+                    onArtistClick = onArtistClick,
+                    onRefresh = onRefresh,
+                    onLoadAllClick = onLoadAllClick,
+                    designStyle = designStyle,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                if (tracks.isEmpty()) {
+                    if (isLoading) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(top = topPadding, bottom = bottomPadding),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(36.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Загрузка треков...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(top = topPadding, bottom = bottomPadding),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = emptyText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
+                    }
+                } else {
+                    renderListContent(PaddingValues(top = topPadding, bottom = bottomPadding))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DejaVuPlaylistBottomBar(
+    tracks: List<FullTrackInfo>,
+    totalTracksCount: Int,
+    isLikesPlaylist: Boolean,
+    albumDetails: AlbumDetailsWithTracks?,
+    playlistDownloadProgress: PlaylistDownloadProgress?,
+    onShufflePlayClick: (() -> Unit)?,
+    onDownloadLikes: (() -> Unit)?,
+    onCancelDownload: (() -> Unit)?
+) {
+    val isLikesContext = isLikesPlaylist && albumDetails == null
+    val likesProgress = playlistDownloadProgress?.takeIf { isLikesContext && it.playlistId == "likes" }
+    val isLikesDownloading = likesProgress != null
+    val isThisAlbumDownloading = albumDetails != null && playlistDownloadProgress?.playlistId == "album:${albumDetails.album.id}"
+    val showLikesDownloadBtn = isLikesContext && onDownloadLikes != null && !isLikesDownloading
+    val isOtherDownloadActive = playlistDownloadProgress != null && !isLikesDownloading
+
+    val totalCount = maxOf(totalTracksCount, tracks.size)
+    val tracksLabel = if (totalCount > tracks.size) "TRACKS: ${tracks.size}/$totalCount" else "TRACKS: $totalCount"
+    val totalMs = remember(tracks) { tracks.sumOf { it.durationMs.coerceAtLeast(0L) } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 5.dp, end = 5.dp, bottom = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (likesProgress != null) {
+            DejaVuCollectionDownloadProgressBar(
+                progress = likesProgress,
+                onCancel = onCancelDownload
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (onShufflePlayClick != null) {
+                WinampSilverButton(
+                    onClick = onShufflePlayClick,
+                    enabled = tracks.isNotEmpty(),
+                    minWidth = 44.dp,
+                    minHeight = 40.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shuffle,
+                        contentDescription = "Перемешать и воспроизвести плейлист",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("SHUFFLE", maxLines = 1)
+                }
+            }
+
+            if (showLikesDownloadBtn && onDownloadLikes != null) {
+                WinampSilverButton(
+                    onClick = onDownloadLikes,
+                    enabled = !isOtherDownloadActive && tracks.isNotEmpty(),
+                    minWidth = 44.dp,
+                    minHeight = 40.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDownload,
+                        contentDescription = "Скачать все треки Мне нравится",
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isOtherDownloadActive) "ЗАНЯТ..." else "СКАЧАТЬ ВСЁ",
+                        maxLines = 1
+                    )
+                }
+            }
+
+            WinampLcdBox(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp),
+                showDotGrid = false
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = tracksLabel,
+                        style = DejaVuTypography.LcdBadge,
+                        color = DejaVuColors.LcdGreen,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isThisAlbumDownloading && playlistDownloadProgress != null) {
+                        Text(
+                            text = "DL ${playlistDownloadProgress.downloadedCount}/${playlistDownloadProgress.totalCount}",
+                            style = DejaVuTypography.LcdBadge,
+                            color = DejaVuColors.LcdAmber,
+                            maxLines = 1
+                        )
+                    } else if (!showLikesDownloadBtn && totalMs > 0L && totalCount <= tracks.size) {
+                        Text(
+                            text = formatWinampTime(totalMs),
+                            style = DejaVuTypography.LcdBadge,
+                            color = DejaVuColors.LcdAmber,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -677,7 +918,8 @@ private fun AlbumContextHeaderCard(
     borderColor: Color,
     primaryTextColor: Color,
     secondaryTextColor: Color,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    isDejaVu: Boolean = false
 ) {
     val album = albumDetails?.album
     val albumCollectionId = album?.id?.let { "album:$it" }
@@ -700,6 +942,213 @@ private fun AlbumContextHeaderCard(
                     isTrackDownloaded(track.artists.joinToString { it.name }, track.title)
             }
         }
+    }
+
+    if (isDejaVu) {
+        WinampPanel(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            elevated = false,
+            bevelWidth = 1.5.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (contextArtists.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (contextArtists.size > 1) "ИСПОЛНИТЕЛИ" else "ИСПОЛНИТЕЛЬ",
+                            style = DejaVuTypography.LcdBadge,
+                            color = DejaVuColors.TextSecondary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            contextArtists.forEach { artist ->
+                                val canOpen = artist.id > 0L && onArtistPillClick != null
+                                val isArtistAi = io.github.audiz.ai.rememberArtistAiStatus(
+                                    artist.id.takeIf { it > 0L }?.toString()
+                                )
+                                val chipContent: @Composable RowScope.() -> Unit = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Person,
+                                        contentDescription = null,
+                                        tint = DejaVuColors.LcdAmber,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = artist.name.ifBlank { "Исполнитель" },
+                                        style = DejaVuTypography.ButtonLabel,
+                                        color = DejaVuColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isArtistAi) {
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        AiContentBadge(
+                                            description = "ИИ-исполнитель (Slopless)",
+                                            compact = true
+                                        )
+                                    }
+                                    if (canOpen) {
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = "Открыть исполнителя",
+                                            tint = DejaVuColors.LcdAmber,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                if (canOpen && onArtistPillClick != null) {
+                                    WinampChassisButton(
+                                        onClick = { onArtistPillClick(artist) },
+                                        minHeight = 34.dp,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        content = chipContent
+                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 34.dp)
+                                            .clip(DejaVuShapes.ControlShape)
+                                            .winampOutsetBevel(
+                                                bevelWidth = 1.5.dp,
+                                                surfaceColor = DejaVuColors.ChassisElevated
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        content = chipContent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (album != null) {
+                    val coverUri = album.coverUri ?: tracks.firstOrNull()?.coverUri
+                    val coverBitmap = rememberCoverBitmap(coverUri, 400)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        WinampLcdBox(
+                            modifier = Modifier.size(72.dp),
+                            showDotGrid = false,
+                            bevelWidth = 1.5.dp
+                        ) {
+                            if (coverBitmap != null) {
+                                Image(
+                                    bitmap = coverBitmap,
+                                    contentDescription = album.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(2.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Album,
+                                        contentDescription = null,
+                                        tint = DejaVuColors.LcdGreen,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = album.title.ifBlank { "Альбом" },
+                                style = DejaVuTypography.PlaylistRow.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = DejaVuColors.LcdGreenBright,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val meta = buildList {
+                                album.year?.takeIf { it > 0 }?.let { add(it.toString()) }
+                                album.genre?.takeIf { it.isNotBlank() }?.let { add(localizeGenre(it)) }
+                                val count = maxOf(album.trackCount, totalTracksCount, tracks.size)
+                                if (count > 0) add("$count треков")
+                            }.joinToString(" • ")
+                            if (meta.isNotBlank()) {
+                                Text(
+                                    text = meta,
+                                    style = DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal),
+                                    color = DejaVuColors.LcdAmber,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (isThisAlbumDownloading && playlistDownloadProgress != null) {
+                        DejaVuCollectionDownloadProgressBar(
+                            progress = playlistDownloadProgress,
+                            onCancel = onCancelDownload
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            WinampSilverButton(
+                                onClick = onPlayAlbum,
+                                enabled = tracks.isNotEmpty(),
+                                minHeight = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("СЛУШАТЬ", maxLines = 1)
+                            }
+
+                            if (onDownloadAlbum != null) {
+                                WinampLedToggleButton(
+                                    label = when {
+                                        isOtherDownloadActive -> "ЗАНЯТ..."
+                                        allAlbumDownloaded -> "СКАЧАНО"
+                                        else -> "СКАЧАТЬ"
+                                    },
+                                    checked = allAlbumDownloaded,
+                                    onClick = onDownloadAlbum,
+                                    enabled = !isOtherDownloadActive && onlineTracks.isNotEmpty(),
+                                    icon = if (allAlbumDownloaded) Icons.Filled.Check else Icons.Filled.CloudDownload,
+                                    minHeight = 40.dp,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     val accentPalette = LocalLiquidAccentPalette.current
@@ -1133,6 +1582,127 @@ private fun CollectionDownloadProgressBar(
 }
 
 @Composable
+private fun DejaVuCollectionDownloadProgressBar(
+    progress: PlaylistDownloadProgress,
+    onCancel: (() -> Unit)?
+) {
+    WinampLcdBox(
+        modifier = Modifier.fillMaxWidth(),
+        showDotGrid = false
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (progress.isIndeterminate) {
+                            "ПОДГОТОВКА СКАЧИВАНИЯ..."
+                        } else {
+                            "СКАЧАНО ${progress.downloadedCount} / ${progress.totalCount}"
+                        },
+                        style = DejaVuTypography.LcdBadge,
+                        color = DejaVuColors.LcdGreenBright,
+                        maxLines = 1
+                    )
+                    if (progress.currentTrackTitle.isNotBlank()) {
+                        Text(
+                            text = progress.currentTrackTitle,
+                            style = DejaVuTypography.LcdTicker.copy(fontSize = 11.5.sp),
+                            color = DejaVuColors.LcdAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (onCancel != null) {
+                    WinampSilverButton(
+                        onClick = onCancel,
+                        minWidth = 34.dp,
+                        minHeight = 34.dp,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Отменить скачивание",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            if (progress.isIndeterminate) {
+                val infiniteTransition = rememberInfiniteTransition(label = "dejaVuDlIndeterminate")
+                val slide by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(1100, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "dejaVuDlSlide"
+                )
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .winampInsetLcd(
+                            bevelWidth = 1.dp,
+                            backgroundColor = DejaVuColors.LcdPlaylistBackground,
+                            showDotGrid = false
+                        )
+                        .padding(1.dp)
+                ) {
+                    val segWidth = (maxWidth * 0.28f).coerceAtLeast(20.dp)
+                    val travel = (maxWidth - segWidth).coerceAtLeast(0.dp)
+                    Box(
+                        modifier = Modifier
+                            .offset(x = travel * slide)
+                            .width(segWidth)
+                            .fillMaxHeight()
+                            .background(DejaVuColors.LcdGreen)
+                    )
+                }
+            } else {
+                val fraction = if (progress.totalCount > 0) {
+                    (progress.downloadedCount.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .winampInsetLcd(
+                            bevelWidth = 1.dp,
+                            backgroundColor = DejaVuColors.LcdPlaylistBackground,
+                            showDotGrid = false
+                        )
+                        .padding(1.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .background(DejaVuColors.LcdGreen)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ArtistTracksListHeader(
     title: String,
     tracksCount: Int,
@@ -1151,6 +1721,7 @@ fun ArtistTracksListHeader(
     artistId: String? = null,
     isArtistProfileScreen: Boolean = false,
     subtitleOverride: String? = null,
+    isDockedInWindow: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isDejaVu = designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
@@ -1166,8 +1737,8 @@ fun ArtistTracksListHeader(
     }
 
     if (isDejaVu) {
-        WinampPanel(modifier = modifier.fillMaxWidth(), bevelWidth = 1.5.dp) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        val headerBody: @Composable (Modifier) -> Unit = { bodyModifier ->
+            Column(modifier = bodyModifier.fillMaxWidth()) {
                 WinampTitleBar(
                     title = if (isArtistProfileScreen) "ARTIST PROFILE" else "WINAMP PLAYLIST"
                 )
@@ -1299,6 +1870,13 @@ fun ArtistTracksListHeader(
                         }
                     }
                 }
+            }
+        }
+        if (isDockedInWindow) {
+            headerBody(modifier)
+        } else {
+            WinampPanel(modifier = modifier.fillMaxWidth(), bevelWidth = 1.5.dp) {
+                headerBody(Modifier)
             }
         }
         return

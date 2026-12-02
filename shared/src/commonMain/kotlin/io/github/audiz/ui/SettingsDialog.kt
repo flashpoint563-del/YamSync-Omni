@@ -53,11 +53,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.audiz.YandexCookieService
 import io.github.audiz.isPlatformPickerSupported
 import io.github.audiz.launchDirectoryPicker
 import io.github.audiz.ui.dejavu.DejaVuColors
 import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.DejaVuTypography
 import io.github.audiz.ui.dejavu.WinampLedDot
 import io.github.audiz.ui.dejavu.winampOutsetBevel
 import kotlin.math.roundToInt
@@ -345,54 +347,52 @@ fun SettingsDialog(
                                     color = Color.White.copy(alpha = 0.65f)
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
+                                val isDejaVuForDsp = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
+                                    LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    GlassSecondaryButton(
-                                        onClick = { actions.onOpenEqualizer?.invoke(0) },
-                                        cornerRadius = 11.dp,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            "Эквалайзер",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                    GlassSecondaryButton(
-                                        onClick = { actions.onOpenEqualizer?.invoke(1) },
-                                        cornerRadius = 11.dp,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            "Срезы",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                    GlassSecondaryButton(
-                                        onClick = { actions.onOpenEqualizer?.invoke(2) },
-                                        cornerRadius = 11.dp,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Waves, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(
-                                            "ViPER DSP",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
+                                    val dspButtons = listOf(
+                                        Triple(0, Icons.Default.Tune, "Эквалайзер"),
+                                        Triple(1, Icons.Default.GraphicEq, "Срезы"),
+                                        Triple(2, Icons.Default.Waves, "ViPER DSP")
+                                    )
+                                    dspButtons.forEach { (tabIdx, icon, label) ->
+                                        GlassSecondaryButton(
+                                            onClick = { actions.onOpenEqualizer?.invoke(tabIdx) },
+                                            cornerRadius = 11.dp,
+                                            contentPadding = if (isDejaVuForDsp) {
+                                                PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                                            } else {
+                                                PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            if (isDejaVuForDsp) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Text(
+                                                        label,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = DejaVuTypography.ButtonLabel.copy(fontSize = 10.sp)
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    label,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

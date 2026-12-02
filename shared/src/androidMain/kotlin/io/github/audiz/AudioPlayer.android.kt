@@ -17,6 +17,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.dsp.YamRenderersFactory
 import io.github.audiz.stream.AndroidStreamMediaDataSource
 import io.github.audiz.stream.LocalStreamProxy
@@ -502,6 +503,7 @@ actual class AudioPlayer actual constructor() {
     actual fun pause() {
         try { exoPlayer?.pause() } catch (_: Exception) {}
         try { fadingExoPlayer?.pause() } catch (_: Exception) {}
+        AudioVisualizer.clearDelayQueue()
         unregisterNoisyReceiver()
     }
 
@@ -540,7 +542,9 @@ actual class AudioPlayer actual constructor() {
             exoPlayer?.release()
         } catch (_: Exception) {}
         exoPlayer = null
-        
+
+        AudioVisualizer.reset()
+
         tempFile?.delete()
         tempFile = null
     }
@@ -577,6 +581,7 @@ actual class AudioPlayer actual constructor() {
     }
 
     actual fun seekTo(positionMs: Long) {
+        AudioVisualizer.clearDelayQueue()
         try {
             exoPlayer?.seekTo(positionMs.coerceAtLeast(0L))
         } catch (_: Throwable) {}

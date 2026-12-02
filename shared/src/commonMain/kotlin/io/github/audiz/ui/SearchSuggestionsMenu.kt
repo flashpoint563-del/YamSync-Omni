@@ -28,9 +28,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import io.github.audiz.search.SearchSuggestion
 import io.github.audiz.search.SearchSuggestionType
+import io.github.audiz.ui.dejavu.DejaVuColors
+import io.github.audiz.ui.dejavu.DejaVuShapes
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.winampInsetLcd
 
 @Composable
 internal fun SearchSuggestionsMenu(
@@ -42,35 +47,51 @@ internal fun SearchSuggestionsMenu(
     onDismiss: () -> Unit,
     onSelect: (SearchSuggestion) -> Unit
 ) {
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+
     AppDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         modifier = Modifier.width(width).heightIn(max = 320.dp),
-        offset = DpOffset(0.dp, 6.dp),
-        shape = RoundedCornerShape(12.dp),
-        cornerRadius = 16.dp,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        offset = DpOffset(0.dp, if (isDejaVu) 4.dp else 6.dp),
+        shape = if (isDejaVu) RoundedCornerShape(0.dp) else RoundedCornerShape(12.dp),
+        cornerRadius = if (isDejaVu) 0.dp else 16.dp,
+        containerColor = if (isDejaVu) DejaVuColors.ChassisSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         properties = PopupProperties(focusable = false)
     ) {
         suggestions.forEachIndexed { index, suggestion ->
             key(suggestion.type, suggestion.artist?.id, suggestion.track?.id, suggestion.title) {
                 val interactions = remember { MutableInteractionSource() }
                 val hovered by interactions.collectIsHoveredAsState()
-                val highlight = MaterialTheme.colorScheme.primary
+                val isSelected = index == selectedIndex || hovered
+                val highlight = if (isDejaVu) DejaVuColors.LcdAmber else MaterialTheme.colorScheme.primary
                 val titleText = remember(suggestion.title, query, highlight) {
                     buildHighlightedText(suggestion.title, query, highlight)
                 }
                 val subtitleText = remember(suggestion.subtitle, query, highlight) {
                     suggestion.subtitle?.let { buildHighlightedText(it, query, highlight) }
                 }
+                val rowShape = if (isDejaVu) DejaVuShapes.ControlShape else RoundedCornerShape(8.dp)
+                val rowBackground = if (isDejaVu) {
+                    if (isSelected) DejaVuColors.PlaylistSelectedBg else DejaVuColors.LcdPlaylistBackground
+                } else {
+                    if (isSelected) highlight.copy(alpha = 0.12f) else Color.Transparent
+                }
+                val iconTint = if (isDejaVu) {
+                    when (suggestion.type) {
+                        SearchSuggestionType.LOCAL_TRACK -> DejaVuColors.LcdGreenBright
+                        SearchSuggestionType.ARTIST -> DejaVuColors.LcdAmber
+                        else -> if (isSelected) DejaVuColors.PlaylistActiveText else DejaVuColors.LcdGreenMuted
+                    }
+                } else {
+                    if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
                 Row(
-                    modifier = Modifier.padding(horizontal = 6.dp)
+                    modifier = Modifier
+                        .padding(horizontal = if (isDejaVu) 4.dp else 6.dp, vertical = if (isDejaVu) 1.dp else 0.dp)
                         .fillMaxWidth()
-                        .background(
-                            if (index == selectedIndex || hovered) highlight.copy(alpha = 0.12f)
-                            else androidx.compose.ui.graphics.Color.Transparent,
-                            RoundedCornerShape(8.dp)
-                        )
+                        .background(rowBackground, rowShape)
                         .clickable(interactionSource = interactions, indication = null) { onSelect(suggestion) }
                         .pointerHoverIcon(PointerIcon.Hand)
                         .heightIn(min = 44.dp)
@@ -86,7 +107,7 @@ internal fun SearchSuggestionsMenu(
                             SearchSuggestionType.QUERY -> Icons.Filled.Search
                         },
                         contentDescription = null,
-                        tint = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = iconTint,
                         modifier = Modifier.size(16.dp)
                     )
                     Column(
@@ -97,39 +118,77 @@ internal fun SearchSuggestionsMenu(
                             text = titleText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall
+                            color = if (isDejaVu) {
+                                if (isSelected) DejaVuColors.PlaylistActiveText else DejaVuColors.PlaylistTrackGreen
+                            } else {
+                                Color.Unspecified
+                            },
+                            style = if (isDejaVu) {
+                                DejaVuTypography.PlaylistRow.copy(fontSize = 12.5.sp)
+                            } else {
+                                MaterialTheme.typography.bodySmall
+                            }
                         )
                         if (subtitleText != null) {
                             Text(
                                 text = subtitleText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                style = if (isDejaVu) {
+                                    DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal)
+                                } else {
+                                    MaterialTheme.typography.labelSmall
+                                },
+                                color = if (isDejaVu) {
+                                    if (isSelected) DejaVuColors.TextPrimary else DejaVuColors.LcdGreenMuted
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                }
                             )
                         }
                     }
-                    val badgeShape = RoundedCornerShape(6.dp)
-                    val badgeBg = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) {
-                        Color(0xFF10B981).copy(alpha = 0.16f)
+                    if (isDejaVu) {
+                        Text(
+                            text = suggestion.type.label,
+                            modifier = Modifier
+                                .winampInsetLcd(
+                                    bevelWidth = 1.dp,
+                                    backgroundColor = DejaVuColors.LcdBackground,
+                                    showDotGrid = false
+                                )
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            color = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) {
+                                DejaVuColors.LcdGreenBright
+                            } else {
+                                DejaVuColors.LcdAmber
+                            },
+                            style = DejaVuTypography.LcdBadge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     } else {
-                        Color.White.copy(alpha = 0.10f)
+                        val badgeShape = RoundedCornerShape(6.dp)
+                        val badgeBg = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) {
+                            Color(0xFF10B981).copy(alpha = 0.16f)
+                        } else {
+                            Color.White.copy(alpha = 0.10f)
+                        }
+                        Text(
+                            text = suggestion.type.label,
+                            modifier = Modifier
+                                .background(badgeBg, badgeShape)
+                                .then(
+                                    if (suggestion.type != SearchSuggestionType.LOCAL_TRACK) {
+                                        Modifier.border(0.6.dp, Color.White.copy(alpha = 0.18f), badgeShape)
+                                    } else Modifier
+                                )
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            color = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        text = suggestion.type.label,
-                        modifier = Modifier
-                            .background(badgeBg, badgeShape)
-                            .then(
-                                if (suggestion.type != SearchSuggestionType.LOCAL_TRACK) {
-                                    Modifier.border(0.6.dp, Color.White.copy(alpha = 0.18f), badgeShape)
-                                } else Modifier
-                            )
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        color = if (suggestion.type == SearchSuggestionType.LOCAL_TRACK) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

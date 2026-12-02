@@ -159,7 +159,7 @@ class FiveBandVisualizer(
             if (latency <= 0L) {
                 applyBandsDirect(b1, b2, b3, b4, b5)
             } else {
-                while (delayQueue5.size >= 50) {
+                while (delayQueue5.size >= 256) {
                     delayQueue5.removeFirst()
                 }
                 delayQueue5.addLast(Bands5Snapshot(currentTime(), b1, b2, b3, b4, b5))

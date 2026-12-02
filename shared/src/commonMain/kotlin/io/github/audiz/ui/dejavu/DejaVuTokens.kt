@@ -10,7 +10,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -58,12 +60,12 @@ object DejaVuColors {
     val SilverEdgeShadow = Color(0xFF383E50)
     val SilverGlyph = Color(0xFF181C29)
     val SilverGlyphMuted = Color(0xFF4D546B)
-    val SilverEngravedFill = Color(0xFF838B9E)
+    val SilverEngravedFill = Color(0xFFC3C9D8)
     val SilverEngravedOutline = Color(0xFF242836)
 
     // 5. LCD-экраны (чёрный фон + фосфорные сегменты)
     val LcdBackground = Color(0xFF050708)
-    val LcdSubGrid = Color(0xFF0D1411)
+    val LcdSubGrid = Color(0xFF111C17)
     val LcdUnlitSegment = Color(0xFF0D1E13)
     val LcdPlaylistBackground = Color(0xFF030405)
 
@@ -112,11 +114,11 @@ object DejaVuColors {
 
 @Immutable
 object DejaVuShapes {
-    val WindowCorner: Dp = 3.dp
+    val WindowCorner: Dp = 0.dp
     val WindowShape: Shape = RoundedCornerShape(WindowCorner)
-    val ControlCorner: Dp = 2.dp
+    val ControlCorner: Dp = 0.dp
     val ControlShape: Shape = RoundedCornerShape(ControlCorner)
-    val LcdCorner: Dp = 1.dp
+    val LcdCorner: Dp = 0.dp
     val LcdShape: Shape = RoundedCornerShape(LcdCorner)
 }
 
@@ -210,14 +212,27 @@ fun Modifier.winampOutsetBevel(
     bevelWidth: Dp = 1.5.dp,
     surfaceColor: Color = DejaVuColors.ChassisSurface,
     lightColor: Color = DejaVuColors.BevelLight,
-    darkColor: Color = DejaVuColors.BevelDark
+    darkColor: Color = DejaVuColors.BevelDark,
+    metallicGradient: Boolean = true
 ): Modifier = this.drawBehind {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return@drawBehind
     val bw = bevelWidth.toPx().coerceAtMost(minOf(w, h) / 3f)
 
-    drawRect(color = surfaceColor)
+    if (metallicGradient) {
+        val topSheen = lerp(surfaceColor, Color.White, 0.045f)
+        val bottomShade = lerp(surfaceColor, Color.Black, 0.14f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to topSheen,
+                0.28f to surfaceColor,
+                1f to bottomShade
+            )
+        )
+    } else {
+        drawRect(color = surfaceColor)
+    }
 
     // Верхняя и левая светлые грани
     drawRect(color = lightColor, topLeft = Offset.Zero, size = Size(w, bw))
@@ -226,6 +241,25 @@ fun Modifier.winampOutsetBevel(
     // Нижняя и правая тёмные грани
     drawRect(color = darkColor, topLeft = Offset(0f, h - bw), size = Size(w, bw))
     drawRect(color = darkColor, topLeft = Offset(w - bw, 0f), size = Size(bw, h))
+}
+
+/**
+ * Тонкая вдавленная внутренняя рамка-жёлоб на корпусе Winamp (без заливки фона).
+ */
+fun Modifier.winampInnerGroove(
+    bevelWidth: Dp = 1.dp,
+    topLeftShadow: Color = DejaVuColors.BevelDark,
+    bottomRightHighlight: Color = DejaVuColors.BevelSoftLight
+): Modifier = this.drawBehind {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return@drawBehind
+    val bw = bevelWidth.toPx().coerceAtMost(minOf(w, h) / 4f)
+
+    drawRect(color = topLeftShadow, topLeft = Offset.Zero, size = Size(w, bw))
+    drawRect(color = topLeftShadow, topLeft = Offset.Zero, size = Size(bw, h))
+    drawRect(color = bottomRightHighlight, topLeft = Offset(0f, h - bw), size = Size(w, bw))
+    drawRect(color = bottomRightHighlight, topLeft = Offset(w - bw, 0f), size = Size(bw, h))
 }
 
 /**
@@ -246,14 +280,18 @@ fun Modifier.winampInsetLcd(
     drawRect(color = backgroundColor)
 
     if (showDotGrid) {
-        val step = 3.dp.toPx()
-        var y = step
+        val step = 3.dp.toPx().coerceAtLeast(3f)
+        val dot = 1.dp.toPx().coerceIn(1f, step * 0.45f)
+        val gap = (step - dot).coerceAtLeast(1f)
+        val dotEffect = PathEffect.dashPathEffect(floatArrayOf(dot, gap), 0f)
+        var y = bw + step * 0.5f
         while (y < h - bw) {
             drawLine(
                 color = DejaVuColors.LcdSubGrid,
-                start = Offset(bw, y),
+                start = Offset(bw + dot, y),
                 end = Offset(w - bw, y),
-                strokeWidth = 1f
+                strokeWidth = dot,
+                pathEffect = dotEffect
             )
             y += step
         }

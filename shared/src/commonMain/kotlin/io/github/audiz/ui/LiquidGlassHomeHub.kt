@@ -402,18 +402,6 @@ private fun BentoHeroAndQuickSection(
                 ) {
                     val accentPalette = LocalLiquidAccentPalette.current
                     BentoPrimaryActionTile(
-                        title = "Мне нравится",
-                        subtitle = likesSubtitle,
-                        icon = Icons.Filled.Favorite,
-                        accentColor = accentPalette.primary,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onClick = { viewModel.loadLikesPlaylist() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                    BentoPrimaryActionTile(
                         title = "Скачанное",
                         subtitle = "Офлайн-треки",
                         icon = Icons.Filled.Download,
@@ -421,6 +409,18 @@ private fun BentoHeroAndQuickSection(
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
                         onClick = { viewModel.loadDownloadedTracksPlaylist() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                    BentoPrimaryActionTile(
+                        title = "Мне нравится",
+                        subtitle = likesSubtitle,
+                        icon = Icons.Filled.Favorite,
+                        accentColor = accentPalette.primary,
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onClick = { viewModel.loadLikesPlaylist() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -510,18 +510,6 @@ private fun BentoHeroAndQuickSection(
                     ) {
                         val accentPalette = LocalLiquidAccentPalette.current
                         BentoPrimaryActionTile(
-                            title = "Мне нравится",
-                            subtitle = likesSubtitle,
-                            icon = Icons.Filled.Favorite,
-                            accentColor = accentPalette.primary,
-                            backdropHazeState = backdropHazeState,
-                            isDarkTheme = isDarkTheme,
-                            onClick = { viewModel.loadLikesPlaylist() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        )
-                        BentoPrimaryActionTile(
                             title = "Скачанное",
                             subtitle = "Офлайн-треки",
                             icon = Icons.Filled.Download,
@@ -529,6 +517,18 @@ private fun BentoHeroAndQuickSection(
                             backdropHazeState = backdropHazeState,
                             isDarkTheme = isDarkTheme,
                             onClick = { viewModel.loadDownloadedTracksPlaylist() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                        BentoPrimaryActionTile(
+                            title = "Мне нравится",
+                            subtitle = likesSubtitle,
+                            icon = Icons.Filled.Favorite,
+                            accentColor = accentPalette.primary,
+                            backdropHazeState = backdropHazeState,
+                            isDarkTheme = isDarkTheme,
+                            onClick = { viewModel.loadLikesPlaylist() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)

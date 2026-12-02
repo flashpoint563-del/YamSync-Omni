@@ -290,6 +290,10 @@ class AudioVisualizerTest {
         repeat(60) { AudioVisualizer.reportOutputBufferedMs(200f) }
         assertEquals(200L + AudioVisualizer.DEVICE_OUTPUT_LATENCY_MS, AudioVisualizer.effectiveLatencyMs)
 
+        // Полная задержка вывода (Android PTS - getCurrentPositionUs) уже включает HAL/BT и не прибавляет DEVICE_OUTPUT_LATENCY_MS
+        repeat(60) { AudioVisualizer.reportTotalOutputLatencyMs(260f) }
+        assertEquals(260L, AudioVisualizer.effectiveLatencyMs)
+
         AudioVisualizer.latencyCompensationMs = 90L
         assertEquals(90L, AudioVisualizer.effectiveLatencyMs, "Ручное значение имеет приоритет над измерением")
     }

@@ -102,7 +102,10 @@ import io.github.audiz.ui.LocalAppDesignStyle
 import io.github.audiz.ui.LocalHazeState
 import io.github.audiz.ui.dejavu.DejaVuColors
 import io.github.audiz.ui.dejavu.DejaVuFullPlayerSheet
+import io.github.audiz.ui.dejavu.DejaVuTypography
+import io.github.audiz.ui.dejavu.WinampLedDot
 import io.github.audiz.ui.dejavu.WinampPanel
+import io.github.audiz.ui.dejavu.WinampTitleBar
 import io.github.audiz.ui.GlassBox
 import io.github.audiz.ui.GlassStyle
 import io.github.audiz.dsp.EqualizerEngine
@@ -633,8 +636,8 @@ fun App() {
                 val totalTopMargin = systemStatusTopDp + topPercentDp + 8.dp
                 val totalBottomMargin = if (isMobileUi) systemNavBottomDp + bottomPercentDp + 8.dp else 16.dp
 
-                val miniIslandHeightDp = 68.5.dp
-                val miniIslandBottomMarginDp = totalBottomMargin + 8.dp
+                val miniIslandHeightDp = if (isDejaVu) 64.dp else 68.5.dp
+                val miniIslandBottomMarginDp = totalBottomMargin + (if (isDejaVu) 0.dp else 8.dp)
                 val miniPlayerAreaHeightDp = if (isMobileUi) {
                     miniIslandHeightDp + miniIslandBottomMarginDp
                 } else {
@@ -872,12 +875,7 @@ fun App() {
                         )
 
                     Box(modifier = screenAModifier) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .hazeSource(state = homeHazeState)
-                                .padding(horizontal = 16.dp)
-                        ) {
+                        val renderScreenAContent: @Composable (Dp) -> Unit = { contentTopPadding ->
                             Column(modifier = Modifier.fillMaxSize()) {
                                 val hasErrorBanner = searchViewModel.errorMessage != null
 
@@ -944,7 +942,7 @@ fun App() {
                                         WinampPanel(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(top = homeFloatingTopPadding),
+                                                .padding(top = contentTopPadding),
                                             bevelWidth = 1.5.dp
                                         ) {
                                             errorBody()
@@ -956,7 +954,7 @@ fun App() {
                                             tintColor = MaterialTheme.colorScheme.error,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(top = homeFloatingTopPadding)
+                                                .padding(top = contentTopPadding)
                                         ) {
                                             errorBody()
                                         }
@@ -979,7 +977,7 @@ fun App() {
                                                     onDismiss = { updateManager.dismiss() },
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(top = if (!hasErrorBanner) homeFloatingTopPadding else 0.dp)
+                                                        .padding(top = if (!hasErrorBanner) contentTopPadding else 0.dp)
                                                 )
                                                 Spacer(modifier = Modifier.height(12.dp))
                                                 HomeHub(
@@ -1002,7 +1000,7 @@ fun App() {
                                                     updateShowPlaylistsDialog(true)
                                                 },
                                                 onOpenDevices = { showYamSyncDialog = true },
-                                                topPadding = if (!hasErrorBanner) homeFloatingTopPadding else 0.dp,
+                                                topPadding = if (!hasErrorBanner) contentTopPadding else 0.dp,
                                                 bottomPadding = floatingBottomContentPadding,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
@@ -1053,51 +1051,139 @@ fun App() {
                                         onAddToPlaylist = { track -> trackForPlaylistDialog = track },
                                         designStyle = searchViewModel.appDesignStyle,
                                         bottomPadding = floatingBottomContentPadding,
-                                        topPadding = if (!hasErrorBanner) homeFloatingTopPadding else 0.dp
+                                        topPadding = if (!hasErrorBanner) contentTopPadding else 0.dp
                                     )
                                 }
                             }
                         }
 
-                        // Плавающая шапка Экрана А (внутри Экрана А, чтобы при свайпе Назад оставаться позади плейлиста)
-                        CompositionLocalProvider(LocalHazeState provides homeHazeState) {
+                        if (isDejaVu) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .hazeSource(state = homeHazeState)
+                            ) {
+                                // Пристыкованная верхняя панель-стойка Экрана А (без щели над контентом)
+                                WinampPanel(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = totalTopMargin, start = 6.dp, end = 6.dp)
+                                        .onSizeChanged { homeHeaderHeightPx = it.height },
+                                    bevelWidth = 1.5.dp
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        WinampTitleBar(
+                                            title = if (searchViewModel.searchResult != null) "OMNI SEARCH" else "OMNI HOME",
+                                            leadingContent = {
+                                                WinampLedDot(
+                                                    active = searchViewModel.playerIsPlaying && !searchViewModel.playerIsPaused,
+                                                    size = 7.dp
+                                                )
+                                            },
+                                            trailingContent = {
+                                                Text(
+                                                    text = if (searchViewModel.isWaveMode) "WAVE MODE" else "READY",
+                                                    style = DejaVuTypography.LcdBadge,
+                                                    color = if (searchViewModel.isWaveMode) DejaVuColors.LcdGreenBright else DejaVuColors.LcdAmber
+                                                )
+                                            }
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                SearchInputField(
+                                                    query = searchViewModel.searchQuery,
+                                                    onQueryChange = {
+                                                        searchViewModel.searchQuery = it
+                                                        if (it.isBlank() && searchViewModel.searchResult != null) {
+                                                            searchViewModel.clearSearch()
+                                                        }
+                                                    },
+                                                    onSearchClick = { searchViewModel.performSearch() },
+                                                    onClear = { searchViewModel.clearSearch() },
+                                                    isLoading = searchViewModel.isLoading,
+                                                    onSettingsClick = { settingsExpanded = true },
+                                                    designStyle = searchViewModel.appDesignStyle,
+                                                    dockedInPanel = true,
+                                                    loadSuggestions = { q -> searchViewModel.getSearchSuggestions(q) },
+                                                    onSuggestionClick = { s -> searchViewModel.selectSearchSuggestion(s) },
+                                                    enableBackToDismiss = !showTracksScreen && !isAnyDialogOverlayOpen && !isMobilePlayerExpanded
+                                                )
+                                            }
+
+                                            io.github.audiz.ui.sync.YamSyncPill(
+                                                syncManager = searchViewModel.yamSyncManager,
+                                                isCompact = isMobileUi,
+                                                onOpenSyncDialog = { showYamSyncDialog = true }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp)
+                                ) {
+                                    renderScreenAContent(6.dp)
+                                }
+                            }
+                        } else {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
-                                    .onSizeChanged { homeHeaderHeightPx = it.height }
+                                    .fillMaxSize()
+                                    .hazeSource(state = homeHazeState)
+                                    .padding(horizontal = 16.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                renderScreenAContent(homeFloatingTopPadding)
+                            }
+
+                            // Плавающая шапка Экрана А (внутри Экрана А, чтобы при свайпе Назад оставаться позади плейлиста)
+                            CompositionLocalProvider(LocalHazeState provides homeHazeState) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
+                                        .onSizeChanged { homeHeaderHeightPx = it.height }
                                 ) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        SearchInputField(
-                                            query = searchViewModel.searchQuery,
-                                            onQueryChange = {
-                                                searchViewModel.searchQuery = it
-                                                if (it.isBlank() && searchViewModel.searchResult != null) {
-                                                    searchViewModel.clearSearch()
-                                                }
-                                            },
-                                            onSearchClick = { searchViewModel.performSearch() },
-                                            onClear = { searchViewModel.clearSearch() },
-                                            isLoading = searchViewModel.isLoading,
-                                            onSettingsClick = { settingsExpanded = true },
-                                            designStyle = searchViewModel.appDesignStyle,
-                                            loadSuggestions = { q -> searchViewModel.getSearchSuggestions(q) },
-                                            onSuggestionClick = { s -> searchViewModel.selectSearchSuggestion(s) },
-                                            enableBackToDismiss = !showTracksScreen && !isAnyDialogOverlayOpen && !isMobilePlayerExpanded
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            SearchInputField(
+                                                query = searchViewModel.searchQuery,
+                                                onQueryChange = {
+                                                    searchViewModel.searchQuery = it
+                                                    if (it.isBlank() && searchViewModel.searchResult != null) {
+                                                        searchViewModel.clearSearch()
+                                                    }
+                                                },
+                                                onSearchClick = { searchViewModel.performSearch() },
+                                                onClear = { searchViewModel.clearSearch() },
+                                                isLoading = searchViewModel.isLoading,
+                                                onSettingsClick = { settingsExpanded = true },
+                                                designStyle = searchViewModel.appDesignStyle,
+                                                loadSuggestions = { q -> searchViewModel.getSearchSuggestions(q) },
+                                                onSuggestionClick = { s -> searchViewModel.selectSearchSuggestion(s) },
+                                                enableBackToDismiss = !showTracksScreen && !isAnyDialogOverlayOpen && !isMobilePlayerExpanded
+                                            )
+                                        }
+
+                                        io.github.audiz.ui.sync.YamSyncPill(
+                                            syncManager = searchViewModel.yamSyncManager,
+                                            isCompact = isMobileUi,
+                                            onOpenSyncDialog = { showYamSyncDialog = true }
                                         )
                                     }
-
-                                    io.github.audiz.ui.sync.YamSyncPill(
-                                        syncManager = searchViewModel.yamSyncManager,
-                                        isCompact = isMobileUi,
-                                        onOpenSyncDialog = { showYamSyncDialog = true }
-                                    )
                                 }
                             }
                         }
@@ -1282,8 +1368,8 @@ fun App() {
                         .graphicsLayer {
                             translationY = (sheetAnimatableY.value - currentCollapsedY).coerceAtLeast(0f)
                         }
-                            .padding(horizontal = if (isMobileUi) 14.dp else 16.dp)
-                            .padding(bottom = totalBottomMargin + (if (isMobileUi) 8.dp else 0.dp))
+                            .padding(horizontal = if (isDejaVu && isMobileUi) 6.dp else if (isMobileUi) 14.dp else 16.dp)
+                            .padding(bottom = totalBottomMargin + (if (isMobileUi && !isDejaVu) 8.dp else 0.dp))
                     ) {
                         // 🌊 Надпись над плеером: Моя Волна (на десктопе сохраняем прежнее поведение, на мобильных название уже внутри мини-плеера)
                         if (!isMobileUi && (searchViewModel.isWaveMode || (isFirstPage && searchViewModel.playerTrackId == null))) {
@@ -2049,196 +2135,290 @@ private fun TracksScreenLayer(
         !coordinator.isBrowsingPreview &&
         (title == "Очередь Моей Волны" || title.startsWith("Моя Волна"))
 
-    Box(modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = tracksHazeState)
-                .padding(horizontal = 16.dp)
-        ) {
-            tracksSaveableStateHolder.SaveableStateProvider(coordinatorKey) {
-                if (coordinator.isArtistProfileScreen) {
-                    ArtistProfileView(
-                        artistId = coordinator.currentArtistId,
-                        artistName = title,
-                        artistInfo = coordinator.artistProfileInfo,
-                        albums = coordinator.artistProfileAlbums,
-                        isLoading = isCoordLoading,
-                        errorMessage = coordinator.artistProfileError,
-                        onOpenPopularTracks = {
-                            coordinator.currentArtistId?.let { id ->
-                                searchViewModel.loadArtistPopularTracks(
-                                    artistId = id,
-                                    artistName = coordinator.artistProfileInfo?.name ?: title,
-                                    addToBackStack = true
-                                )
-                            }
-                        },
-                        onOpenAlbum = { album ->
-                            searchViewModel.loadAlbumTracks(
-                                albumId = album.id,
-                                albumTitle = album.title,
-                                contextArtists = album.artists,
-                                addToBackStack = true
-                            )
-                        },
-                        onStartArtistWave = { id, name ->
-                            searchViewModel.startThematicWave(name, listOf("artist:$id"))
-                        },
-                        onRetry = {
-                            coordinator.currentArtistId?.let { id ->
-                                coordinator.loadArtistProfile(id, title)
-                            }
-                        },
-                        topPadding = tracksFloatingTopPadding,
-                        bottomPadding = floatingBottomContentPadding
+    val isDejaVu = searchViewModel.appDesignStyle == AppDesignStyle.DEJA_VU
+    val suppressCommonArtistButton = coordinator.isArtistProfileScreen ||
+        coordinator.currentAlbumDetails != null ||
+        coordinator.isPopularArtistTracksScreen ||
+        title.startsWith("Треки:") ||
+        title.startsWith("Популярные:")
+    val commonArtist by remember(tracks, suppressCommonArtistButton) {
+        derivedStateOf {
+            resolveCommonArtist(tracks, suppressCommonArtistButton)
+        }
+    }
+    val viewedArtistId = coordinator.currentArtistId
+
+    val renderArtistProfile: @Composable (Dp, Dp) -> Unit = { topPad, bottomPad ->
+        ArtistProfileView(
+            artistId = coordinator.currentArtistId,
+            artistName = title,
+            artistInfo = coordinator.artistProfileInfo,
+            albums = coordinator.artistProfileAlbums,
+            isLoading = isCoordLoading,
+            errorMessage = coordinator.artistProfileError,
+            onOpenPopularTracks = {
+                coordinator.currentArtistId?.let { id ->
+                    searchViewModel.loadArtistPopularTracks(
+                        artistId = id,
+                        artistName = coordinator.artistProfileInfo?.name ?: title,
+                        addToBackStack = true
                     )
+                }
+            },
+            onOpenAlbum = { album ->
+                searchViewModel.loadAlbumTracks(
+                    albumId = album.id,
+                    albumTitle = album.title,
+                    contextArtists = album.artists,
+                    addToBackStack = true
+                )
+            },
+            onStartArtistWave = { id, name ->
+                searchViewModel.startThematicWave(name, listOf("artist:$id"))
+            },
+            onRetry = {
+                coordinator.currentArtistId?.let { id ->
+                    coordinator.loadArtistProfile(id, title)
+                }
+            },
+            topPadding = topPad,
+            bottomPadding = bottomPad
+        )
+    }
+
+    val renderTracksList: @Composable (Dp, Dp, Modifier) -> Unit = { topPad, bottomPad, listModifier ->
+        ArtistTracksList(
+            tracks = tracks,
+            canLoadMore = coordinator.canLoadMore,
+            onLoadMore = { coordinator.loadNextPage() },
+            onHomeClick = onHomeClick,
+            onBackClick = onBackClick,
+            isTrackDownloading = searchViewModel.isTrackDownloading,
+            downloadingTrackId = searchViewModel.downloadingTrackId,
+            onDownloadTrack = { trackId, trackTitle, artistName ->
+                searchViewModel.downloadTrack(trackId, trackTitle, artistName)
+            },
+            onPlayTrack = { trackId, trackTitle, artistName ->
+                searchViewModel.playTrackFromDisplayedList(trackId, trackTitle, artistName)
+            },
+            playingTrackId = searchViewModel.playerTrackId,
+            isPlaying = searchViewModel.playerIsPlaying,
+            isPaused = searchViewModel.playerIsPaused,
+            playbackPositionMs = 0L,
+            playbackDurationMs = searchViewModel.playerDurationMs,
+            onTogglePlayPause = { searchViewModel.togglePlayPause() },
+            onStopPlayback = { searchViewModel.stopPlayback() },
+            onSeek = { pos -> searchViewModel.seekPlayer(pos) },
+            totalTracksCount = coordinator.totalTracksCount,
+            isLoading = isCoordLoading,
+            isLoadingAllPages = coordinator.isLoadingAllPages,
+            onLoadAllClick = { coordinator.loadAllRemainingPages() },
+            isTrackDownloaded = { artist, trackTitle -> searchViewModel.isTrackDownloaded(artist, trackTitle) },
+            trackOriginResolver = { track -> searchViewModel.resolveTrackOrigin(track) },
+            onShufflePlayClick = if (!isViewingWaveQueue) {
+                { searchViewModel.startPlaylistShuffle() }
+            } else null,
+            isTrackInPlaylist = { track -> searchViewModel.isTrackInAnyPlaylist(track) },
+            title = title,
+            onRefresh = refreshClick,
+            onDeleteTrack = { trackId, trackTitle, artistName ->
+                val matched = tracks.firstOrNull {
+                    it.realId == trackId || it.id == trackId
+                }
+                if (matched != null && searchViewModel.resolveTrackOrigin(matched) == TrackOrigin.LOCAL_FILE) {
+                    onOpenDeleteLocalTrack(matched)
                 } else {
-                    ArtistTracksList(
-                        tracks = tracks,
-                        canLoadMore = coordinator.canLoadMore,
-                        onLoadMore = { coordinator.loadNextPage() },
-                        onHomeClick = onHomeClick,
-                        onBackClick = onBackClick,
-                        isTrackDownloading = searchViewModel.isTrackDownloading,
-                        downloadingTrackId = searchViewModel.downloadingTrackId,
-                        onDownloadTrack = { trackId, trackTitle, artistName ->
-                            searchViewModel.downloadTrack(trackId, trackTitle, artistName)
-                        },
-                        onPlayTrack = { trackId, trackTitle, artistName ->
-                            searchViewModel.playTrackFromDisplayedList(trackId, trackTitle, artistName)
-                        },
-                        playingTrackId = searchViewModel.playerTrackId,
-                        isPlaying = searchViewModel.playerIsPlaying,
-                        isPaused = searchViewModel.playerIsPaused,
-                        playbackPositionMs = 0L,
-                        playbackDurationMs = searchViewModel.playerDurationMs,
-                        onTogglePlayPause = { searchViewModel.togglePlayPause() },
-                        onStopPlayback = { searchViewModel.stopPlayback() },
-                        onSeek = { pos -> searchViewModel.seekPlayer(pos) },
-                        totalTracksCount = coordinator.totalTracksCount,
-                        isLoading = isCoordLoading,
-                        isLoadingAllPages = coordinator.isLoadingAllPages,
-                        onLoadAllClick = { coordinator.loadAllRemainingPages() },
-                        isTrackDownloaded = { artist, trackTitle -> searchViewModel.isTrackDownloaded(artist, trackTitle) },
-                        trackOriginResolver = { track -> searchViewModel.resolveTrackOrigin(track) },
-                        onShufflePlayClick = if (!isViewingWaveQueue) {
-                            { searchViewModel.startPlaylistShuffle() }
-                        } else null,
-                        isTrackInPlaylist = { track -> searchViewModel.isTrackInAnyPlaylist(track) },
-                        title = title,
-                        onRefresh = refreshClick,
-                        onDeleteTrack = { trackId, trackTitle, artistName ->
-                            val matched = tracks.firstOrNull {
-                                it.realId == trackId || it.id == trackId
-                            }
-                            if (matched != null && searchViewModel.resolveTrackOrigin(matched) == TrackOrigin.LOCAL_FILE) {
-                                onOpenDeleteLocalTrack(matched)
-                            } else {
-                                onOpenDeleteTrack(TrackDeleteConfirmInfo(trackId, trackTitle, artistName))
-                            }
-                        },
-                        onAddToPlaylist = onOpenAddToPlaylist,
-                        onPlayNext = { track -> searchViewModel.addToUpNext(track, first = true) },
-                        onAddToQueue = { track -> searchViewModel.addToUpNext(track) },
-                        onOpenTrackArtist = { track -> searchViewModel.openTrackArtist(track) },
-                        onOpenTrackAlbum = { track -> searchViewModel.openTrackAlbum(track) },
-                        onRemoveFromPlaylist = if (coordinator.isDownloadedTracksScreen) {
-                            val currentLocal = searchViewModel.localPlaylists.firstOrNull { it.title == title }
-                            if (currentLocal != null) {
-                                { track ->
-                                    searchViewModel.removeTrackFromLocalPlaylist(currentLocal.id, track.realId ?: track.id)
-                                }
-                            } else null
-                        } else if (coordinator.viewedUserPlaylist != null) {
-                            val currentYandex = coordinator.viewedUserPlaylist
-                            if (currentYandex != null) {
-                                { track ->
-                                    searchViewModel.removeTrackFromYandexPlaylist(currentYandex, track)
-                                }
-                            } else null
-                        } else null,
-                        onArtistClick = { artistId, artistName ->
-                            searchViewModel.loadArtistProfile(artistId, artistName, addToBackStack = true)
-                        },
-                        designStyle = searchViewModel.appDesignStyle,
-                        bottomPadding = floatingBottomContentPadding,
-                        topPadding = tracksFloatingTopPadding,
-                        showHeader = false,
-                        scrollToTrackRequest = if (isInteractiveLayer) searchViewModel.queueScrollRequest else null,
-                        onScrollToTrackHandled = { req ->
-                            if (isInteractiveLayer) {
-                                (req as? TrackListScrollRequest)?.let { searchViewModel.consumeQueueScrollRequest(it) }
-                            }
-                        },
-                        highlightedTrackId = searchViewModel.highlightedTrackId,
-                        highlightedTrackTitle = searchViewModel.highlightedTrackTitle,
-                        albumDetails = coordinator.currentAlbumDetails,
-                        contextArtists = coordinator.contextTrackArtists,
-                        isLikesPlaylist = coordinator.isLikesPlaylistScreen,
-                        playlistDownloadProgress = searchViewModel.activePlaylistDownloadProgress,
-                        onDownloadAlbum = { searchViewModel.downloadCurrentAlbum() },
-                        onDownloadLikes = { searchViewModel.downloadLikesPlaylist() },
-                        onCancelPlaylistDownload = { searchViewModel.cancelPlaylistDownload() },
-                        onArtistPillClick = { artist ->
-                            if (artist.id > 0L) {
-                                searchViewModel.loadArtistProfile(
-                                    artistId = artist.id.toString(),
-                                    artistName = artist.name,
-                                    addToBackStack = true
-                                )
-                            }
-                        },
-                        emptyText = if (coordinator.isDownloadedTracksScreen && title == "Загруженная музыка") {
-                            "Пока нет скачанных треков\n${searchViewModel.musicStoragePath}"
-                        } else {
-                            "Треков не найдено"
-                        }
+                    onOpenDeleteTrack(TrackDeleteConfirmInfo(trackId, trackTitle, artistName))
+                }
+            },
+            onAddToPlaylist = onOpenAddToPlaylist,
+            onPlayNext = { track -> searchViewModel.addToUpNext(track, first = true) },
+            onAddToQueue = { track -> searchViewModel.addToUpNext(track) },
+            onOpenTrackArtist = { track -> searchViewModel.openTrackArtist(track) },
+            onOpenTrackAlbum = { track -> searchViewModel.openTrackAlbum(track) },
+            onRemoveFromPlaylist = if (coordinator.isDownloadedTracksScreen) {
+                val currentLocal = searchViewModel.localPlaylists.firstOrNull { it.title == title }
+                if (currentLocal != null) {
+                    { track ->
+                        searchViewModel.removeTrackFromLocalPlaylist(currentLocal.id, track.realId ?: track.id)
+                    }
+                } else null
+            } else if (coordinator.viewedUserPlaylist != null) {
+                val currentYandex = coordinator.viewedUserPlaylist
+                if (currentYandex != null) {
+                    { track ->
+                        searchViewModel.removeTrackFromYandexPlaylist(currentYandex, track)
+                    }
+                } else null
+            } else null,
+            onArtistClick = { artistId, artistName ->
+                searchViewModel.loadArtistProfile(artistId, artistName, addToBackStack = true)
+            },
+            designStyle = searchViewModel.appDesignStyle,
+            bottomPadding = bottomPad,
+            topPadding = topPad,
+            showHeader = false,
+            scrollToTrackRequest = if (isInteractiveLayer) searchViewModel.queueScrollRequest else null,
+            onScrollToTrackHandled = { req ->
+                if (isInteractiveLayer) {
+                    (req as? TrackListScrollRequest)?.let { searchViewModel.consumeQueueScrollRequest(it) }
+                }
+            },
+            highlightedTrackId = searchViewModel.highlightedTrackId,
+            highlightedTrackTitle = searchViewModel.highlightedTrackTitle,
+            albumDetails = coordinator.currentAlbumDetails,
+            contextArtists = coordinator.contextTrackArtists,
+            isLikesPlaylist = coordinator.isLikesPlaylistScreen,
+            playlistDownloadProgress = searchViewModel.activePlaylistDownloadProgress,
+            onDownloadAlbum = { searchViewModel.downloadCurrentAlbum() },
+            onDownloadLikes = { searchViewModel.downloadLikesPlaylist() },
+            onCancelPlaylistDownload = { searchViewModel.cancelPlaylistDownload() },
+            onArtistPillClick = { artist ->
+                if (artist.id > 0L) {
+                    searchViewModel.loadArtistProfile(
+                        artistId = artist.id.toString(),
+                        artistName = artist.name,
+                        addToBackStack = true
                     )
+                }
+            },
+            emptyText = if (coordinator.isDownloadedTracksScreen && title == "Загруженная музыка") {
+                "Пока нет скачанных треков\n${searchViewModel.musicStoragePath}"
+            } else {
+                "Треков не найдено"
+            },
+            modifier = listModifier
+        )
+    }
+
+    val renderHeader: @Composable (Boolean, Modifier) -> Unit = { dockedInWindow, headerModifier ->
+        ArtistTracksListHeader(
+            title = title,
+            tracksCount = tracks.size,
+            totalTracksCount = coordinator.totalTracksCount,
+            isLoading = isCoordLoading,
+            canLoadMore = coordinator.canLoadMore,
+            isLoadingAllPages = coordinator.isLoadingAllPages,
+            commonArtistId = commonArtist?.id?.toString(),
+            commonArtistName = commonArtist?.name,
+            artistId = viewedArtistId ?: commonArtist?.id?.toString(),
+            isArtistProfileScreen = coordinator.isArtistProfileScreen,
+            onBackClick = onBackClick,
+            onHomeClick = onHomeClick,
+            onArtistClick = { artistId, artistName ->
+                searchViewModel.loadArtistProfile(artistId, artistName, addToBackStack = true)
+            },
+            onRefresh = refreshClick,
+            onLoadAllClick = { coordinator.loadAllRemainingPages() },
+            designStyle = searchViewModel.appDesignStyle,
+            isDockedInWindow = dockedInWindow,
+            modifier = headerModifier
+        )
+    }
+
+    if (isDejaVu) {
+        if (coordinator.isArtistProfileScreen) {
+            Column(modifier = modifier) {
+                renderHeader(
+                    false,
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = totalTopMargin, start = 6.dp, end = 6.dp)
+                        .onSizeChanged { onHeaderMeasured(it.height) }
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 6.dp)
+                ) {
+                    tracksSaveableStateHolder.SaveableStateProvider(coordinatorKey) {
+                        renderArtistProfile(8.dp, floatingBottomContentPadding)
+                    }
+                }
+            }
+        } else {
+            val dockedBottomMargin = (floatingBottomContentPadding - 8.dp).coerceAtLeast(0.dp)
+            Box(modifier = modifier) {
+                WinampPanel(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            top = totalTopMargin,
+                            start = 6.dp,
+                            end = 6.dp,
+                            bottom = dockedBottomMargin
+                        ),
+                    bevelWidth = 1.5.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(1.5.dp)
+                    ) {
+                        renderHeader(
+                            true,
+                            Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { onHeaderMeasured(it.height) }
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(DejaVuColors.BevelDeepShadow)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(DejaVuColors.BevelSoftLight)
+                        )
+                        tracksSaveableStateHolder.SaveableStateProvider(coordinatorKey) {
+                            renderTracksList(
+                                0.dp,
+                                0.dp,
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
-
-        // Плавающая шапка Экрана Б (двигается и сжимается вместе с карточкой плейлиста)
-        CompositionLocalProvider(LocalHazeState provides tracksHazeState) {
+    } else {
+        Box(modifier = modifier) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
-                    .onSizeChanged { onHeaderMeasured(it.height) }
+                    .fillMaxSize()
+                    .hazeSource(state = tracksHazeState)
+                    .padding(horizontal = 16.dp)
             ) {
-                val suppressCommonArtistButton = coordinator.isArtistProfileScreen ||
-                    coordinator.currentAlbumDetails != null ||
-                    coordinator.isPopularArtistTracksScreen ||
-                    title.startsWith("Треки:") ||
-                    title.startsWith("Популярные:")
-                val commonArtist by remember(tracks, suppressCommonArtistButton) {
-                    derivedStateOf {
-                        resolveCommonArtist(tracks, suppressCommonArtistButton)
+                tracksSaveableStateHolder.SaveableStateProvider(coordinatorKey) {
+                    if (coordinator.isArtistProfileScreen) {
+                        renderArtistProfile(tracksFloatingTopPadding, floatingBottomContentPadding)
+                    } else {
+                        renderTracksList(
+                            tracksFloatingTopPadding,
+                            floatingBottomContentPadding,
+                            Modifier.fillMaxSize()
+                        )
                     }
                 }
-                val viewedArtistId = coordinator.currentArtistId
-                ArtistTracksListHeader(
-                    title = title,
-                    tracksCount = tracks.size,
-                    totalTracksCount = coordinator.totalTracksCount,
-                    isLoading = isCoordLoading,
-                    canLoadMore = coordinator.canLoadMore,
-                    isLoadingAllPages = coordinator.isLoadingAllPages,
-                    commonArtistId = commonArtist?.id?.toString(),
-                    commonArtistName = commonArtist?.name,
-                    artistId = viewedArtistId ?: commonArtist?.id?.toString(),
-                    isArtistProfileScreen = coordinator.isArtistProfileScreen,
-                    onBackClick = onBackClick,
-                    onHomeClick = onHomeClick,
-                    onArtistClick = { artistId, artistName ->
-                        searchViewModel.loadArtistProfile(artistId, artistName, addToBackStack = true)
-                    },
-                    onRefresh = refreshClick,
-                    onLoadAllClick = { coordinator.loadAllRemainingPages() },
-                    designStyle = searchViewModel.appDesignStyle
-                )
+            }
+
+            // Плавающая шапка Экрана Б (двигается и сжимается вместе с карточкой плейлиста)
+            CompositionLocalProvider(LocalHazeState provides tracksHazeState) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
+                        .onSizeChanged { onHeaderMeasured(it.height) }
+                ) {
+                    renderHeader(false, Modifier)
+                }
             }
         }
     }

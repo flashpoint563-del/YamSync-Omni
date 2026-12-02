@@ -44,8 +44,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -68,7 +72,6 @@ import io.github.audiz.dsp.EqualizerEngine
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.TrackOrigin
 import io.github.audiz.player.PlaybackQueueManager
-import io.github.audiz.player.SleepTimerMath
 import io.github.audiz.ui.AiContentBadge
 import io.github.audiz.ui.AppDropdownMenu
 import io.github.audiz.ui.BackHandler
@@ -307,49 +310,46 @@ fun DejaVuFullPlayerSheet(
                     bevelWidth = 1.5.dp
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val titleBarHeight = 36.dp
+                        val titleButtonSize = 26.dp
+                        val titleTouchWidth = 36.dp
                         WinampTitleBar(
                             title = "OMNI",
+                            barHeight = titleBarHeight,
+                            actionButtonSize = titleButtonSize,
+                            actionTouchWidth = titleTouchWidth,
+                            minimizeIconSize = 19.dp,
                             onMinimize = onDismiss,
                             trailingContent = {
                                 if (actions.onOpenSleepTimer != null) {
-                                    val timerText = if (state.isSleepTimerActive) {
-                                        if (state.sleepTimerWaitingForTrackEnd) "END"
-                                        else SleepTimerMath.formatCountdown(state.sleepTimerRemainingSeconds)
-                                    } else null
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    WinampTitleIconButton(
+                                        onClick = { actions.onOpenSleepTimer.invoke() },
+                                        contentDescription = "Таймер сна",
+                                        buttonSize = titleButtonSize,
+                                        touchWidth = titleTouchWidth,
+                                        touchHeight = titleBarHeight
                                     ) {
-                                        if (timerText != null) {
-                                            Text(
-                                                text = timerText,
-                                                style = DejaVuTypography.LcdBadge.copy(fontSize = 10.sp),
-                                                color = DejaVuColors.LcdAmber
-                                            )
-                                        }
-                                        WinampTitleIconButton(
-                                            onClick = { actions.onOpenSleepTimer.invoke() },
-                                            contentDescription = "Таймер сна"
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Bedtime,
-                                                contentDescription = "Таймер сна",
-                                                tint = if (state.isSleepTimerActive) Color(0xFFB36B00) else DejaVuColors.SilverGlyph,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.Bedtime,
+                                            contentDescription = "Таймер сна",
+                                            tint = if (state.isSleepTimerActive) Color(0xFFB36B00) else DejaVuColors.SilverGlyph,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
                                 if (actions.onConfigClick != null) {
                                     WinampTitleIconButton(
                                         onClick = { actions.onConfigClick.invoke() },
-                                        contentDescription = "Настройки"
+                                        contentDescription = "Настройки",
+                                        buttonSize = titleButtonSize,
+                                        touchWidth = titleTouchWidth,
+                                        touchHeight = titleBarHeight
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Settings,
                                             contentDescription = "Настройки",
                                             tint = DejaVuColors.SilverGlyph,
-                                            modifier = Modifier.size(12.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
@@ -442,16 +442,23 @@ fun DejaVuFullPlayerSheet(
                                 .padding(horizontal = 7.dp, vertical = 5.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            // 1A. Единый LCD-дисплей (7-сегментный таймер + 25-полосный спектр)
-                            val posProvider = actions.positionStateProvider ?: { state.currentPositionMs }
-                            val displayPosMs = scrubPreviewPositionMs ?: posProvider().coerceAtLeast(0L)
-
-                            WinampLcdBox(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(if (isNarrow) 80.dp else 86.dp),
-                                showDotGrid = false
+                                    .winampInnerGroove(bevelWidth = 1.dp)
+                                    .padding(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                // 1A. Единый LCD-дисплей (7-сегментный таймер + 25-полосный спектр)
+                                val posProvider = actions.positionStateProvider ?: { state.currentPositionMs }
+                                val displayPosMs = scrubPreviewPositionMs ?: posProvider().coerceAtLeast(0L)
+
+                                WinampLcdBox(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(if (isNarrow) 80.dp else 86.dp),
+                                    showDotGrid = true
+                                ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -494,28 +501,87 @@ fun DejaVuFullPlayerSheet(
                                             .fillMaxHeight(),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        val isDspEnabled = eqState.viperBassEnabled || eqState.dynBassEnabled
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.End,
+                                            horizontalArrangement = if (state.isSleepTimerActive) Arrangement.SpaceBetween else Arrangement.End,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = if (eqState.isEnabled) "EQ ON" else "EQ OFF",
-                                                style = DejaVuTypography.LcdBadge.copy(
-                                                    fontSize = 10.sp,
-                                                    shadow = if (eqState.isEnabled) {
-                                                        Shadow(
-                                                            color = DejaVuColors.LcdAmber.copy(alpha = 0.65f),
-                                                            offset = Offset.Zero,
-                                                            blurRadius = 8f
-                                                        )
-                                                    } else null
-                                                ),
-                                                color = if (eqState.isEnabled) DejaVuColors.LcdAmber else DejaVuColors.LcdGreenDim,
-                                                modifier = Modifier
-                                                    .clickable { selectTab(DejaVuPlayerTab.EQ) }
-                                                    .pointerHoverIcon(PointerIcon.Hand)
-                                            )
+                                            if (state.isSleepTimerActive) {
+                                                WinampLcdSleepTimer(
+                                                    remainingSeconds = state.sleepTimerRemainingSeconds,
+                                                    waitingForTrackEnd = state.sleepTimerWaitingForTrackEnd,
+                                                    onClick = actions.onOpenSleepTimer
+                                                )
+                                            }
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                // Фиксированный слот под DSP OFF/ON
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clickable { actions.onOpenEqualizer?.invoke() }
+                                                        .pointerHoverIcon(PointerIcon.Hand),
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
+                                                    Text(
+                                                        text = "DSP OFF",
+                                                        style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.alpha(0f)
+                                                    )
+                                                    Text(
+                                                        text = if (isDspEnabled) "DSP ON" else "DSP OFF",
+                                                        style = DejaVuTypography.LcdBadge.copy(
+                                                            fontSize = 9.5.sp,
+                                                            shadow = if (isDspEnabled) {
+                                                                Shadow(
+                                                                    color = DejaVuColors.LcdAmber.copy(alpha = 0.65f),
+                                                                    offset = Offset.Zero,
+                                                                    blurRadius = 8f
+                                                                )
+                                                            } else null
+                                                        ),
+                                                        color = if (isDspEnabled) DejaVuColors.LcdAmber else DejaVuColors.LcdGreenDim,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+
+                                                // Фиксированный слот под EQ OFF/ON
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clickable { selectTab(DejaVuPlayerTab.EQ) }
+                                                        .pointerHoverIcon(PointerIcon.Hand),
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
+                                                    Text(
+                                                        text = "EQ OFF",
+                                                        style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.alpha(0f)
+                                                    )
+                                                    Text(
+                                                        text = if (eqState.isEnabled) "EQ ON" else "EQ OFF",
+                                                        style = DejaVuTypography.LcdBadge.copy(
+                                                            fontSize = 9.5.sp,
+                                                            shadow = if (eqState.isEnabled) {
+                                                                Shadow(
+                                                                    color = DejaVuColors.LcdAmber.copy(alpha = 0.65f),
+                                                                    offset = Offset.Zero,
+                                                                    blurRadius = 8f
+                                                                )
+                                                            } else null
+                                                        ),
+                                                        color = if (eqState.isEnabled) DejaVuColors.LcdAmber else DejaVuColors.LcdGreenDim,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
                                         }
 
                                         WinampSpectrumCanvas(
@@ -535,94 +601,126 @@ fun DejaVuFullPlayerSheet(
                                 }
                             }
 
-                            // 1B. Бегущая строка трека + AI-бейджи + длительность
+                            // 1B. Бегущая строка трека + длительность
                             val tickerText = if (state.artistName.isNotBlank()) {
                                 "${state.artistName} — ${state.trackTitle}"
                             } else {
                                 state.trackTitle
                             }
                             val durLabel = if (state.durationMs > 0L) formatWinampTime(state.durationMs) else null
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                WinampMarqueeLcd(
-                                    text = tickerText,
-                                    durationText = durLabel,
-                                    onClick = if (state.hasTrackCandidate && actions.onOpenAlbum != null) {
-                                        { actions.onOpenAlbum.invoke() }
-                                    } else null,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (aiStatus.isAiTrack || aiStatus.isAiArtist) {
-                                    AiContentBadge(
-                                        description = if (aiStatus.isAiTrack) "Трек создан с помощью ИИ" else "ИИ-исполнитель",
-                                        compact = true
-                                    )
-                                }
-                            }
+                            WinampMarqueeLcd(
+                                text = tickerText,
+                                durationText = durLabel,
+                                onClick = if (state.hasTrackCandidate && actions.onOpenAlbum != null) {
+                                    { actions.onOpenAlbum.invoke() }
+                                } else null,
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
-                            // 1B-2. Инсет-окошки телеметрии Winamp: kbps, kHz, формат трека + mono / STEREO
-                            val kbpsText = state.bitrate?.takeIf { it > 0 }?.toString() ?: "---"
+                            // 1B-2. Инсет-окошки телеметрии Winamp: жёстко фиксированные окна под kbps (4), kHz (2), формат (4), ИИ + mono / STEREO
+                            val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+                            val kbpsText = state.bitrate?.takeIf { it > 0 }?.toString()?.take(4) ?: "---"
                             val formatText = state.audioFormat
                                 ?.trim()
                                 ?.takeIf { it.isNotEmpty() }
                                 ?.uppercase()
-                                ?.take(6)
+                                ?.take(4)
                                 ?: "---"
+                            val isAiMarked = aiStatus.isAiTrack || aiStatus.isAiArtist
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(end = 8.dp),
+                                    .padding(end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    WinampLcdBox(showDotGrid = false, bevelWidth = 1.dp) {
-                                        Text(
-                                            text = kbpsText,
-                                            style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
-                                            color = DejaVuColors.LcdGreenBright,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                        )
+                                    WinampLcdBox(
+                                        showDotGrid = false,
+                                        bevelWidth = 1.dp,
+                                        modifier = Modifier.width((40f * fontScale).dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 3.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = kbpsText,
+                                                style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
+                                                color = DejaVuColors.LcdGreenBright,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = "kbps",
-                                        style = DejaVuTypography.LcdBadge.copy(fontSize = 10.sp),
+                                        style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
                                         color = DejaVuColors.TextSecondary,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
-                                    Spacer(Modifier.width(2.dp))
-                                    WinampLcdBox(showDotGrid = false, bevelWidth = 1.dp) {
-                                        Text(
-                                            text = "44",
-                                            style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
-                                            color = DejaVuColors.LcdGreenBright,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                        )
+                                    WinampLcdBox(
+                                        showDotGrid = false,
+                                        bevelWidth = 1.dp,
+                                        modifier = Modifier.width((25f * fontScale).dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 3.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "44",
+                                                style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
+                                                color = DejaVuColors.LcdGreenBright,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = "kHz",
-                                        style = DejaVuTypography.LcdBadge.copy(fontSize = 10.sp),
+                                        style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
                                         color = DejaVuColors.TextSecondary,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
-                                    Spacer(Modifier.width(2.dp))
-                                    WinampLcdBox(showDotGrid = false, bevelWidth = 1.dp) {
-                                        Text(
-                                            text = formatText,
-                                            style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
-                                            color = if (formatText == "---") DejaVuColors.LcdGreenMuted else DejaVuColors.LcdGreenBright,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                        )
+                                    WinampLcdBox(
+                                        showDotGrid = false,
+                                        bevelWidth = 1.dp,
+                                        modifier = Modifier.width((41f * fontScale).dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 3.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = formatText,
+                                                style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
+                                                color = if (formatText == "---") DejaVuColors.LcdGreenMuted else DejaVuColors.LcdGreenBright,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
+                                    AiContentBadge(
+                                        active = isAiMarked,
+                                        description = when {
+                                            aiStatus.isAiTrack -> "Трек создан с помощью ИИ"
+                                            aiStatus.isAiArtist -> "ИИ-исполнитель"
+                                            else -> "ИИ-контент не обнаружен"
+                                        },
+                                        compact = true
+                                    )
                                 }
 
                                 Row(
@@ -636,7 +734,7 @@ fun DejaVuFullPlayerSheet(
                                         maxLines = 1
                                     )
                                     Text(
-                                        text = "STEREO",
+                                        text = "stereo",
                                         style = DejaVuTypography.LcdBadge.copy(
                                             fontSize = 10.sp,
                                             shadow = if (state.hasTrackCandidate) {
@@ -683,11 +781,12 @@ fun DejaVuFullPlayerSheet(
                                     scrubPreviewPositionMs = null
                                 }
                             )
+                            }
 
                             // 1D. Серебристая транспортная дека (⏮ ⏯ ■ ⏭) с рельефным тиснением
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(1.5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 WinampSilverButton(
@@ -773,12 +872,32 @@ fun DejaVuFullPlayerSheet(
                                     contentPadding = compactPadding,
                                     modifier = Modifier.weight(0.85f)
                                 ) {
-                                    Icon(
-                                        imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                        contentDescription = if (state.isFavorite) "Убрать лайк" else "Лайк",
-                                        tint = if (state.isFavorite) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
+                                    Box(
+                                        modifier = if (state.isFavorite) {
+                                            Modifier.drawBehind {
+                                                val glowRadius = size.maxDimension * 0.95f
+                                                drawCircle(
+                                                    brush = Brush.radialGradient(
+                                                        colors = listOf(
+                                                            DejaVuColors.LcdRed.copy(alpha = 0.48f),
+                                                            DejaVuColors.LcdRed.copy(alpha = 0.14f),
+                                                            Color.Transparent
+                                                        ),
+                                                        radius = glowRadius
+                                                    ),
+                                                    radius = glowRadius
+                                                )
+                                            }
+                                        } else Modifier,
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                            contentDescription = if (state.isFavorite) "Убрать лайк" else "Лайк",
+                                            tint = if (state.isFavorite) DejaVuColors.LcdRed else DejaVuColors.TextPrimary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
                                 }
 
                                 if (state.trackOrigin != TrackOrigin.LOCAL_FILE && actions.onToggleDislike != null) {
@@ -971,6 +1090,7 @@ fun DejaVuFullPlayerSheet(
                                     DejaVuPlayerTab.TXT -> DejaVuLyricsModule(
                                         state = state,
                                         actions = actions,
+                                        scrubPositionProvider = { scrubPreviewPositionMs },
                                         dismissDragModifier = dismissDragModifier,
                                         pullDownDismissConnection = pullDownDismissConnection,
                                         modifier = Modifier.fillMaxSize()
@@ -1375,53 +1495,70 @@ private fun DejaVuPlaylistModule(
                     )
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                ) {
-                    itemsIndexed(queueTracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
-                        val isCurrent = idx == activeIndex
-                        val artistsText = track.artists.joinToString { it.name }
-                        val label = if (artistsText.isNotBlank()) "$artistsText - ${track.title}" else track.title
-                        val durText = if (track.durationMs > 0L) formatWinampTime(track.durationMs) else "--:--"
+                val showScrollbar by remember {
+                    derivedStateOf { listState.canScrollBackward || listState.canScrollForward }
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = 4.dp,
+                                top = 4.dp,
+                                bottom = 4.dp,
+                                end = if (showScrollbar) 14.dp else 4.dp
+                            )
+                    ) {
+                        itemsIndexed(queueTracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+                            val isCurrent = idx == activeIndex
+                            val artistsText = track.artists.joinToString { it.name }
+                            val label = if (artistsText.isNotBlank()) "$artistsText - ${track.title}" else track.title
+                            val durText = if (track.durationMs > 0L) formatWinampTime(track.durationMs) else "--:--"
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 38.dp)
-                                .background(if (isCurrent) DejaVuColors.PlaylistSelectedBg else Color.Transparent)
-                                .then(
-                                    if (onSelectTrack != null) {
-                                        Modifier
-                                            .clickable { onSelectTrack(track) }
-                                            .pointerHoverIcon(PointerIcon.Hand)
-                                    } else Modifier
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 38.dp)
+                                    .background(if (isCurrent) DejaVuColors.PlaylistSelectedBg else Color.Transparent)
+                                    .then(
+                                        if (onSelectTrack != null) {
+                                            Modifier
+                                                .clickable { onSelectTrack(track) }
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                        } else Modifier
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. $label",
+                                    style = DejaVuTypography.PlaylistRow.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (isCurrent) DejaVuColors.PlaylistActiveText else DejaVuColors.PlaylistTrackGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "${idx + 1}. $label",
-                                style = DejaVuTypography.PlaylistRow.copy(
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
-                                ),
-                                color = if (isCurrent) DejaVuColors.PlaylistCurrentAccent else DejaVuColors.PlaylistTrackGreen,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = durText,
-                                style = DejaVuTypography.LcdBadge,
-                                color = if (isCurrent) DejaVuColors.PlaylistCurrentAccent else DejaVuColors.LcdGreen,
-                                maxLines = 1
-                            )
+                                Text(
+                                    text = durText,
+                                    style = DejaVuTypography.LcdBadge,
+                                    color = if (isCurrent) DejaVuColors.PlaylistActiveText else DejaVuColors.LcdGreen,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
+
+                    WinampScrollbar(
+                        state = listState,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(2.dp)
+                    )
                 }
             }
         }
@@ -1459,6 +1596,7 @@ private fun DejaVuPlaylistModule(
 private fun DejaVuLyricsModule(
     state: PlayerBarState,
     actions: PlayerBarActions,
+    scrubPositionProvider: (() -> Long?)?,
     dismissDragModifier: Modifier,
     pullDownDismissConnection: NestedScrollConnection,
     modifier: Modifier = Modifier
@@ -1480,11 +1618,15 @@ private fun DejaVuLyricsModule(
             isPaused = state.isPaused,
             livePositionProvider = actions.livePositionProvider,
             positionStateProvider = actions.positionStateProvider,
+            scrubPositionProvider = scrubPositionProvider,
             onSeek = actions.onSeek,
             onRetry = actions.onRetryLyrics,
             contentColor = DejaVuColors.LcdGreenBright,
             subtitleColor = DejaVuColors.LcdGreenMuted,
             accentColor = DejaVuColors.LcdAmber,
+            fontFamily = rememberDejaVuPixelFontFamily(),
+            syncedFontSize = 21.sp,
+            unsyncedFontSize = 15.sp,
             modifier = Modifier.fillMaxSize()
         )
     }

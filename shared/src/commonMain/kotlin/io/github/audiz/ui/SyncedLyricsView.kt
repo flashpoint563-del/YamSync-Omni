@@ -40,8 +40,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,7 +79,10 @@ fun SyncedLyricsPanel(
     modifier: Modifier = Modifier,
     centeredText: Boolean = false,
     positionStateProvider: (() -> Long)? = null,
-    scrubPositionProvider: (() -> Long?)? = null
+    scrubPositionProvider: (() -> Long?)? = null,
+    fontFamily: FontFamily? = null,
+    syncedFontSize: TextUnit = 26.sp,
+    unsyncedFontSize: TextUnit = 18.sp
 ) {
     val isSynced = lyrics?.isSynced == true && lyrics.lines.isNotEmpty()
     val currentLiveProvider by rememberUpdatedState(livePositionProvider)
@@ -182,7 +187,10 @@ fun SyncedLyricsPanel(
                     )
                     Text(
                         text = "Загрузка текста...",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = fontFamily,
+                            fontWeight = FontWeight.Medium
+                        ),
                         color = subtitleColor
                     )
                 }
@@ -202,13 +210,16 @@ fun SyncedLyricsPanel(
                     )
                     Text(
                         text = "Инструментальная композиция",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = fontFamily,
+                            fontWeight = FontWeight.SemiBold
+                        ),
                         color = contentColor,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = "В этом треке нет слов",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = fontFamily),
                         color = subtitleColor,
                         textAlign = TextAlign.Center
                     )
@@ -229,7 +240,10 @@ fun SyncedLyricsPanel(
                     )
                     Text(
                         text = errorMessage ?: "Текст для этого трека не найден",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = fontFamily,
+                            fontWeight = FontWeight.SemiBold
+                        ),
                         color = contentColor.copy(alpha = 0.9f),
                         textAlign = TextAlign.Center
                     )
@@ -253,7 +267,7 @@ fun SyncedLyricsPanel(
                             )
                             Text(
                                 text = "Повторить",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = fontFamily),
                                 color = contentColor
                             )
                         }
@@ -413,6 +427,9 @@ fun SyncedLyricsPanel(
                                     contentColor = contentColor,
                                     subtitleColor = subtitleColor,
                                     centered = centeredText,
+                                    fontFamily = fontFamily,
+                                    syncedFontSize = syncedFontSize,
+                                    unsyncedFontSize = unsyncedFontSize,
                                     onClick = if (isSynced && line.timeMs >= 0L) {
                                         {
                                             isUserDragging = false
@@ -435,6 +452,7 @@ fun SyncedLyricsPanel(
                             Text(
                                 text = badgeText,
                                 style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = fontFamily,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 ),
@@ -461,6 +479,9 @@ private fun LyricLineRow(
     contentColor: Color,
     subtitleColor: Color,
     centered: Boolean,
+    fontFamily: FontFamily?,
+    syncedFontSize: TextUnit,
+    unsyncedFontSize: TextUnit,
     onClick: (() -> Unit)?
 ) {
     val targetColor = when {
@@ -508,8 +529,9 @@ private fun LyricLineRow(
     Text(
         text = line.text,
         style = MaterialTheme.typography.titleLarge.copy(
-            fontSize = if (isSynced) 26.sp else 18.sp,
-            lineHeight = if (isSynced) 34.sp else 26.sp,
+            fontFamily = fontFamily,
+            fontSize = if (isSynced) syncedFontSize else unsyncedFontSize,
+            lineHeight = if (isSynced) syncedFontSize * 1.32f else unsyncedFontSize * 1.44f,
             fontWeight = if (isActive || !isSynced) FontWeight.Bold else FontWeight.SemiBold
         ),
         color = animatedColor,

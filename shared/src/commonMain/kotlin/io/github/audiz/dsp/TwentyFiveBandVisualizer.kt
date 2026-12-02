@@ -37,46 +37,45 @@ class TwentyFiveBandVisualizer(
         const val RESTING_LEVEL = VisualizerConstants.RESTING_LEVEL
 
         // Per-band AGC: доля локальной (поканальной) нормализации в итоговом уровне
-        private const val AGC_MIX = 0.45f
+        private const val AGC_MIX = 0.55f
         // Минимальный рабочий диапазон полосы: не даёт раздувать шум в тихих полосах
         private const val AGC_MIN_RANGE = 0.3f
         // Порог и ширина мягкого гейта локальной нормализации
         private const val AGC_GATE_START = 0.08f
         private const val AGC_GATE_WIDTH = 0.12f
         // Постоянные времени следящих огибающих (сек)
-        private const val AGC_CEIL_ATTACK_SEC = 0.05f
-        private const val AGC_CEIL_RELEASE_SEC = 3.5f
-        private const val AGC_FLOOR_ATTACK_SEC = 0.4f
-        private const val AGC_FLOOR_RELEASE_SEC = 2.5f
-        private const val AGC_LOCAL_EXP = 1.25f
+        private const val AGC_CEIL_ATTACK_SEC = 0.04f
+        private const val AGC_CEIL_RELEASE_SEC = 3.0f
+        private const val AGC_FLOOR_ATTACK_SEC = 0.35f
+        private const val AGC_FLOOR_RELEASE_SEC = 2.2f
+        private const val AGC_LOCAL_EXP = 1.2f
 
-        // Форма спектра: медленно меняющийся контур, который модулируется импульсом доли
-        private const val SHAPE_ATTACK_SEC = 0.06f
-        private const val SHAPE_RELEASE_SEC = 0.30f
+        // Форма спектра: сглаженный контур, который модулируется импульсом атаки
+        private const val SHAPE_ATTACK_SEC = 0.034f
+        private const val SHAPE_RELEASE_SEC = 0.19f
         // Глубина модуляции формы спектра ударом полосы
-        private const val HIT_DEPTH = 0.6f
+        private const val HIT_DEPTH = 0.40f
         // Насколько удар поднимает столбик над формой спектра
-        private const val HIT_BOOST = 1.6f
+        private const val HIT_BOOST = 1.50f
         // Детектор ударов полосы: порог среднее + k·σ потока, постоянная времени статистики
-        private const val HIT_THRESHOLD_STD = 1.5f
-        private const val HIT_MIN_FLUX = 0.02f
-        private const val HIT_STATS_SEC = 1.0f
+        private const val HIT_THRESHOLD_STD = 1.25f
+        private const val HIT_MIN_FLUX = 0.016f
+        private const val HIT_STATS_SEC = 0.9f
         // Минимальный интервал между ударами одной полосы: доля длительности доли, но не меньше
-        private const val HIT_REFRACTORY_PERIOD_RATIO = 0.3f
-        private const val HIT_MIN_REFRACTORY_SEC = 0.09f
+        private const val HIT_REFRACTORY_PERIOD_RATIO = 0.25f
+        private const val HIT_MIN_REFRACTORY_SEC = 0.07f
         // Вклад соседей в поток полосы: удар звучит не одной иголкой, а узкой группой
-        private const val HIT_NEIGHBOR_WEIGHT = 0.25f
-        // Минимальный вес ритмической сетки, при котором удар полосы засчитывается
-        private const val HIT_MIN_GRID_WEIGHT = 0.35f
-        // Доля мгновенного спектра поверх модуляции: сохраняет мелкую живую детализацию
-        private const val INSTANT_MIX = 0.15f
+        private const val HIT_NEIGHBOR_WEIGHT = 0.22f
+        // Доля мгновенного спектра поверх модуляции: живая реакция без излишней нервозности
+        private const val INSTANT_MIX = 0.34f
         // Итоговое усиление модулированной формы, чтобы удары доходили до верхней трети
-        private const val OUTPUT_GAIN = 1.45f
+        private const val OUTPUT_GAIN = 1.28f
         // Спад удара как доля длительности доли
-        private const val HIT_DECAY_PERIOD_RATIO = 0.32f
-        private const val HIT_MIN_DECAY_SEC = 0.06f
+        private const val HIT_DECAY_PERIOD_RATIO = 0.28f
+        private const val HIT_MIN_DECAY_SEC = 0.05f
         private const val MIN_BPM_PACE = 70f
         private const val MAX_BPM_PACE = 160f
+        private const val MAX_DELAY_QUEUE_SIZE = 256
     }
 
     @Volatile
@@ -258,7 +257,7 @@ class TwentyFiveBandVisualizer(
             if (latency <= 0L) {
                 applySpectrumDirect(spectrum)
             } else {
-                while (delayQueue25.size >= 50) {
+                while (delayQueue25.size >= MAX_DELAY_QUEUE_SIZE) {
                     delayQueue25.removeFirst()
                 }
                 delayQueue25.addLast(Spectrum25Snapshot(currentTime(), spectrum.copyOf()))
@@ -373,11 +372,12 @@ class TwentyFiveBandVisualizer(
             hitFluxVar[i] += alpha * (diff * diff - hitFluxVar[i])
 
             hitSinceSec[i] += dtSec
-            // Удары вне ритмической сетки (легато струнных, вокал) не запускают импульс
-            if (flux > threshold && flux > HIT_MIN_FLUX && hitSinceSec[i] > refractory && grid >= HIT_MIN_GRID_WEIGHT) {
+            // Вне долей транзиенты не глушатся намертво, но акцентируются слабее, чем удары в ритмическую сетку
+            if (flux > threshold && flux > HIT_MIN_FLUX && hitSinceSec[i] > refractory) {
                 hitSinceSec[i] = 0f
-                val strength = (0.6f + 0.4f * (flux - threshold) / max(threshold, 0.01f)).coerceIn(0.6f, 1f)
-                hitPulse[i] = max(hitPulse[i], strength * grid)
+                val strength = (0.65f + 0.35f * (flux - threshold) / max(threshold, 0.01f)).coerceIn(0.65f, 1f)
+                val gridFactor = 0.45f + 0.55f * grid
+                hitPulse[i] = max(hitPulse[i], strength * gridFactor)
             }
         }
     }

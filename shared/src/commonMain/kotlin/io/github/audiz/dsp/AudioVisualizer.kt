@@ -4,6 +4,7 @@ import io.github.audiz.loadAppConfig
 import io.github.audiz.saveAppConfig
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.concurrent.Volatile
+import kotlin.math.roundToLong
 
 /**
  * 🎵 Координатор и фасад спектрального анализа и кинетической визуализации Winamp Pro.
@@ -29,8 +30,9 @@ object AudioVisualizer {
     /** Оценка задержки микшера ОС и драйвера поверх измеренного буфера аудиовывода. */
     const val DEVICE_OUTPUT_LATENCY_MS = 40L
 
-    private const val MAX_LATENCY_MS = 500L
+    private const val MAX_LATENCY_MS = 900L
     private const val BUFFER_LATENCY_SMOOTHING = 0.15f
+    private const val TOTAL_LATENCY_SMOOTHING = 0.22f
 
     val fiveBand: FiveBandVisualizer = FiveBandVisualizer()
     val twentyFiveBand: TwentyFiveBandVisualizer = TwentyFiveBandVisualizer()
@@ -77,9 +79,13 @@ object AudioVisualizer {
     @Volatile
     private var measuredBufferLatencyMs: Float = -1f
 
+    @Volatile
+    private var measuredLatencyIncludesDevice: Boolean = false
+
     /**
      * Задержка, фактически применяемая к спектру: ручная, либо в авто-режиме
-     * измеренный буфер вывода + [DEVICE_OUTPUT_LATENCY_MS] (без измерений — [DEFAULT_LATENCY_COMPENSATION_MS]).
+     * измеренный буфер вывода + [DEVICE_OUTPUT_LATENCY_MS] (если замер не включает задержку драйвера/HAL),
+     * без измерений — [DEFAULT_LATENCY_COMPENSATION_MS].
      */
     val effectiveLatencyMs: Long
         get() {
@@ -87,7 +93,8 @@ object AudioVisualizer {
             if (manual != LATENCY_AUTO) return manual
             val measured = measuredBufferLatencyMs
             if (measured < 0f) return DEFAULT_LATENCY_COMPENSATION_MS
-            return (measured.toLong() + DEVICE_OUTPUT_LATENCY_MS).coerceIn(0L, MAX_LATENCY_MS)
+            val extra = if (measuredLatencyIncludesDevice) 0L else DEVICE_OUTPUT_LATENCY_MS
+            return (measured.roundToLong() + extra).coerceIn(0L, MAX_LATENCY_MS)
         }
 
     private fun applyEffectiveLatency() {
@@ -102,8 +109,22 @@ object AudioVisualizer {
      */
     fun reportOutputBufferedMs(bufferedMs: Float) {
         if (bufferedMs < 0f) return
+        measuredLatencyIncludesDevice = false
         val prev = measuredBufferLatencyMs
         measuredBufferLatencyMs = if (prev < 0f) bufferedMs else prev + BUFFER_LATENCY_SMOOTHING * (bufferedMs - prev)
+        if (isLatencyAuto) applyEffectiveLatency()
+    }
+
+    /**
+     * ⏱ Сообщить полную измеренную задержку вывода (мс), уже включающую буфер AudioTrack и HAL/BT-задержку
+     * (разница между PTS отправляемого в AudioSink буфера и [AudioSink.getCurrentPositionUs]).
+     */
+    fun reportTotalOutputLatencyMs(totalLatencyMs: Float) {
+        if (totalLatencyMs < 0f) return
+        val clamped = totalLatencyMs.coerceAtMost(MAX_LATENCY_MS.toFloat())
+        measuredLatencyIncludesDevice = true
+        val prev = measuredBufferLatencyMs
+        measuredBufferLatencyMs = if (prev < 0f) clamped else prev + TOTAL_LATENCY_SMOOTHING * (clamped - prev)
         if (isLatencyAuto) applyEffectiveLatency()
     }
 

@@ -14,12 +14,14 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MusicNote
@@ -35,6 +37,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -50,6 +53,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.audiz.ai.rememberTrackAiStatus
+import io.github.audiz.ui.AiContentBadge
 import io.github.audiz.ui.BouncingMarqueeText
 import io.github.audiz.ui.PlayerBarActions
 import io.github.audiz.ui.PlayerBarState
@@ -79,7 +84,7 @@ fun DejaVuMiniPlayerBar(
     modifier: Modifier = Modifier,
     morphProgress: Float = 0f,
     morphProgressProvider: (() -> Float)? = null,
-    collapsedTravelPx: Float = 0f
+    @Suppress("UNUSED_PARAMETER") collapsedTravelPx: Float = 0f
 ) {
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -235,24 +240,27 @@ fun DejaVuMiniPlayerBar(
     val isHiddenForMorph by remember { derivedStateOf { readMorphProgress() > 0.001f } }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Волна / тематический тюнер над мини-плеером
+        // Волна / тематический тюнер, пристыкованный козырьком сверху мини-плеера
         AnimatedVisibility(
             visible = state.isWave,
             enter = fadeIn(tween(220)) + expandVertically(expandFrom = Alignment.Bottom),
             exit = fadeOut(tween(180)) + shrinkVertically(shrinkTowards = Alignment.Bottom)
         ) {
+            val visorShape = RoundedCornerShape(
+                topStart = DejaVuShapes.WindowCorner,
+                topEnd = DejaVuShapes.WindowCorner
+            )
             Box(
                 modifier = Modifier
-                    .padding(start = 2.dp, bottom = 5.dp)
                     .graphicsLayer {
                         val mp = readMorphProgress()
                         val capsuleAlpha = 1f - fadeProgress(mp)
-                        translationX = visualOffsetX * 0.2f
-                        translationY = -(collapsedTravelPx * mp * 0.45f)
+                        translationX = visualOffsetX
+                        translationY = 0f
                         alpha = capsuleAlpha
                     }
                     .wrapContentWidth()
-                    .clip(DejaVuShapes.ControlShape)
+                    .clip(visorShape)
                     .winampOutsetBevel(bevelWidth = 1.5.dp, surfaceColor = DejaVuColors.ChassisElevated)
                     .clickable(
                         enabled = !isHiddenForMorph,
@@ -412,6 +420,7 @@ fun DejaVuMiniPlayerBar(
                         }
 
                         // Центральный LCD-экран Windowshade с анимацией смены трека
+                        val aiStatus = rememberTrackAiStatus(state.trackId, state.artistIds)
                         AnimatedContent(
                             targetState = Triple(state.trackTitle, state.artistName, state.coverUri),
                             transitionSpec = {
@@ -434,10 +443,20 @@ fun DejaVuMiniPlayerBar(
                             } else {
                                 formatWinampTime(livePosMs)
                             }
-                            val statusPrefix = when {
-                                isTrackPlaying -> "▶"
-                                state.isPaused -> "⏸"
-                                else -> "■"
+                            val statusType = when {
+                                isTrackPlaying -> WinampGlyphType.PLAY
+                                state.isPaused -> WinampGlyphType.PAUSE
+                                else -> WinampGlyphType.STOP
+                            }
+                            val statusColor = when {
+                                isTrackPlaying -> DejaVuColors.LcdGreenBright
+                                state.isPaused -> DejaVuColors.LcdAmber
+                                else -> DejaVuColors.LcdGreenMuted
+                            }
+                            val timeColor = when {
+                                isTrackPlaying -> DejaVuColors.LcdGreenBright
+                                state.isPaused -> DejaVuColors.LcdGreen
+                                else -> DejaVuColors.LcdGreenMuted
                             }
 
                             WinampLcdBox(
@@ -472,21 +491,69 @@ fun DejaVuMiniPlayerBar(
                                         )
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = "$statusPrefix $timeLabel",
-                                                style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
-                                                color = if (isTrackPlaying) DejaVuColors.LcdAmber else DejaVuColors.LcdGreenMuted,
-                                                maxLines = 1
-                                            )
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Canvas(modifier = Modifier.size(8.5.dp)) {
+                                                    val s = minOf(size.width, size.height)
+                                                    when (statusType) {
+                                                        WinampGlyphType.PLAY -> {
+                                                            val path = Path().apply {
+                                                                moveTo(0f, 0f)
+                                                                lineTo(s, s / 2f)
+                                                                lineTo(0f, s)
+                                                                close()
+                                                            }
+                                                            drawPath(path, color = statusColor)
+                                                        }
+                                                        WinampGlyphType.PAUSE -> {
+                                                            val barW = (s * 0.32f).coerceAtLeast(1.5f)
+                                                            drawRect(
+                                                                color = statusColor,
+                                                                topLeft = Offset(s * 0.10f, 0f),
+                                                                size = Size(barW, s)
+                                                            )
+                                                            drawRect(
+                                                                color = statusColor,
+                                                                topLeft = Offset(s * 0.58f, 0f),
+                                                                size = Size(barW, s)
+                                                            )
+                                                        }
+                                                        else -> {
+                                                            drawRect(
+                                                                color = statusColor,
+                                                                topLeft = Offset.Zero,
+                                                                size = Size(s, s)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Text(
+                                                    text = timeLabel,
+                                                    style = DejaVuTypography.LcdBadge.copy(fontSize = 10.5.sp),
+                                                    color = timeColor,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                                if (aiStatus.isAiTrack || aiStatus.isAiArtist) {
+                                                    AiContentBadge(
+                                                        description = if (aiStatus.isAiTrack) "Трек создан с помощью ИИ" else "ИИ-исполнитель",
+                                                        compact = true
+                                                    )
+                                                }
+                                            }
                                             state.bitrate?.takeIf { it > 0 }?.let { kbps ->
                                                 Text(
                                                     text = "${kbps}k",
                                                     style = DejaVuTypography.LcdBadge.copy(fontSize = 10.sp),
                                                     color = DejaVuColors.LcdGreen,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                         }
@@ -499,7 +566,7 @@ fun DejaVuMiniPlayerBar(
                         val btnWidth = if (isNarrow) 34.dp else 38.dp
                         val btnHeight = 44.dp
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(1.5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             WinampSilverButton(

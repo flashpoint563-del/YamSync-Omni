@@ -55,6 +55,7 @@ fun SearchInputField(
     onClear: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
     designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
+    dockedInPanel: Boolean = false,
     modifier: Modifier = Modifier,
     loadSuggestions: suspend (String) -> List<SearchSuggestion> = { emptyList() },
     onSuggestionClick: (SearchSuggestion) -> Unit = {},
@@ -552,7 +553,7 @@ fun SearchInputField(
             }
         }
 
-        if (isDejaVu) {
+        if (isDejaVu && !dockedInPanel) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

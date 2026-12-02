@@ -57,7 +57,7 @@ import io.github.audiz.ui.rememberCoverBitmap
 
 /**
  * 🎛️ Строка трека в стиле "Deja Vu" (Winamp Playlist Editor):
- * - Чёрный LCD-фон `#030405`, зелёный шрифт `#00E63A` (активный — `#FFE047` на синем `#122C5E`).
+ * - Чёрный LCD-фон `#030405`, зелёный шрифт `#00E63A` (активный — `#FFFFFF` на синем `#122C5E`).
  * - Табличное время длительности и компактная обложка/номер трека в вдавленной 3D-рамке.
  * - Кнопка контекстного меню `⋮` с зоной касания ≥ 44 dp.
  */
@@ -78,8 +78,7 @@ fun DejaVuTrackItemRow(
         else -> DejaVuColors.LcdPlaylistBackground
     }
     val titleColor = when {
-        state.isActive -> DejaVuColors.PlaylistCurrentAccent
-        state.isHighlighted -> DejaVuColors.PlaylistActiveText
+        state.isActive || state.isHighlighted -> DejaVuColors.PlaylistActiveText
         else -> DejaVuColors.PlaylistTrackGreen
     }
     val artistColor = if (state.isActive || state.isHighlighted) {
@@ -128,14 +127,14 @@ fun DejaVuTrackItemRow(
                         if (state.isPlaying) {
                             NowPlayingIndicator(
                                 isPlaying = true,
-                                color = DejaVuColors.PlaylistCurrentAccent,
+                                color = DejaVuColors.PlaylistActiveText,
                                 maxHeight = 14.dp
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.PlayArrow,
                                 contentDescription = "Воспроизвести",
-                                tint = DejaVuColors.PlaylistCurrentAccent,
+                                tint = DejaVuColors.PlaylistActiveText,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -298,7 +297,7 @@ fun DejaVuTrackItemRow(
                 Text(
                     text = durationText,
                     style = DejaVuTypography.LcdBadge.copy(fontSize = 11.sp),
-                    color = if (state.isActive) DejaVuColors.PlaylistCurrentAccent else DejaVuColors.LcdAmber,
+                    color = if (state.isActive) DejaVuColors.PlaylistActiveText else DejaVuColors.LcdAmber,
                     maxLines = 1
                 )
 
@@ -310,16 +309,17 @@ fun DejaVuTrackItemRow(
                     )
                 } else {
                     Box {
-                        WinampChassisButton(
-                            onClick = { menuExpanded = true },
-                            minHeight = 40.dp,
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(width = 38.dp, height = 40.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 44.dp)
+                                .clickable(role = Role.Button) { menuExpanded = true }
+                                .pointerHoverIcon(PointerIcon.Hand),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
                                 contentDescription = "Действия с треком",
-                                tint = DejaVuColors.TextPrimary,
+                                tint = if (state.isActive) DejaVuColors.PlaylistActiveText else DejaVuColors.LcdGreenMuted,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -574,7 +574,7 @@ fun DejaVuSearchTrackRow(
                                 fontSize = 13.5.sp,
                                 fontWeight = if (state.isActive) FontWeight.Bold else FontWeight.SemiBold
                             ),
-                            color = if (state.isActive) DejaVuColors.PlaylistCurrentAccent else DejaVuColors.PlaylistTrackGreen,
+                            color = if (state.isActive) DejaVuColors.PlaylistActiveText else DejaVuColors.PlaylistTrackGreen,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -587,7 +587,7 @@ fun DejaVuSearchTrackRow(
                             Text(
                                 text = formatWinampTime(track.durationMs),
                                 style = DejaVuTypography.LcdBadge,
-                                color = DejaVuColors.LcdAmber
+                                color = if (state.isActive) DejaVuColors.PlaylistActiveText else DejaVuColors.LcdAmber
                             )
                         }
                     }

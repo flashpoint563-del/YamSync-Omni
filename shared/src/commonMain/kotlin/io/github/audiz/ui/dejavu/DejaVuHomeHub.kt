@@ -79,43 +79,9 @@ fun DejaVuHomeHub(
             .background(DejaVuColors.ChassisDeep)
             .verticalScroll(scrollState)
             .padding(top = topPadding, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Заголовок-плашка главного экрана
-        WinampPanel(modifier = Modifier.fillMaxWidth(), bevelWidth = 1.5.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    WinampLedDot(
-                        active = viewModel.playerIsPlaying && !viewModel.playerIsPaused,
-                        size = 7.dp
-                    )
-                    Text(
-                        text = "WINAMP HOME // ГЛАВНАЯ",
-                        style = DejaVuTypography.TitleBar,
-                        color = DejaVuColors.TitleText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Text(
-                    text = if (viewModel.isWaveMode) "WAVE MODE" else "READY",
-                    style = DejaVuTypography.LcdBadge,
-                    color = if (viewModel.isWaveMode) DejaVuColors.LcdGreenBright else DejaVuColors.LcdAmber
-                )
-            }
-        }
-
-        // 2. Модуль «Моя Волна» + сетка быстрого доступа
+        // 1. Модуль «Моя Волна» + сетка быстрого доступа
         DejaVuWaveAndQuickSection(
             viewModel = viewModel,
             onOpenMediaLibrary = onOpenMediaLibrary,
@@ -221,19 +187,19 @@ private fun DejaVuWaveAndQuickSection(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DejaVuQuickActionTile(
-                        title = "МНЕ НРАВИТСЯ",
-                        subtitle = likesSubtitle,
-                        icon = Icons.Filled.Favorite,
-                        accentColor = DejaVuColors.LcdRed,
-                        onClick = { viewModel.loadLikesPlaylist() },
-                        modifier = Modifier.fillMaxWidth().weight(1f)
-                    )
-                    DejaVuQuickActionTile(
                         title = "СКАЧАННОЕ",
                         subtitle = "Офлайн-треки",
                         icon = Icons.Filled.Download,
                         accentColor = DejaVuColors.LcdGreenBright,
                         onClick = { viewModel.loadDownloadedTracksPlaylist() },
+                        modifier = Modifier.fillMaxWidth().weight(1f)
+                    )
+                    DejaVuQuickActionTile(
+                        title = "МНЕ НРАВИТСЯ",
+                        subtitle = likesSubtitle,
+                        icon = Icons.Filled.Favorite,
+                        accentColor = DejaVuColors.LcdRed,
+                        onClick = { viewModel.loadLikesPlaylist() },
                         modifier = Modifier.fillMaxWidth().weight(1f)
                     )
                 }
@@ -291,19 +257,19 @@ private fun DejaVuWaveAndQuickSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DejaVuQuickActionTile(
-                        title = "МНЕ НРАВИТСЯ",
-                        subtitle = likesSubtitle,
-                        icon = Icons.Filled.Favorite,
-                        accentColor = DejaVuColors.LcdRed,
-                        onClick = { viewModel.loadLikesPlaylist() },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DejaVuQuickActionTile(
                         title = "СКАЧАННОЕ",
                         subtitle = "Офлайн-треки",
                         icon = Icons.Filled.Download,
                         accentColor = DejaVuColors.LcdGreenBright,
                         onClick = { viewModel.loadDownloadedTracksPlaylist() },
+                        modifier = Modifier.weight(1f)
+                    )
+                    DejaVuQuickActionTile(
+                        title = "МНЕ НРАВИТСЯ",
+                        subtitle = likesSubtitle,
+                        icon = Icons.Filled.Favorite,
+                        accentColor = DejaVuColors.LcdRed,
+                        onClick = { viewModel.loadLikesPlaylist() },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -831,7 +797,7 @@ private fun DejaVuLocalLibrarySection(
     WinampPanel(modifier = modifier, bevelWidth = 1.5.dp) {
         Column(modifier = Modifier.fillMaxWidth()) {
             WinampTitleBar(
-                title = "WINAMP LIBRARY // ПАПКИ",
+                title = "LIBRARY // ПАПКИ",
                 trailingContent = {
                     Text(
                         text = "ВСЕ >",

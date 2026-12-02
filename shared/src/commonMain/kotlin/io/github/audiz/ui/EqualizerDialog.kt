@@ -464,15 +464,15 @@ fun EqualizerDialog(
                                 }
 
                                 GlassSlider(
-                                    value = latencyMs,
+                                    value = latencyMs.coerceIn(0f, 600f),
                                     onValueChange = {
                                         val snapped = (it / 10f).roundToInt() * 10f
                                         latencyMs = snapped
                                         latencyAuto = false
                                         AudioVisualizer.latencyCompensationMs = snapped.toLong()
                                     },
-                                    valueRange = 0f..350f,
-                                    steps = 34
+                                    valueRange = 0f..600f,
+                                    steps = 59
                                 )
 
                                 FlowRow(

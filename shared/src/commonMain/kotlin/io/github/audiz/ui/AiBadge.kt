@@ -11,7 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -33,18 +35,30 @@ fun AiContentBadge(
     description: String = "Контент создан с помощью ИИ (Slopless)",
     onPlayerSurface: Boolean = false,
     compact: Boolean = false,
+    active: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+        val boxBg = if (active) Color(0xFF1F0709) else DejaVuColors.LcdBackground
+        val boxHighlight = if (active) Color(0xFF6B2429) else DejaVuColors.BevelSoftLight
+        val textColor = if (active) DejaVuColors.LcdRed else Color(0xFF3E2226)
+        val textShadow = if (active) {
+            Shadow(
+                color = DejaVuColors.LcdRed.copy(alpha = 0.62f),
+                offset = Offset.Zero,
+                blurRadius = 8f
+            )
+        } else null
+
         Box(
             modifier = modifier
-                .semantics { contentDescription = description }
+                .semantics { contentDescription = if (active) description else "ИИ-контент не обнаружен" }
                 .clip(DejaVuShapes.LcdShape)
                 .winampInsetLcd(
                     bevelWidth = 1.dp,
-                    backgroundColor = Color(0xFF190608),
+                    backgroundColor = boxBg,
                     topLeftShadow = DejaVuColors.BevelDeepShadow,
-                    bottomRightHighlight = Color(0xFF562126),
+                    bottomRightHighlight = boxHighlight,
                     showDotGrid = false
                 )
                 .padding(
@@ -58,9 +72,10 @@ fun AiContentBadge(
                 style = DejaVuTypography.LcdBadge.copy(
                     fontSize = if (compact) 9.5.sp else 10.5.sp,
                     lineHeight = if (compact) 11.sp else 12.sp,
-                    letterSpacing = 0.5.sp
+                    letterSpacing = 0.5.sp,
+                    shadow = textShadow
                 ),
-                color = DejaVuColors.LcdRed,
+                color = textColor,
                 maxLines = 1,
                 softWrap = false
             )
