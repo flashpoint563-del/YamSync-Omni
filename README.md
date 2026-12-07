@@ -42,12 +42,6 @@
 - **🎛️ [ViPER Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/BassExciterDsp.h) & [Dynamic Bass](https://github.com/alienware377/RootlessViPER4Android/blob/viper-extras/vst/src/DynamicBassDsp.h):** психоакустическая обработка низких частот (Bass Exciter) и динамический бас на чистом Kotlin Multiplatform, лимитер и софт-клиппер.
 - **🚀 Media3 ExoPlayer на Android:** полный переход с `MediaPlayer` на ExoPlayer с нативной поддержкой DSP через `YamAudioProcessor` и плавным кроссфейдом.
 
-#### 🛠️ Исправления
-- Исправлено отображение списков треков в плейлистах («Мне нравится», локальные папки) и популярных треках исполнителей (`SnapshotStateList`), а также стабильность переключения треков в «Моей Волне».
-- Исправлены подключение Android Auto (`binder=null` при проверке системной внутренней связки Media3) и лавинообразные перезагрузки списка треков при фоновой проверке AI-меток.
-- Исправлены вшивание обложек при потоковом сохранении (`LocalStreamProxy` / `FLAC-in-MP4`), обновление фактического битрейта и загрузка обложек CDN Яндекс Музыки.
-- Устранены ошибки навигации, очереди и восстановления сессии.
-
 Полный список изменений и историю всех версий смотрите в документе **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
@@ -130,13 +124,6 @@
 | 🤖 **Android** | `.apk` | Смартфоны, планшеты и Android Auto (Android 8.0+) | [Скачать APK](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
 | 🪟 **Windows** | `.msi` / `.exe` | Windows 10 / 11 (x64) | [Скачать для Windows](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
 | 🐧 **Linux** | `.deb` / `.rpm` | Ubuntu, Debian, Fedora, Arch и др. | [Скачать для Linux](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
-| 🍏 **macOS** | `.dmg` | macOS 12+ (Apple Silicon и Intel) | [Скачать DMG](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
-| 📱 **iOS** | `.ipa` | iPhone & iPad (iOS 15+) | [Скачать IPA](https://github.com/flashpoint563-del/YamSync-Omni/releases) |
-
-> [!NOTE]
-> **Установка на iOS (Sideloading):**  
-> Файл `.ipa` устанавливается без джейлбрейка через **AltStore**, **SideStore**, **Sideloadly**, **TrollStore** или **Scarlet**.
-
 ---
 
 ## ✨ Ключевые возможности
