@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -17,8 +18,18 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.audiz.ui.AppDesignStyle
+import io.github.audiz.ui.ConnectedShapes
+import io.github.audiz.ui.LiquidGlassTokens
+import io.github.audiz.ui.ListRowFold
+import io.github.audiz.ui.ListRowResizing
+import io.github.audiz.ui.LocalAppDesignStyle
+import io.github.audiz.ui.LocalListRowResizing
+import io.github.audiz.ui.TrackHeaderBackdrop
+import io.github.audiz.ui.animatedListItem
 import io.github.audiz.SearchViewModel
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.PlaylistInfo
@@ -32,10 +43,11 @@ internal fun YandexUserPlaylistsTab(
     viewModel: SearchViewModel,
     onOpenPlaylist: (PlaylistInfo) -> Unit,
     onRenameClick: (PlaylistInfo) -> Unit = {},
-    onDismiss: () -> Unit = {}
+    onDismiss: () -> Unit = {},
+    topPadding: Dp = 0.dp
 ) {
     if (viewModel.currentAccessToken.isBlank()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize().padding(top = topPadding), contentAlignment = Alignment.Center) {
             Text(
                 text = "🔑 Для доступа к плейлистам из Яндекс Музыки авторизуйтесь в Настройках ⚙️",
                 style = MaterialTheme.typography.bodyMedium,
@@ -46,14 +58,14 @@ internal fun YandexUserPlaylistsTab(
     }
 
     if (viewModel.isUserPlaylistsLoading && viewModel.userPlaylists.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize().padding(top = topPadding), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(strokeWidth = 3.dp)
         }
         return
     }
 
     if (viewModel.userPlaylists.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize().padding(top = topPadding), contentAlignment = Alignment.Center) {
             Text(
                 text = "В вашем аккаунте Яндекс Музыки пока нет созданных плейлистов.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -66,10 +78,17 @@ internal fun YandexUserPlaylistsTab(
     var expandedPlaylistKind by rememberSaveable { mutableStateOf<Long?>(null) }
     val yandexPlaylistTracksCache = remember { mutableStateMapOf<Long, List<YandexPlaylistTrackItem>>() }
     val isDeletingTrackMap = remember { mutableStateMapOf<String, Boolean>() }
+    val listState = rememberLazyListState()
+    val listResizing = remember { ListRowResizing() }
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
 
+    TrackHeaderBackdrop(listState)
+    CompositionLocalProvider(LocalListRowResizing provides listResizing) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(top = topPadding, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 8.dp else LiquidGlassTokens.SegmentGap)
     ) {
         itemsIndexed(viewModel.userPlaylists, key = { index, playlist -> "yandex_pl_${playlist.kind ?: playlist.uid}_$index" }) { index, playlist ->
             val kind = playlist.kind
@@ -88,7 +107,12 @@ internal fun YandexUserPlaylistsTab(
                 }
             }
 
-            PlaylistCardSurface(modifier = Modifier.fillMaxWidth()) {
+            PlaylistCardSurface(
+                shape = if (isDejaVu) RoundedCornerShape(0.dp) else ConnectedShapes.Card.inColumn(index, viewModel.userPlaylists.size),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+            ) {
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -257,7 +281,8 @@ internal fun YandexUserPlaylistsTab(
                     }
 
                     // 📜 Разворачивающийся список треков облачного плейлиста
-                    if (isExpanded) {
+                    ListRowFold(visible = isExpanded) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                         io.github.audiz.ui.GlassDivider(modifier = Modifier.padding(horizontal = 14.dp))
                         Spacer(modifier = Modifier.height(6.dp))
 
@@ -379,9 +404,11 @@ internal fun YandexUserPlaylistsTab(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
         }
+    }
     }
 }

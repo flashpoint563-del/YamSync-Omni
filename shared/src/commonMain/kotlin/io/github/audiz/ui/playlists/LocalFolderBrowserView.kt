@@ -24,11 +24,16 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.audiz.DispatcherIO
 import io.github.audiz.SearchViewModel
 import io.github.audiz.models.CustomMediaSource
 import io.github.audiz.models.FolderListing
+import io.github.audiz.ui.ConnectedShapes
+import io.github.audiz.ui.LiquidGlassTokens
+import io.github.audiz.ui.TrackHeaderBackdrop
+import io.github.audiz.ui.animatedListItem
 import kotlinx.coroutines.withContext
 
 /**
@@ -43,7 +48,8 @@ internal fun LocalFolderBrowserView(
     onParentPathChanged: (String?) -> Unit = {},
     scrollPositions: MutableMap<String, Pair<Int, Int>> = remember { mutableStateMapOf() },
     @Suppress("UNUSED_PARAMETER") onBack: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    topPadding: Dp = 0.dp
 ) {
     var folderListing by remember { mutableStateOf<FolderListing?>(null) }
     var isFolderLoading by remember { mutableStateOf(true) }
@@ -65,7 +71,7 @@ internal fun LocalFolderBrowserView(
     val glassSubColor = Color.White.copy(alpha = 0.07f)
     val glassBorder = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f))
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
         // Навигационная плашка / Хлебные крошки
         Surface(
             shape = RoundedCornerShape(10.dp),
@@ -262,10 +268,12 @@ internal fun LocalFolderBrowserView(
                     scrollPositions[currentPath] = pos
                 }
             }
+            TrackHeaderBackdrop(listState)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                contentPadding = PaddingValues(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)
             ) {
                 // Секция 1: Подпапки (если есть)
                 if (listing.subfolders.isNotEmpty()) {
@@ -275,17 +283,18 @@ internal fun LocalFolderBrowserView(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                         )
                     }
 
                     itemsIndexed(listing.subfolders, key = { index, sub -> "sub_${sub.path}_$index" }) { index, sub ->
                         Card(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = ConnectedShapes.Card.inColumn(index, listing.subfolders.size),
                             colors = CardDefaults.cardColors(containerColor = glassSubColor),
                             border = glassBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
                                 .clickable { onCurrentPathChange(sub.path) }
                                 .pointerHoverIcon(PointerIcon.Hand)
                         ) {
@@ -373,11 +382,12 @@ internal fun LocalFolderBrowserView(
 
                     itemsIndexed(listing.tracks, key = { index, track -> "trk_${track.id}_$index" }) { index, track ->
                         Card(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = ConnectedShapes.Card.inColumn(index, listing.tracks.size),
                             colors = CardDefaults.cardColors(containerColor = glassSubColor),
                             border = glassBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
                                 .clickable {
                                     val folderName = currentPath.substringAfterLast('/').substringAfterLast('\\').ifBlank { source.name }
                                     viewModel.playSingleLocalTrack(

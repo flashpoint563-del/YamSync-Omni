@@ -95,115 +95,127 @@ fun SleepTimerDialog(
                     onClick = {}
                 )
 
+            val scrollState = rememberScrollState()
+            val headerBackdrop = remember { HeaderBackdropState() }
             AppDialogSurface(
                 modifier = dialogModifier,
                 isDarkTheme = isDarkTheme
             ) {
-                Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        GlassDialogHeader(
-                            title = "Таймер сна",
-                            subtitle = "1 мин — 3 часа (шаг 1 мин)",
-                            icon = Icons.Filled.Bedtime,
-                            onDismiss = onDismiss
-                        )
-
-                        // Активный статус таймера (если уже запущен)
-                        if (state.isActive) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            GlassSectionCard(
-                                cornerRadius = 16.dp,
-                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                CompositionLocalProvider(LocalHeaderBackdrop provides headerBackdrop) {
+                    FloatingBarsLayout(
+                        modifier = Modifier.fillMaxWidth(),
+                        wrapContentHeight = true,
+                        topBar = {
+                            GlassFloatingDialogHeader(
+                                title = "Таймер сна",
+                                subtitle = "1 мин — 3 часа (шаг 1 мин)",
+                                icon = Icons.Filled.Bedtime,
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp),
+                                onDismiss = onDismiss
+                            )
+                        }
+                    ) { topHeight, _ ->
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            TrackHeaderBackdrop(scrollState)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(scrollState)
+                                    .padding(start = 20.dp, end = 20.dp, top = topHeight + 6.dp, bottom = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                        Text(
-                                            text = if (state.waitingForTrackEnd) {
-                                                "Ожидание конца трека"
-                                            } else {
-                                                "Осталось ${SleepTimerMath.formatCountdown(state.remainingSeconds)}"
-                                            },
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                        if (state.finishAtEndOfTrack && !state.waitingForTrackEnd) {
-                                            Text(
-                                                text = "Затем доиграет текущий трек",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White.copy(alpha = 0.72f)
-                                            )
+                                // Активный статус таймера (если уже запущен)
+                                if (state.isActive) {
+                                    GlassSectionCard(
+                                        cornerRadius = 16.dp,
+                                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = if (state.waitingForTrackEnd) {
+                                                        "Ожидание конца трека"
+                                                    } else {
+                                                        "Осталось ${SleepTimerMath.formatCountdown(state.remainingSeconds)}"
+                                                    },
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                                if (state.finishAtEndOfTrack && !state.waitingForTrackEnd) {
+                                                    Text(
+                                                        text = "Затем доиграет текущий трек",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color.White.copy(alpha = 0.72f)
+                                                    )
+                                                }
+                                            }
+                                            GlassTextAction(
+                                                onClick = {
+                                                    onCancelTimer()
+                                                    onDismiss()
+                                                },
+                                                contentColor = MaterialTheme.colorScheme.error
+                                            ) {
+                                                Text("Отключить")
+                                            }
                                         }
                                     }
-                                    GlassTextAction(
-                                        onClick = {
-                                            onCancelTimer()
-                                            onDismiss()
-                                        },
-                                        contentColor = MaterialTheme.colorScheme.error
-                                    ) {
-                                        Text("Отключить")
-                                    }
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
+
+                                // 🌀 Спиральный круговой слайдер (1..180 мин, каждый час добавляет внешний виток)
+                                SpiralSleepTimerPicker(
+                                    minutes = selectedMinutes,
+                                    onMinutesChange = { selectedMinutes = it },
+                                    modifier = Modifier
+                                        .size(252.dp)
+                                )
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                // Переключатель «До конца трека»
+                                GlassSectionCard(
+                                    cornerRadius = 16.dp,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    GlassToggleRow(
+                                        title = "До конца трека",
+                                        subtitle = "Не обрывать песню на середине",
+                                        checked = finishAtEndOfTrack,
+                                        onCheckedChange = { finishAtEndOfTrack = it }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                // Кнопка «Запустить»
+                                GlassPrimaryButton(
+                                    onClick = {
+                                        onStartTimer(selectedMinutes, finishAtEndOfTrack)
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                ) {
+                                    Text(
+                                        text = if (state.isActive) "Обновить таймер" else "Запустить",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // 🌀 Спиральный круговой слайдер (1..180 мин, каждый час добавляет внешний виток)
-                        SpiralSleepTimerPicker(
-                            minutes = selectedMinutes,
-                            onMinutesChange = { selectedMinutes = it },
-                            modifier = Modifier
-                                .size(252.dp)
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Переключатель «До конца трека»
-                        GlassSectionCard(
-                            cornerRadius = 16.dp,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            GlassToggleRow(
-                                title = "До конца трека",
-                                subtitle = "Не обрывать песню на середине",
-                                checked = finishAtEndOfTrack,
-                                onCheckedChange = { finishAtEndOfTrack = it }
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Кнопка «Запустить»
-                        GlassPrimaryButton(
-                            onClick = {
-                                onStartTimer(selectedMinutes, finishAtEndOfTrack)
-                                onDismiss()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Text(
-                                text = if (state.isActive) "Обновить таймер" else "Запустить",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
                     }
                 }
+            }
             }
         }
     }

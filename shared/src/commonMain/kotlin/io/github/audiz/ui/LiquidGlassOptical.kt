@@ -1,5 +1,8 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -9,10 +12,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -293,6 +299,7 @@ fun AppDialogSurface(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = LiquidGlassTokens.DialogCornerRadius,
     isDarkTheme: Boolean = isAppThemeDark(),
+    animateEntrance: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
@@ -305,13 +312,37 @@ fun AppDialogSurface(
             )
         }
     } else {
+        val entranceProgress = remember {
+            Animatable(if (animateEntrance) 0f else 1f)
+        }
+        LaunchedEffect(animateEntrance) {
+            if (animateEntrance) {
+                entranceProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween<Float>(
+                        durationMillis = LiquidGlassTokens.ANIMATION_DURATION_MS,
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            } else {
+                entranceProgress.snapTo(1f)
+            }
+        }
         LiquidGlassDarkThemeOverlay {
             Box(
-                modifier = modifier.liquidGlassOpticalSurface(
-                    cornerRadius = cornerRadius,
-                    variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
-                    isDarkTheme = isDarkTheme
-                ),
+                modifier = modifier
+                    .graphicsLayer {
+                        val p = entranceProgress.value
+                        val s = LiquidGlassTokens.DIALOG_SCALE + (1f - LiquidGlassTokens.DIALOG_SCALE) * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = p
+                    }
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = cornerRadius,
+                        variant = LiquidGlassVariant.DARK_LIQUID_GLASS,
+                        isDarkTheme = isDarkTheme
+                    ),
                 content = content
             )
         }
@@ -495,12 +526,29 @@ fun AppAlertDialog(
             return@Dialog
         }
 
+        val entranceProgress = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            entranceProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween<Float>(
+                    durationMillis = LiquidGlassTokens.ANIMATION_DURATION_MS,
+                    easing = FastOutSlowInEasing
+                )
+            )
+        }
         LiquidGlassDarkThemeOverlay {
             Box(
                 modifier = modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
                     .widthIn(min = 280.dp, max = 440.dp)
+                    .graphicsLayer {
+                        val p = entranceProgress.value
+                        val s = LiquidGlassTokens.DIALOG_SCALE + (1f - LiquidGlassTokens.DIALOG_SCALE) * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = p
+                    }
                     .liquidGlassOpticalSurface(
                         cornerRadius = LiquidGlassTokens.DialogCornerRadius,
                         variant = LiquidGlassVariant.DARK_LIQUID_GLASS,

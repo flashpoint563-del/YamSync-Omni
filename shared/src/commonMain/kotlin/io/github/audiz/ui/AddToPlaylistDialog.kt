@@ -1,9 +1,11 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -33,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -132,7 +137,7 @@ fun AddToPlaylistDialog(
             val horizontalPadding = if (isCompact) 10.dp else 12.dp
 
             val sheetModifier = Modifier
-                .widthIn(max = 640.dp)
+                .widthIn(max = LiquidGlassTokens.DialogMaxWidth)
                 .fillMaxWidth()
                 .heightIn(max = 720.dp)
                 .fillMaxHeight()
@@ -144,84 +149,116 @@ fun AddToPlaylistDialog(
                 )
 
             val sheetBody: @Composable () -> Unit = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = horizontalPadding, vertical = 8.dp)
+                val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+                val headerBackdrop = remember { HeaderBackdropState() }
+                val listResizing = remember { ListRowResizing() }
+                val fileTabScrollState = rememberScrollState()
+                val headerDragModifier = Modifier.pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onVerticalDrag = { change, dragAmount ->
+                            if (dragAmount > 0 || dragOffsetY > 0) {
+                                dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                                change.consume()
+                            }
+                        },
+                        onDragEnd = {
+                            if (dragOffsetY > 80f) {
+                                onDismiss()
+                            } else {
+                                coroutineScope.launch {
+                                    animatedOffsetY.snapTo(dragOffsetY)
+                                    dragOffsetY = 0f
+                                    animatedOffsetY.animateTo(0f, tween(150, easing = FastOutSlowInEasing))
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            dragOffsetY = 0f
+                        }
+                    )
+                }
+
+                CompositionLocalProvider(
+                    LocalHeaderBackdrop provides headerBackdrop,
+                    LocalListRowResizing provides listResizing
                 ) {
-                    // 🔝 Шапка с Drag Handle, кнопкой закрытия и жестом свайпа вниз
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(Unit) {
-                                detectVerticalDragGestures(
-                                    onVerticalDrag = { change, dragAmount ->
-                                        if (dragAmount > 0 || dragOffsetY > 0) {
-                                            dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                                            change.consume()
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        if (dragOffsetY > 80f) {
-                                            onDismiss()
-                                        } else {
-                                            coroutineScope.launch {
-                                                animatedOffsetY.snapTo(dragOffsetY)
-                                                dragOffsetY = 0f
-                                                animatedOffsetY.animateTo(0f, tween(150, easing = FastOutSlowInEasing))
-                                            }
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        dragOffsetY = 0f
+                    FloatingBarsLayout(
+                        modifier = Modifier.fillMaxSize(),
+                        topBar = {
+                            GlassFloatingDialogHeader(
+                                title = "Добавить в плейлист",
+                                subtitle = "${track.artists.joinToString { it.name }} — ${track.title}",
+                                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                showDragHandle = true,
+                                contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
+                                modifier = headerDragModifier,
+                                onDismiss = onDismiss
+                            ) {
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                if (isDejaVu) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        maxItemsInEachRow = 2
+                                    ) {
+                                        QueueActionRow(
+                                            title = "Следующим",
+                                            icon = Icons.Filled.SkipNext,
+                                            highlighted = true,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { viewModel.addToUpNext(track, first = true); onDismiss() }
+                                        )
+                                        QueueActionRow(
+                                            title = "В очередь",
+                                            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { viewModel.addToUpNext(track); onDismiss() }
+                                        )
+                                    }
+                                } else {
+                                    ButtonGroupRow(modifier = Modifier.fillMaxWidth()) {
+                                        val nextInteraction = remember { MutableInteractionSource() }
+                                        val queueInteraction = remember { MutableInteractionSource() }
+                                        QueueActionRow(
+                                            title = "Следующим",
+                                            icon = Icons.Filled.SkipNext,
+                                            highlighted = true,
+                                            shape = ConnectedShapes.Pill.inRow(0, 2),
+                                            interactionSource = nextInteraction,
+                                            modifier = Modifier.buttonGroupItem(nextInteraction),
+                                            onClick = { viewModel.addToUpNext(track, first = true); onDismiss() }
+                                        )
+                                        QueueActionRow(
+                                            title = "В очередь",
+                                            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                            shape = ConnectedShapes.Pill.inRow(1, 2),
+                                            interactionSource = queueInteraction,
+                                            modifier = Modifier.buttonGroupItem(queueInteraction),
+                                            onClick = { viewModel.addToUpNext(track); onDismiss() }
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // Переключатель вкладок: Локальные / Яндекс Музыка
+                                GlassSegmentedControl(
+                                    labels = tabs,
+                                    selectedIndex = selectedTab,
+                                    onSelect = { index ->
+                                        selectedTab = index
+                                        saveAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB, index.toString())
                                     }
                                 )
                             }
-                    ) {
-                        GlassDialogHeader(
-                            title = "Добавить в плейлист",
-                            subtitle = "${track.artists.joinToString { it.name }} — ${track.title}",
-                            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                            showDragHandle = true,
-                            onDismiss = onDismiss
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        maxItemsInEachRow = 2
-                    ) {
-                        QueueActionRow(
-                            title = "Следующим",
-                            icon = Icons.Filled.SkipNext,
-                            highlighted = true,
-                            modifier = Modifier.weight(1f),
-                            onClick = { viewModel.addToUpNext(track, first = true); onDismiss() }
-                        )
-                        QueueActionRow(
-                            title = "В очередь",
-                            icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                            modifier = Modifier.weight(1f),
-                            onClick = { viewModel.addToUpNext(track); onDismiss() }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                // Переключатель вкладок: Локальные / Яндекс Музыка
-                GlassSegmentedControl(
-                    labels = tabs,
-                    selectedIndex = selectedTab,
-                    onSelect = { index ->
-                        selectedTab = index
-                        saveAppConfig(AppConfigKeys.LAST_ADD_TO_PLAYLIST_TAB, index.toString())
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    ) { topHeight, _ ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = horizontalPadding, end = horizontalPadding, top = topHeight + 4.dp, bottom = 10.dp)
+                        ) {
 
                 if (selectedTab == 0) {
                     // ==================== 💾 ВКЛАДКА: ЛОКАЛЬНЫЕ ПЛЕЙЛИСТЫ ====================
@@ -281,29 +318,45 @@ fun AddToPlaylistDialog(
                     }
                 } else {
                     Box(Modifier.fillMaxWidth().weight(1f)) {
+                        TrackHeaderBackdrop(localListState)
                         LazyColumn(
                             state = localListState,
                             modifier = Modifier
                                 .fillMaxSize().padding(end = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 6.dp else LiquidGlassTokens.SegmentGap)
                         ) {
                             itemsIndexed(viewModel.localPlaylists, key = { index, playlist -> "local_${playlist.id}_$index" }) { index, playlist ->
                                 val isAlreadyIn = viewModel.isTrackInLocalPlaylist(playlist, track)
-
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isAlreadyIn) {
+                                val rowShape = animateCornersAsState(
+                                    if (isDejaVu) RoundedCornerShape(0.dp)
+                                    else ConnectedShapes.Card.inColumn(index, viewModel.localPlaylists.size)
+                                )
+                                val rowBg by animateColorAsState(
+                                    targetValue = if (isAlreadyIn) {
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                     } else {
-                                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.065f)
+                                        Color.White.copy(alpha = 0.065f)
                                     },
-                                    border = BorderStroke(
-                                        0.75.dp,
-                                        if (isAlreadyIn) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                                        else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.13f)
-                                    ),
+                                    animationSpec = FluidMotion.defaultTween(160),
+                                    label = "addLocalBg$index"
+                                )
+                                val rowBorder by animateColorAsState(
+                                    targetValue = if (isAlreadyIn) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.13f)
+                                    },
+                                    animationSpec = FluidMotion.defaultTween(160),
+                                    label = "addLocalBorder$index"
+                                )
+
+                                Surface(
+                                    shape = rowShape,
+                                    color = rowBg,
+                                    border = BorderStroke(0.75.dp, rowBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .animatedListItem(this, allowPlacement = !localListState.isScrollInProgress)
                                         .pointerHoverIcon(PointerIcon.Hand)
                                         .clickable {
                                             if (isAlreadyIn) {
@@ -347,7 +400,7 @@ fun AddToPlaylistDialog(
                                                 )
                                             }
                                         }
-                                        if (isAlreadyIn) {
+                                        AnimatedRowPill(visible = isAlreadyIn, gap = 6.dp) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -471,11 +524,12 @@ fun AddToPlaylistDialog(
                         }
                     } else {
                         Box(Modifier.fillMaxWidth().weight(1f)) {
+                            TrackHeaderBackdrop(yandexListState)
                             LazyColumn(
                                 state = yandexListState,
                                 modifier = Modifier
                                     .fillMaxSize().padding(end = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 6.dp else LiquidGlassTokens.SegmentGap)
                             ) {
                                 itemsIndexed(viewModel.userPlaylists, key = { index, playlist -> "ya_${playlist.kind ?: playlist.uid}_$index" }) { index, playlist ->
                                     val kind = playlist.kind
@@ -511,20 +565,36 @@ fun AddToPlaylistDialog(
                                         }
                                     }
 
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (isAlreadyIn) {
+                                    val rowShape = animateCornersAsState(
+                                        if (isDejaVu) RoundedCornerShape(0.dp)
+                                        else ConnectedShapes.Card.inColumn(index, viewModel.userPlaylists.size)
+                                    )
+                                    val rowBg by animateColorAsState(
+                                        targetValue = if (isAlreadyIn) {
                                             MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                         } else {
-                                            androidx.compose.ui.graphics.Color.White.copy(alpha = 0.065f)
+                                            Color.White.copy(alpha = 0.065f)
                                         },
-                                        border = BorderStroke(
-                                            0.75.dp,
-                                            if (isAlreadyIn) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                                            else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.13f)
-                                        ),
+                                        animationSpec = FluidMotion.defaultTween(160),
+                                        label = "addYaBg$index"
+                                    )
+                                    val rowBorder by animateColorAsState(
+                                        targetValue = if (isAlreadyIn) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.13f)
+                                        },
+                                        animationSpec = FluidMotion.defaultTween(160),
+                                        label = "addYaBorder$index"
+                                    )
+
+                                    Surface(
+                                        shape = rowShape,
+                                        color = rowBg,
+                                        border = BorderStroke(0.75.dp, rowBorder),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .animatedListItem(this, allowPlacement = !yandexListState.isScrollInProgress)
                                             .pointerHoverIcon(if (isActionInProgress) PointerIcon.Default else PointerIcon.Hand)
                                             .clickable(enabled = !isActionInProgress) {
                                                 isActionInProgress = true
@@ -580,7 +650,7 @@ fun AddToPlaylistDialog(
                                                 }
                                             }
 
-                                            if (isAlreadyIn) {
+                                            AnimatedRowPill(visible = isAlreadyIn, gap = 6.dp) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -639,11 +709,12 @@ fun AddToPlaylistDialog(
                     }
                 } else if (selectedTab == 2) {
                     // ==================== 📁 ВКЛАДКА: СОХРАНИТЬ КАК (СИСТЕМНЫЙ ДИАЛОГ) ====================
+                    TrackHeaderBackdrop(fileTabScrollState)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(fileTabScrollState)
                             .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -733,14 +804,16 @@ fun AddToPlaylistDialog(
                 }
             }
         }
+            }
+            }
             AppDialogSurface(
                 modifier = sheetModifier,
                 isDarkTheme = isDarkTheme
             ) {
                 sheetBody()
             }
-}
-}
+        }
+    }
 }
 
 @Composable
@@ -748,6 +821,8 @@ private fun QueueActionRow(
     title: String,
     icon: ImageVector,
     highlighted: Boolean = false,
+    shape: CornerBasedShape = RoundedCornerShape(14.dp),
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -761,7 +836,12 @@ private fun QueueActionRow(
                     lightColor = if (highlighted) DejaVuColors.LcdCyan.copy(alpha = 0.6f) else DejaVuColors.BevelLight,
                     darkColor = DejaVuColors.BevelDark
                 )
-                .clickable(role = Role.Button, onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick
+                )
                 .pointerHoverIcon(PointerIcon.Hand)
                 .heightIn(min = 42.dp)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -792,7 +872,7 @@ private fun QueueActionRow(
     }
 
     val accent = MaterialTheme.colorScheme.primary
-    val rowShape = RoundedCornerShape(14.dp)
+    val rowShape = animateCornersAsState(shape)
     val background = if (highlighted) {
         Modifier.background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.06f))))
     } else Modifier
@@ -800,14 +880,19 @@ private fun QueueActionRow(
     Row(
         modifier = modifier
             .clip(rowShape)
-            .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.065f))
+            .background(Color.White.copy(alpha = 0.065f))
             .then(background)
             .border(
                 0.75.dp,
-                if (highlighted) accent.copy(alpha = 0.40f) else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f),
+                if (highlighted) accent.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.14f),
                 rowShape
             )
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick
+            )
             .pointerHoverIcon(PointerIcon.Hand)
             .heightIn(min = 42.dp)
             .padding(horizontal = 10.dp, vertical = 8.dp),

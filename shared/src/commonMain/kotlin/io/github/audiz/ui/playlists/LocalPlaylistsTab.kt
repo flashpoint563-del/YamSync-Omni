@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -18,8 +19,18 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.audiz.ui.AppDesignStyle
+import io.github.audiz.ui.ConnectedShapes
+import io.github.audiz.ui.LiquidGlassTokens
+import io.github.audiz.ui.ListRowFold
+import io.github.audiz.ui.ListRowResizing
+import io.github.audiz.ui.LocalAppDesignStyle
+import io.github.audiz.ui.LocalListRowResizing
+import io.github.audiz.ui.TrackHeaderBackdrop
+import io.github.audiz.ui.animatedListItem
 import io.github.audiz.AppConfigKeys
 import io.github.audiz.DispatcherIO
 import io.github.audiz.SearchViewModel
@@ -45,15 +56,23 @@ internal fun LocalPlaylistsTab(
     onDeleteClick: (LocalPlaylist) -> Unit,
     onOpenPlaylist: (LocalPlaylist) -> Unit,
     onOpenSync: (() -> Unit)? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    topPadding: Dp = 0.dp
 ) {
     var expandedPlaylistId by remember {
         mutableStateOf(loadAppConfig(AppConfigKeys.EXPANDED_PLAYLIST_ID)?.takeIf { it.isNotBlank() })
     }
+    val listState = rememberLazyListState()
+    val listResizing = remember { ListRowResizing() }
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
 
+    TrackHeaderBackdrop(listState)
+    CompositionLocalProvider(LocalListRowResizing provides listResizing) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(top = topPadding, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 8.dp else LiquidGlassTokens.SegmentGap)
     ) {
         // ==========================================
         // 📁 СЕКЦИЯ 1: Папки и файлы устройства
@@ -265,7 +284,12 @@ internal fun LocalPlaylistsTab(
                 val isNoneAvailable = availableCount == 0 && playlist.trackCount > 0
                 val isExpanded = expandedPlaylistId == playlist.id
 
-                PlaylistCardSurface(modifier = Modifier.fillMaxWidth()) {
+                PlaylistCardSurface(
+                    shape = if (isDejaVu) RoundedCornerShape(0.dp) else ConnectedShapes.Card.inColumn(index, viewModel.localPlaylists.size),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                ) {
                     Column(
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -355,7 +379,8 @@ internal fun LocalPlaylistsTab(
                         }
 
                         // 📜 Разворачивающийся список треков с возможностью удаления
-                        if (expandedPlaylistId == playlist.id) {
+                        ListRowFold(visible = expandedPlaylistId == playlist.id) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                             io.github.audiz.ui.GlassDivider(
                                 modifier = Modifier.padding(horizontal = 14.dp)
                             )
@@ -470,10 +495,12 @@ internal fun LocalPlaylistsTab(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
             }
         }
+    }
     }
 }

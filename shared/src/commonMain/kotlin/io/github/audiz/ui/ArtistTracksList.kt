@@ -9,11 +9,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -378,238 +375,255 @@ fun ArtistTracksList(
 
     val renderListContent: @Composable (PaddingValues) -> Unit = { listContentPadding ->
         val fabHazeState = remember { HazeState() }
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (!isDejaVu && onShufflePlayClick != null) Modifier.hazeSource(state = fabHazeState) else Modifier),
-                contentPadding = listContentPadding,
-                verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 0.dp else 8.dp)
-            ) {
-                if (showAlbumContextCard) {
-                    item(key = "album_context_header") {
-                        AlbumContextHeaderCard(
-                            albumDetails = albumDetails,
-                            contextArtists = resolvedContextArtists,
-                            tracks = tracks,
-                            totalTracksCount = totalTracksCount,
-                            isTrackDownloaded = isTrackDownloaded,
-                            trackOriginResolver = trackOriginResolver,
-                            playlistDownloadProgress = playlistDownloadProgress,
-                            onPlayAlbum = {
-                                val first = tracks.firstOrNull()
-                                if (first != null) {
-                                    onPlayTrack(first.id, first.title, first.artists.joinToString { it.name })
-                                }
-                            },
-                            onDownloadAlbum = onDownloadAlbum,
-                            onCancelDownload = onCancelPlaylistDownload,
-                            onArtistPillClick = onArtistPillClick,
-                            containerColor = cardContainerColor,
-                            borderColor = cardBorderColor,
-                            primaryTextColor = primaryTextColor,
-                            secondaryTextColor = secondaryTextColor,
-                            isDarkTheme = isDarkTheme,
-                            isDejaVu = isDejaVu
+        val listResizing = remember { ListRowResizing() }
+        CompositionLocalProvider(LocalListRowResizing provides listResizing) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .then(
+                            if (!isDejaVu) {
+                                Modifier
+                                    .contentColumn(LiquidGlassTokens.WideContentMaxWidth)
+                                    .align(Alignment.TopCenter)
+                            } else {
+                                Modifier.fillMaxWidth()
+                            }
                         )
-                    }
-                }
-
-                if (showLikesBanner) {
-                    item(key = "likes_download_banner") {
-                        LikesDownloadBannerCard(
-                            tracksCount = maxOf(totalTracksCount, tracks.size),
-                            playlistDownloadProgress = playlistDownloadProgress,
-                            onDownloadLikes = onDownloadLikes,
-                            onCancelDownload = onCancelPlaylistDownload,
-                            containerColor = cardContainerColor,
-                            borderColor = cardBorderColor,
-                            primaryTextColor = primaryTextColor,
-                            secondaryTextColor = secondaryTextColor
-                        )
-                    }
-                }
-
-                itemsIndexed(
-                    items = displayRows,
-                    key = { _, row ->
-                        when (row) {
-                            is AlbumDisplayRow.DiscHeader -> "disc_${row.discNumber}"
-                            is AlbumDisplayRow.TrackRow -> row.lazyKey
+                        .then(if (!isDejaVu && onShufflePlayClick != null) Modifier.hazeSource(state = fabHazeState) else Modifier),
+                    contentPadding = listContentPadding,
+                    verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 0.dp else 8.dp)
+                ) {
+                    if (showAlbumContextCard) {
+                        item(key = "album_context_header") {
+                            AlbumContextHeaderCard(
+                                albumDetails = albumDetails,
+                                contextArtists = resolvedContextArtists,
+                                tracks = tracks,
+                                totalTracksCount = totalTracksCount,
+                                isTrackDownloaded = isTrackDownloaded,
+                                trackOriginResolver = trackOriginResolver,
+                                playlistDownloadProgress = playlistDownloadProgress,
+                                onPlayAlbum = {
+                                    val first = tracks.firstOrNull()
+                                    if (first != null) {
+                                        onPlayTrack(first.id, first.title, first.artists.joinToString { it.name })
+                                    }
+                                },
+                                onDownloadAlbum = onDownloadAlbum,
+                                onCancelDownload = onCancelPlaylistDownload,
+                                onArtistPillClick = onArtistPillClick,
+                                containerColor = cardContainerColor,
+                                borderColor = cardBorderColor,
+                                primaryTextColor = primaryTextColor,
+                                secondaryTextColor = secondaryTextColor,
+                                isDarkTheme = isDarkTheme,
+                                isDejaVu = isDejaVu,
+                                modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                            )
                         }
                     }
-                ) { _, row ->
-                    when (row) {
-                        is AlbumDisplayRow.DiscHeader -> {
-                            if (isDejaVu) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .winampOutsetBevel(
-                                            bevelWidth = 1.dp,
-                                            surfaceColor = DejaVuColors.ChassisElevated
+
+                    if (showLikesBanner) {
+                        item(key = "likes_download_banner") {
+                            LikesDownloadBannerCard(
+                                tracksCount = maxOf(totalTracksCount, tracks.size),
+                                playlistDownloadProgress = playlistDownloadProgress,
+                                onDownloadLikes = onDownloadLikes,
+                                onCancelDownload = onCancelPlaylistDownload,
+                                containerColor = cardContainerColor,
+                                borderColor = cardBorderColor,
+                                primaryTextColor = primaryTextColor,
+                                secondaryTextColor = secondaryTextColor,
+                                modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                            )
+                        }
+                    }
+
+                    itemsIndexed(
+                        items = displayRows,
+                        key = { _, row ->
+                            when (row) {
+                                is AlbumDisplayRow.DiscHeader -> "disc_${row.discNumber}"
+                                is AlbumDisplayRow.TrackRow -> row.lazyKey
+                            }
+                        }
+                    ) { _, row ->
+                        when (row) {
+                            is AlbumDisplayRow.DiscHeader -> {
+                                if (isDejaVu) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .winampOutsetBevel(
+                                                bevelWidth = 1.dp,
+                                                surfaceColor = DejaVuColors.ChassisElevated
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = "DISC ${row.discNumber}",
+                                            style = DejaVuTypography.TitleBar,
+                                            color = DejaVuColors.LcdAmber
                                         )
-                                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                                ) {
+                                    }
+                                } else {
                                     Text(
-                                        text = "DISC ${row.discNumber}",
-                                        style = DejaVuTypography.TitleBar,
-                                        color = DejaVuColors.LcdAmber
+                                        text = "Диск ${row.discNumber}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = secondaryTextColor,
+                                        modifier = Modifier
+                                            .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
                                     )
                                 }
-                            } else {
-                                Text(
-                                    text = "Диск ${row.discNumber}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = secondaryTextColor,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                            }
+
+                            is AlbumDisplayRow.TrackRow -> {
+                                val track = row.track
+                                val artistsString = remember(track.id, track.artists) {
+                                    track.artists.joinToString { it.name }
+                                }
+                                val isCurrentTrackDownloading = isTrackDownloading && downloadingTrackId == track.id
+                                val isCurrentTrackActive = playingTrackId != null &&
+                                    matchesTrackTarget(track, playingTrackId) &&
+                                    (isPlaying || isPaused)
+                                val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
+                                val origin = trackOriginResolver(track)
+                                val isDownloaded = origin == TrackOrigin.YANDEX_DOWNLOADED ||
+                                    (origin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
+                                val isInPlaylist = isTrackInPlaylist?.invoke(track) ?: false
+                                val isExplicitlyHighlighted = highlightedTrackId != null &&
+                                    matchesTrackTarget(track, highlightedTrackId, highlightedTrackTitle)
+                                val isRowHighlighted = isExplicitlyHighlighted ||
+                                    (albumDetails != null && isCurrentTrackActive)
+
+                                TrackItemCard(
+                                    track = track,
+                                    state = TrackItemState(
+                                        isDownloading = isCurrentTrackDownloading,
+                                        isActive = isCurrentTrackActive,
+                                        isPlaying = isCurrentTrackPlaying,
+                                        isDownloaded = isDownloaded,
+                                        trackOrigin = origin,
+                                        isInPlaylist = isInPlaylist,
+                                        playbackPositionMs = if (isCurrentTrackActive) playbackPositionMs else 0L,
+                                        playbackDurationMs = if (isCurrentTrackActive) playbackDurationMs else 0L,
+                                        isHighlighted = isRowHighlighted,
+                                        trackNumber = row.trackNumber,
+                                        designStyle = designStyle
+                                    ),
+                                    actions = TrackItemActions(
+                                        onPlay = { onPlayTrack(track.id, track.title, artistsString) },
+                                        onTogglePlayPause = onTogglePlayPause,
+                                        onSeek = onSeek,
+                                        onDownload = { onDownloadTrack(track.id, track.title, artistsString) },
+                                        onDelete = if (onDeleteTrack != null) {
+                                            { onDeleteTrack(track.realId ?: track.id, track.title, artistsString) }
+                                        } else null,
+                                        onAddToPlaylist = if (onAddToPlaylist != null) {
+                                            { onAddToPlaylist(track) }
+                                        } else null,
+                                        onRemoveFromPlaylist = if (onRemoveFromPlaylist != null) {
+                                            { onRemoveFromPlaylist(track) }
+                                        } else null,
+                                        onPlayNext = if (onPlayNext != null) {
+                                            { onPlayNext(track) }
+                                        } else null,
+                                        onAddToQueue = if (onAddToQueue != null) {
+                                            { onAddToQueue(track) }
+                                        } else null,
+                                        onOpenArtist = if (onOpenTrackArtist != null) {
+                                            { onOpenTrackArtist(track) }
+                                        } else null,
+                                        onOpenAlbum = if (onOpenTrackAlbum != null) {
+                                            { onOpenTrackAlbum(track) }
+                                        } else null
+                                    ),
+                                    modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress),
+                                    showAlbum = albumDetails == null
                                 )
                             }
                         }
+                    }
 
-                        is AlbumDisplayRow.TrackRow -> {
-                            val track = row.track
-                            val artistsString = remember(track.id, track.artists) {
-                                track.artists.joinToString { it.name }
+                    if (canLoadMore) {
+                        item(key = "load_more_indicator") {
+                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = if (isDejaVu) DejaVuColors.LcdGreen else MaterialTheme.colorScheme.primary,
+                                    strokeWidth = if (isDejaVu) 2.dp else 3.dp
+                                )
                             }
-                            val isCurrentTrackDownloading = isTrackDownloading && downloadingTrackId == track.id
-                            val isCurrentTrackActive = playingTrackId != null &&
-                                matchesTrackTarget(track, playingTrackId) &&
-                                (isPlaying || isPaused)
-                            val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
-                            val origin = trackOriginResolver(track)
-                            val isDownloaded = origin == TrackOrigin.YANDEX_DOWNLOADED ||
-                                (origin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
-                            val isInPlaylist = isTrackInPlaylist?.invoke(track) ?: false
-                            val isExplicitlyHighlighted = highlightedTrackId != null &&
-                                matchesTrackTarget(track, highlightedTrackId, highlightedTrackTitle)
-                            val isRowHighlighted = isExplicitlyHighlighted ||
-                                (albumDetails != null && isCurrentTrackActive)
-
-                            TrackItemCard(
-                                track = track,
-                                state = TrackItemState(
-                                    isDownloading = isCurrentTrackDownloading,
-                                    isActive = isCurrentTrackActive,
-                                    isPlaying = isCurrentTrackPlaying,
-                                    isDownloaded = isDownloaded,
-                                    trackOrigin = origin,
-                                    isInPlaylist = isInPlaylist,
-                                    playbackPositionMs = if (isCurrentTrackActive) playbackPositionMs else 0L,
-                                    playbackDurationMs = if (isCurrentTrackActive) playbackDurationMs else 0L,
-                                    isHighlighted = isRowHighlighted,
-                                    trackNumber = row.trackNumber,
-                                    designStyle = designStyle
-                                ),
-                                actions = TrackItemActions(
-                                    onPlay = { onPlayTrack(track.id, track.title, artistsString) },
-                                    onTogglePlayPause = onTogglePlayPause,
-                                    onSeek = onSeek,
-                                    onDownload = { onDownloadTrack(track.id, track.title, artistsString) },
-                                    onDelete = if (onDeleteTrack != null) {
-                                        { onDeleteTrack(track.realId ?: track.id, track.title, artistsString) }
-                                    } else null,
-                                    onAddToPlaylist = if (onAddToPlaylist != null) {
-                                        { onAddToPlaylist(track) }
-                                    } else null,
-                                    onRemoveFromPlaylist = if (onRemoveFromPlaylist != null) {
-                                        { onRemoveFromPlaylist(track) }
-                                    } else null,
-                                    onPlayNext = if (onPlayNext != null) {
-                                        { onPlayNext(track) }
-                                    } else null,
-                                    onAddToQueue = if (onAddToQueue != null) {
-                                        { onAddToQueue(track) }
-                                    } else null,
-                                    onOpenArtist = if (onOpenTrackArtist != null) {
-                                        { onOpenTrackArtist(track) }
-                                    } else null,
-                                    onOpenAlbum = if (onOpenTrackAlbum != null) {
-                                        { onOpenTrackAlbum(track) }
-                                    } else null
-                                ),
-                                showAlbum = albumDetails == null
-                            )
                         }
                     }
                 }
 
-                if (canLoadMore) {
-                    item(key = "load_more_indicator") {
-                        Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                color = if (isDejaVu) DejaVuColors.LcdGreen else MaterialTheme.colorScheme.primary,
-                                strokeWidth = if (isDejaVu) 2.dp else 3.dp
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (isDejaVu) {
-                WinampScrollbar(
-                    state = listState,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(2.dp)
-                )
-            } else {
-                PlatformScrollbar(
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                    state = listState
-                )
-            }
-
-            // 🔀 Плавающая кнопка перемешивания в правом нижнем углу (только для Liquid Glass; в Deja Vu — нижняя панель окна)
-            androidx.compose.animation.AnimatedVisibility(
-                visible = !isDejaVu && onShufflePlayClick != null && isShuffleFabVisible,
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 4.dp, bottom = bottomPadding + 6.dp)
-            ) {
-                val interactionSource = remember { MutableInteractionSource() }
-                val isPressed by interactionSource.collectIsPressedAsState()
-                val pressScale by animateFloatAsState(
-                    targetValue = if (isPressed) 0.92f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    label = "shuffleFabScale"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .graphicsLayer {
-                            scaleX = pressScale
-                            scaleY = pressScale
-                        }
-                        .liquidGlassOpticalSurface(
-                            cornerRadius = 100.dp,
-                            variant = LiquidGlassVariant.CLEAR_GLASS,
-                            isDarkTheme = isDarkTheme,
-                            hazeState = fabHazeState,
-                            captureScale = 0.55f
-                        )
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = { onShufflePlayClick?.invoke() }
-                        )
-                        .pointerHoverIcon(PointerIcon.Hand),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = "Перемешать и воспроизвести плейлист",
-                        tint = accentPalette.primary,
-                        modifier = Modifier.size(25.dp)
+                if (isDejaVu) {
+                    WinampScrollbar(
+                        state = listState,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(2.dp)
                     )
+                } else {
+                    PlatformScrollbar(
+                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        state = listState
+                    )
+                }
+
+                // 🔀 Плавающая кнопка перемешивания в правом нижнем углу (только для Liquid Glass; в Deja Vu — нижняя панель окна)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isDejaVu && onShufflePlayClick != null && isShuffleFabVisible,
+                    enter = FluidMotion.fabEnter,
+                    exit = FluidMotion.fabExit,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 4.dp, bottom = bottomPadding + 6.dp)
+                ) {
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (isPressed) 0.92f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "shuffleFabScale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .graphicsLayer {
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            }
+                            .liquidGlassOpticalSurface(
+                                cornerRadius = 100.dp,
+                                variant = LiquidGlassVariant.CLEAR_GLASS,
+                                isDarkTheme = isDarkTheme,
+                                hazeState = fabHazeState,
+                                captureScale = 0.55f
+                            )
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onShufflePlayClick?.invoke() }
+                            )
+                            .pointerHoverIcon(PointerIcon.Hand),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shuffle,
+                            contentDescription = "Перемешать и воспроизвести плейлист",
+                            tint = accentPalette.primary,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
                 }
             }
         }
@@ -732,7 +746,9 @@ fun ArtistTracksList(
                     onRefresh = onRefresh,
                     onLoadAllClick = onLoadAllClick,
                     designStyle = designStyle,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .contentColumn(LiquidGlassTokens.WideContentMaxWidth)
+                        .align(Alignment.CenterHorizontally)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -919,7 +935,8 @@ private fun AlbumContextHeaderCard(
     primaryTextColor: Color,
     secondaryTextColor: Color,
     isDarkTheme: Boolean,
-    isDejaVu: Boolean = false
+    isDejaVu: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val album = albumDetails?.album
     val albumCollectionId = album?.id?.let { "album:$it" }
@@ -946,7 +963,7 @@ private fun AlbumContextHeaderCard(
 
     if (isDejaVu) {
         WinampPanel(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .padding(4.dp),
             elevated = false,
@@ -1153,7 +1170,7 @@ private fun AlbumContextHeaderCard(
 
     val accentPalette = LocalLiquidAccentPalette.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(containerColor)
@@ -1312,16 +1329,24 @@ private fun AlbumContextHeaderCard(
                         secondaryTextColor = secondaryTextColor
                     )
                 } else {
-                    Row(
+                    val count = if (onDownloadAlbum != null) 2 else 1
+                    ButtonGroupRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        spacing = 8.dp
                     ) {
+                        val playInteraction = remember { MutableInteractionSource() }
+                        val playShape = animateCornersAsState(ConnectedShapes.Pill.inRow(0, count))
                         Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .buttonGroupItem(playInteraction, enabled = tracks.isNotEmpty())
+                                .clip(playShape)
                                 .background(accentPalette.primary)
-                                .clickable(enabled = tracks.isNotEmpty(), onClick = onPlayAlbum)
+                                .clickable(
+                                    interactionSource = playInteraction,
+                                    indication = LocalIndication.current,
+                                    enabled = tracks.isNotEmpty(),
+                                    onClick = onPlayAlbum
+                                )
                                 .pointerHoverIcon(PointerIcon.Hand)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1355,18 +1380,19 @@ private fun AlbumContextHeaderCard(
                             } else {
                                 accentPalette.tintBorder
                             }
+                            val dlInteraction = remember { MutableInteractionSource() }
+                            val dlShape = animateCornersAsState(ConnectedShapes.Pill.inRow(1, 2))
+                            val dlEnabled = !isOtherDownloadActive && onlineTracks.isNotEmpty()
                             Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .buttonGroupItem(dlInteraction, enabled = dlEnabled)
+                                    .clip(dlShape)
                                     .background(downloadBg)
-                                    .border(
-                                        0.75.dp,
-                                        downloadBorder,
-                                        RoundedCornerShape(14.dp)
-                                    )
+                                    .border(0.75.dp, downloadBorder, dlShape)
                                     .clickable(
-                                        enabled = !isOtherDownloadActive && onlineTracks.isNotEmpty(),
+                                        interactionSource = dlInteraction,
+                                        indication = LocalIndication.current,
+                                        enabled = dlEnabled,
                                         onClick = onDownloadAlbum
                                     )
                                     .pointerHoverIcon(PointerIcon.Hand)
@@ -1411,14 +1437,15 @@ private fun LikesDownloadBannerCard(
     containerColor: Color,
     borderColor: Color,
     primaryTextColor: Color,
-    secondaryTextColor: Color
+    secondaryTextColor: Color,
+    modifier: Modifier = Modifier
 ) {
     val accentPalette = LocalLiquidAccentPalette.current
     val isLikesDownloading = playlistDownloadProgress?.playlistId == "likes"
     val isOtherDownloadActive = playlistDownloadProgress != null && !isLikesDownloading
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(containerColor)

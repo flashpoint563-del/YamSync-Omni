@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -390,6 +392,85 @@ fun GlassDialogHeader(
     }
 }
 
+/**
+ * Плавающая шапка диалога/шторки: в стиле Liquid Glass рисует за собой [HeaderBand],
+ * который проявляется только при прокрутке контента под шапкой (без статичного разделителя в покое).
+ * В стиле Deja Vu сохраняет рельефную разделительную канавку.
+ */
+@Composable
+fun GlassFloatingDialogHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    subtitleColor: Color = Color.White.copy(alpha = 0.66f),
+    showDragHandle: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    leadingContent: @Composable (() -> Unit)? = null,
+    trailingContent: @Composable (RowScope.() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null
+) {
+    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    val backdrop = LocalHeaderBackdrop.current
+
+    if (isDejaVu) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding)
+            ) {
+                GlassDialogHeader(
+                    title = title,
+                    subtitle = subtitle,
+                    icon = icon,
+                    iconTint = iconTint,
+                    subtitleColor = subtitleColor,
+                    showDragHandle = showDragHandle,
+                    leadingContent = leadingContent,
+                    trailingContent = trailingContent,
+                    onDismiss = onDismiss
+                )
+                if (extraContent != null) {
+                    extraContent()
+                }
+            }
+            GlassDivider()
+        }
+        return
+    }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        if (backdrop != null) {
+            HeaderBand(
+                scrolledPast = { backdrop.scrolledPastPx }
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding)
+        ) {
+            GlassDialogHeader(
+                title = title,
+                subtitle = subtitle,
+                icon = icon,
+                iconTint = iconTint,
+                subtitleColor = subtitleColor,
+                showDragHandle = showDragHandle,
+                leadingContent = leadingContent,
+                trailingContent = trailingContent,
+                onDismiss = onDismiss
+            )
+            if (extraContent != null) {
+                extraContent()
+            }
+        }
+    }
+}
+
 @Composable
 fun GlassDivider(modifier: Modifier = Modifier) {
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
@@ -713,7 +794,9 @@ fun GlassSegmentedControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     weightByLength: Boolean = false,
-    height: Dp = 40.dp
+    height: Dp = 40.dp,
+    containerColor: Color = Color.White.copy(alpha = 0.08f),
+    borderColor: Color = Color.White.copy(alpha = 0.14f)
 ) {
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
         Row(
@@ -780,8 +863,8 @@ fun GlassSegmentedControl(
     val accent = MaterialTheme.colorScheme.primary
     Surface(
         shape = shape,
-        color = Color.White.copy(alpha = 0.08f),
-        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+        color = containerColor,
+        border = BorderStroke(0.75.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
             .height(height)
@@ -794,6 +877,12 @@ fun GlassSegmentedControl(
         ) {
             options.forEachIndexed { index, option ->
                 val isSelected = index == selectedIndex
+                val targetCorner = if (isSelected) {
+                    RoundedCornerShape(12.dp)
+                } else {
+                    ConnectedShapes.SmallCard.inRow(index, options.size)
+                }
+                val animShape = animateCornersAsState(targetCorner)
                 val pillBg by animateColorAsState(
                     targetValue = if (isSelected) accent.copy(alpha = 0.24f) else Color.Transparent,
                     animationSpec = tween(160),
@@ -814,10 +903,10 @@ fun GlassSegmentedControl(
                     modifier = Modifier
                         .weight(segWeight)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(pillBg, RoundedCornerShape(11.dp))
+                        .clip(animShape)
+                        .background(pillBg, animShape)
                         .then(
-                            if (isSelected) Modifier.border(0.75.dp, pillBorder, RoundedCornerShape(11.dp))
+                            if (isSelected) Modifier.border(0.75.dp, pillBorder, animShape)
                             else Modifier
                         )
                         .clickable(
@@ -876,7 +965,9 @@ fun GlassSegmentedControl(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     weightByLength: Boolean = false,
-    height: Dp = 40.dp
+    height: Dp = 40.dp,
+    containerColor: Color = Color.White.copy(alpha = 0.08f),
+    borderColor: Color = Color.White.copy(alpha = 0.14f)
 ) {
     GlassSegmentedControl(
         options = labels.map { GlassSegmentOption(it) },
@@ -885,7 +976,9 @@ fun GlassSegmentedControl(
         modifier = modifier,
         enabled = enabled,
         weightByLength = weightByLength,
-        height = height
+        height = height,
+        containerColor = containerColor,
+        borderColor = borderColor
     )
 }
 
@@ -1213,6 +1306,8 @@ fun GlassPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     cornerRadius: Dp = 14.dp,
+    shape: Shape = RoundedCornerShape(cornerRadius),
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     content: @Composable RowScope.() -> Unit
 ) {
@@ -1228,14 +1323,13 @@ fun GlassPrimaryButton(
         return
     }
 
-    val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.97f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "glassPrimaryScale"
     )
-    val shape = RoundedCornerShape(cornerRadius)
+    val resolvedShape = if (shape is CornerBasedShape) animateCornersAsState(shape) else shape
     val container = MaterialTheme.colorScheme.primary
     val contentColor = MaterialTheme.colorScheme.onPrimary
 
@@ -1244,9 +1338,9 @@ fun GlassPrimaryButton(
             .scale(scale)
             .alpha(if (enabled) 1f else 0.42f)
             .heightIn(min = 40.dp)
-            .clip(shape)
-            .background(container, shape)
-            .border(0.75.dp, Color.White.copy(alpha = 0.24f), shape)
+            .clip(resolvedShape)
+            .background(container, resolvedShape)
+            .border(0.75.dp, Color.White.copy(alpha = 0.24f), resolvedShape)
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -1278,6 +1372,8 @@ fun GlassSecondaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     cornerRadius: Dp = 14.dp,
+    shape: Shape = RoundedCornerShape(cornerRadius),
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     containerColor: Color = Color.White.copy(alpha = 0.09f),
     borderColor: Color = Color.White.copy(alpha = 0.16f),
     contentColor: Color = Color.White,
@@ -1296,23 +1392,22 @@ fun GlassSecondaryButton(
         return
     }
 
-    val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.97f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "glassSecScale"
     )
-    val shape = RoundedCornerShape(cornerRadius)
+    val resolvedShape = if (shape is CornerBasedShape) animateCornersAsState(shape) else shape
 
     Row(
         modifier = modifier
             .scale(scale)
             .alpha(if (enabled) 1f else 0.42f)
             .heightIn(min = 38.dp)
-            .clip(shape)
-            .background(containerColor, shape)
-            .border(0.75.dp, borderColor, shape)
+            .clip(resolvedShape)
+            .background(containerColor, resolvedShape)
+            .border(0.75.dp, borderColor, resolvedShape)
             .clickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -1345,11 +1440,12 @@ fun GlassDangerButton(
     enabled: Boolean = true,
     solid: Boolean = false,
     cornerRadius: Dp = 14.dp,
+    shape: Shape = RoundedCornerShape(cornerRadius),
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
-        val interactionSource = remember { MutableInteractionSource() }
         val isPressed by interactionSource.collectIsPressedAsState()
         val surface = when {
             solid && isPressed -> Color(0xFF7A141D)
@@ -1396,6 +1492,8 @@ fun GlassDangerButton(
         modifier = modifier,
         enabled = enabled,
         cornerRadius = cornerRadius,
+        shape = shape,
+        interactionSource = interactionSource,
         containerColor = if (solid) err else err.copy(alpha = 0.16f),
         borderColor = if (solid) Color.White.copy(alpha = 0.22f) else err.copy(alpha = 0.45f),
         contentColor = if (solid) MaterialTheme.colorScheme.onError else err,
@@ -1562,6 +1660,11 @@ fun GlassSelectionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    shape: Shape = RoundedCornerShape(12.dp),
+    unselectedColor: Color = Color.White.copy(alpha = 0.055f),
+    selectedColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+    unselectedBorderColor: Color = Color.White.copy(alpha = 0.11f),
+    selectedBorderColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.48f),
     leadingContent: (@Composable () -> Unit)? = null
 ) {
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
@@ -1609,24 +1712,23 @@ fun GlassSelectionRow(
         return
     }
 
-    val accent = MaterialTheme.colorScheme.primary
     val bg by animateColorAsState(
-        targetValue = if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f),
+        targetValue = if (selected) selectedColor else unselectedColor,
         animationSpec = tween(140),
         label = "glassSelBg"
     )
     val border by animateColorAsState(
-        targetValue = if (selected) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
+        targetValue = if (selected) selectedBorderColor else unselectedBorderColor,
         animationSpec = tween(140),
         label = "glassSelBorder"
     )
-    val shape = RoundedCornerShape(12.dp)
+    val resolvedShape = if (shape is CornerBasedShape) animateCornersAsState(shape) else shape
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(bg, shape)
-            .border(0.75.dp, border, shape)
+            .clip(resolvedShape)
+            .background(bg, resolvedShape)
+            .border(0.75.dp, border, resolvedShape)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = 12.dp, vertical = 10.dp),

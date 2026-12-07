@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -173,29 +175,43 @@ fun ArtistProfileView(
             }
 
             else -> {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // 1. 🧑‍🎤 Hero-карточка исполнителя
-                    item(key = "artist_hero") {
-                        val coverBitmap = rememberCoverBitmap(artistInfo?.coverUri, 400)
-                        val heroModifier = if (isDejaVu) {
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(DejaVuShapes.WindowShape)
-                                .winampOutsetBevel(surfaceColor = DejaVuColors.ChassisSurface)
-                                .padding(14.dp)
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(cardContainerColor)
-                                .border(0.85.dp, cardBorderColor, RoundedCornerShape(22.dp))
-                                .padding(16.dp)
-                        }
+                val listResizing = remember { ListRowResizing() }
+                CompositionLocalProvider(LocalListRowResizing provides listResizing) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .then(
+                                if (!isDejaVu) {
+                                    Modifier
+                                        .contentColumn(LiquidGlassTokens.WideContentMaxWidth)
+                                        .align(Alignment.TopCenter)
+                                } else {
+                                    Modifier.fillMaxWidth()
+                                }
+                            ),
+                        contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
+                        verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 12.dp else LiquidGlassTokens.SegmentGap)
+                    ) {
+                        // 1. 🧑‍🎤 Hero-карточка исполнителя
+                        item(key = "artist_hero") {
+                            val coverBitmap = rememberCoverBitmap(artistInfo?.coverUri, 400)
+                            val heroModifier = if (isDejaVu) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(DejaVuShapes.WindowShape)
+                                    .winampOutsetBevel(surfaceColor = DejaVuColors.ChassisSurface)
+                                    .padding(14.dp)
+                            } else {
+                                Modifier
+                                    .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                                    .padding(bottom = 10.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(cardContainerColor)
+                                    .border(0.85.dp, cardBorderColor, RoundedCornerShape(22.dp))
+                                    .padding(16.dp)
+                            }
                         Box(modifier = heroModifier) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Row(
@@ -357,6 +373,8 @@ fun ArtistProfileView(
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         } else {
                             Modifier
+                                .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                                .padding(bottom = 10.dp)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(cardContainerColor)
@@ -444,7 +462,10 @@ fun ArtistProfileView(
                     // 3. 💿 Заголовок дискографии + фильтры типов релизов
                     item(key = "discography_header") {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            modifier = Modifier
+                                .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = if (isDejaVu) 0.dp else 8.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
@@ -497,25 +518,29 @@ fun ArtistProfileView(
                                                 )
                                             }
                                         } else {
+                                            val pillShape = animateCornersAsState(
+                                                if (selected) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
+                                            )
+                                            val pillBg by animateColorAsState(
+                                                targetValue = if (selected) accentPalette.tintContainer else cardContainerColor,
+                                                animationSpec = FluidMotion.defaultTween(160),
+                                                label = "discogFilterBg"
+                                            )
+                                            val pillBorder by animateColorAsState(
+                                                targetValue = if (selected) accentPalette.tintBorder else cardBorderColor,
+                                                animationSpec = FluidMotion.defaultTween(160),
+                                                label = "discogFilterBorder"
+                                            )
+                                            val pillText by animateColorAsState(
+                                                targetValue = if (selected) accentPalette.primary else primaryTextColor,
+                                                animationSpec = FluidMotion.defaultTween(160),
+                                                label = "discogFilterText"
+                                            )
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(LiquidGlassTokens.PillShape)
-                                                    .background(
-                                                        if (selected) {
-                                                            accentPalette.tintContainer
-                                                        } else {
-                                                            cardContainerColor
-                                                        }
-                                                    )
-                                                    .border(
-                                                        0.75.dp,
-                                                        if (selected) {
-                                                            accentPalette.tintBorder
-                                                        } else {
-                                                            cardBorderColor
-                                                        },
-                                                        LiquidGlassTokens.PillShape
-                                                    )
+                                                    .clip(pillShape)
+                                                    .background(pillBg)
+                                                    .border(0.75.dp, pillBorder, pillShape)
                                                     .clickable { selectedFilter = filter }
                                                     .pointerHoverIcon(PointerIcon.Hand)
                                                     .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -524,7 +549,7 @@ fun ArtistProfileView(
                                                     text = filter.label,
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                    color = if (selected) accentPalette.primary else primaryTextColor
+                                                    color = pillText
                                                 )
                                             }
                                         }
@@ -554,16 +579,22 @@ fun ArtistProfileView(
                             }
                         }
                     } else {
-                        items(filteredAlbums, key = { "album_${it.id}" }) { album ->
+                        itemsIndexed(filteredAlbums, key = { _, it -> "album_${it.id}" }) { index, album ->
+                            val rowShape = animateCornersAsState(
+                                ConnectedShapes.Card.inColumn(index, filteredAlbums.size)
+                            )
                             ArtistAlbumRow(
                                 album = album,
                                 containerColor = cardContainerColor,
                                 borderColor = cardBorderColor,
                                 primaryTextColor = primaryTextColor,
                                 secondaryTextColor = secondaryTextColor,
+                                shape = rowShape,
+                                modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress),
                                 onClick = { onOpenAlbum(album) }
                             )
                         }
+                    }
                     }
                 }
 
@@ -583,6 +614,8 @@ private fun ArtistAlbumRow(
     borderColor: Color,
     primaryTextColor: Color,
     secondaryTextColor: Color,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(18.dp),
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val coverBitmap = rememberCoverBitmap(album.coverUri, 240)
@@ -600,7 +633,7 @@ private fun ArtistAlbumRow(
 
     val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val rowModifier = if (isDejaVu) {
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(DejaVuShapes.ControlShape)
             .winampOutsetBevel(bevelWidth = 1.5.dp, surfaceColor = DejaVuColors.ChassisSurface)
@@ -608,11 +641,11 @@ private fun ArtistAlbumRow(
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = 10.dp, vertical = 8.dp)
     } else {
-        Modifier
+        modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(shape)
             .background(containerColor)
-            .border(0.75.dp, borderColor, RoundedCornerShape(18.dp))
+            .border(0.75.dp, borderColor, shape)
             .clickable(onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = 12.dp, vertical = 10.dp)

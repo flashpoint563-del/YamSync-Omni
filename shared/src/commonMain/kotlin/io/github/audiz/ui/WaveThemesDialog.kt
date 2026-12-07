@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,9 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -17,6 +19,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,53 +73,94 @@ internal fun WaveThemesDialog(viewModel: SearchViewModel, onDismiss: () -> Unit)
                     onClick = {}
                 )
             val bodyContent: @Composable () -> Unit = {
-                Column(Modifier.fillMaxSize().padding(if (compact) 14.dp else 18.dp)) {
-                    GlassDialogHeader(
-                        title = "Темы волны",
-                        subtitle = "Выберите тему, чтобы слушать волну",
-                        icon = Icons.Filled.Waves,
-                        onDismiss = onDismiss
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    GlassDivider()
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        LazyColumn(
-                            Modifier.fillMaxSize().padding(end = 8.dp),
-                            state = listState,
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+                val headerBackdrop = remember { HeaderBackdropState() }
+                val outerPad = if (compact) 14.dp else 18.dp
+                CompositionLocalProvider(LocalHeaderBackdrop provides headerBackdrop) {
+                    FloatingBarsLayout(
+                        modifier = Modifier.fillMaxSize(),
+                        topBar = {
+                            GlassFloatingDialogHeader(
+                                title = "Темы волны",
+                                subtitle = "Выберите тему, чтобы слушать волну",
+                                icon = Icons.Filled.Waves,
+                                contentPadding = PaddingValues(
+                                    start = outerPad,
+                                    end = outerPad,
+                                    top = outerPad,
+                                    bottom = 10.dp
+                                ),
+                                onDismiss = onDismiss
+                            )
+                        }
+                    ) { topHeight, _ ->
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = outerPad)
                         ) {
-                            item(key = "personal") {
-                                WaveThemeItem(
-                                    title = "Персональная",
-                                    subtitle = "Под ваш вкус",
-                                    theme = null,
-                                    viewModel = viewModel,
-                                    onDismiss = onDismiss
-                                )
-                            }
-                            if (recent.isNotEmpty()) {
-                                item(key = "recent_header") {
-                                    GlassSectionHeader(
-                                        title = "Недавно слушали",
-                                        modifier = Modifier.padding(top = 6.dp)
+                            TrackHeaderBackdrop(listState)
+                            LazyColumn(
+                                Modifier.fillMaxSize().padding(end = 8.dp),
+                                state = listState,
+                                contentPadding = PaddingValues(top = topHeight + 8.dp, bottom = outerPad),
+                                verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 7.dp else LiquidGlassTokens.SegmentGap)
+                            ) {
+                                item(key = "personal") {
+                                    WaveThemeItem(
+                                        title = "Персональная",
+                                        subtitle = "Под ваш вкус",
+                                        theme = null,
+                                        viewModel = viewModel,
+                                        shape = ConnectedShapes.Card.single,
+                                        modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress),
+                                        onDismiss = onDismiss
                                     )
                                 }
-                                items(recent, key = { "recent_${it.seeds.joinToString()}" }) { theme ->
-                                    WaveThemeItem(title = theme.title, theme = theme, viewModel = viewModel, onDismiss = onDismiss)
+                                if (recent.isNotEmpty()) {
+                                    item(key = "recent_header") {
+                                        GlassSectionHeader(
+                                            title = "Недавно слушали",
+                                            modifier = Modifier
+                                                .padding(top = 8.dp, bottom = 4.dp)
+                                                .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                                        )
+                                    }
+                                    itemsIndexed(recent, key = { _, it -> "recent_${it.seeds.joinToString()}" }) { idx, theme ->
+                                        WaveThemeItem(
+                                            title = theme.title,
+                                            theme = theme,
+                                            viewModel = viewModel,
+                                            shape = ConnectedShapes.Card.inColumn(idx, recent.size),
+                                            modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress),
+                                            onDismiss = onDismiss
+                                        )
+                                    }
+                                }
+                                item(key = "catalog_header") {
+                                    GlassSectionHeader(
+                                        title = "Все жанры",
+                                        modifier = Modifier
+                                            .padding(top = 8.dp, bottom = 4.dp)
+                                            .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                                    )
+                                }
+                                itemsIndexed(catalog, key = { _, it -> "genre_${it.seeds.joinToString()}" }) { idx, theme ->
+                                    WaveThemeItem(
+                                        title = theme.title,
+                                        theme = theme,
+                                        viewModel = viewModel,
+                                        shape = ConnectedShapes.Card.inColumn(idx, catalog.size),
+                                        modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress),
+                                        onDismiss = onDismiss
+                                    )
                                 }
                             }
-                            item(key = "catalog_header") {
-                                GlassSectionHeader(
-                                    title = "Все жанры",
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
-                            }
-                            items(catalog, key = { "genre_${it.seeds.joinToString()}" }) { theme ->
-                                WaveThemeItem(title = theme.title, theme = theme, viewModel = viewModel, onDismiss = onDismiss)
-                            }
+                            PlatformScrollbar(
+                                listState,
+                                Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(top = topHeight + 4.dp, bottom = 4.dp)
+                            )
                         }
-                        PlatformScrollbar(listState, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                     }
                 }
             }
@@ -135,13 +180,15 @@ private fun WaveThemeItem(
     subtitle: String? = null,
     theme: ThematicWavePreset?,
     viewModel: SearchViewModel,
+    shape: CornerBasedShape = RoundedCornerShape(14.dp),
+    modifier: Modifier = Modifier,
     onDismiss: () -> Unit
 ) {
     val selected = viewModel.isWaveMode && viewModel.currentWaveSeeds == theme?.seeds.orEmpty()
     val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     if (isDejaVu) {
         Row(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .clip(DejaVuShapes.ControlShape)
                 .winampOutsetBevel(
@@ -203,12 +250,20 @@ private fun WaveThemeItem(
     }
 
     val accent = MaterialTheme.colorScheme.primary
-    val itemShape = RoundedCornerShape(14.dp)
-    val containerColor = if (selected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.065f)
-    val borderColor = if (selected) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.13f)
+    val itemShape = animateCornersAsState(shape)
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.065f),
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "waveThemeBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.13f),
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "waveThemeBorder"
+    )
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(itemShape)
             .background(containerColor, itemShape)

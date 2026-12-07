@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -115,6 +116,21 @@ private fun LiquidGlassTrackItemRow(
     val isDarkTheme = isAppThemeDark()
     val accentPalette = LocalLiquidAccentPalette.current
     val highlightAccent = accentPalette.primary
+    val animatedTitleColor by animateColorAsState(
+        targetValue = if (state.isActive) highlightAccent else MaterialTheme.colorScheme.onSurface,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "trackItemTitle"
+    )
+    val animatedHighlightBg by animateColorAsState(
+        targetValue = if (state.isHighlighted) highlightAccent.copy(alpha = if (isDarkTheme) 0.16f else 0.10f) else Color.Transparent,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "trackItemBg"
+    )
+    val animatedHighlightBorder by animateColorAsState(
+        targetValue = if (state.isHighlighted) highlightAccent.copy(alpha = if (isDarkTheme) 0.45f else 0.35f) else Color.Transparent,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "trackItemBorder"
+    )
 
     Column(
         modifier = modifier
@@ -123,10 +139,10 @@ private fun LiquidGlassTrackItemRow(
                 if (state.isHighlighted) {
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .background(highlightAccent.copy(alpha = if (isDarkTheme) 0.16f else 0.10f))
+                        .background(animatedHighlightBg)
                         .border(
                             width = 0.85.dp,
-                            color = highlightAccent.copy(alpha = if (isDarkTheme) 0.45f else 0.35f),
+                            color = animatedHighlightBorder,
                             shape = RoundedCornerShape(14.dp)
                         )
                 } else {
@@ -261,7 +277,7 @@ private fun LiquidGlassTrackItemRow(
                             fontWeight = if (state.isActive) FontWeight.Bold else FontWeight.SemiBold,
                             fontSize = 15.sp
                         ),
-                        color = if (state.isActive) highlightAccent else MaterialTheme.colorScheme.onSurface,
+                        color = animatedTitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -308,12 +324,15 @@ private fun LiquidGlassTrackItemRow(
                 }
             }
 
-            // 🔘 Индикатор загруженного трека + статус загрузки / кнопка «...» (More Menu в стиле Apple Music)
+            // 🔘 Индикатор загруженного трека + статус загрузки / кнопка «...»
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (state.trackOrigin != TrackOrigin.LOCAL_FILE && state.isDownloaded && !state.isDownloading) {
+                AnimatedRowPill(
+                    visible = state.trackOrigin != TrackOrigin.LOCAL_FILE && state.isDownloaded && !state.isDownloading,
+                    gap = 0.dp
+                ) {
                     Box(
                         modifier = Modifier
                             .size(18.dp)

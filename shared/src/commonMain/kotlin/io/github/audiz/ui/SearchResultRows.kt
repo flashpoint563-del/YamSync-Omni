@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -175,6 +177,16 @@ private fun LiquidGlassEntityRow(
     } else false
 
     val metaText = meta.filter { it.isNotBlank() }.joinToString(" • ")
+    val animatedCardContainerColor by animateColorAsState(
+        targetValue = cardContainerColor,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "entityCardBg"
+    )
+    val animatedCardBorderColor by animateColorAsState(
+        targetValue = cardBorderColor,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "entityCardBorder"
+    )
 
     GlassBox(
         modifier = modifier.fillMaxWidth(),
@@ -188,8 +200,8 @@ private fun LiquidGlassEntityRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(cardContainerColor)
-                .border(if (isBestResult) 1.dp else 0.75.dp, cardBorderColor, shape)
+                .background(animatedCardContainerColor)
+                .border(if (isBestResult) 1.dp else 0.75.dp, animatedCardBorderColor, shape)
                 .padding(start = 8.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -598,6 +610,21 @@ private fun LiquidGlassSearchTrackRow(
         state.isActive || state.isBestResult -> accentPalette.tintBorder
         else -> cardBorderColor
     }
+    val animatedContainer by animateColorAsState(
+        targetValue = resolvedContainer,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "searchTrackBg"
+    )
+    val animatedBorder by animateColorAsState(
+        targetValue = resolvedBorder,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "searchTrackBorder"
+    )
+    val animatedTitleColor by animateColorAsState(
+        targetValue = if (state.isActive) accentPalette.primary else primaryTextColor,
+        animationSpec = FluidMotion.defaultTween(160),
+        label = "searchTrackTitle"
+    )
 
     GlassBox(
         modifier = modifier.fillMaxWidth(),
@@ -613,10 +640,10 @@ private fun LiquidGlassSearchTrackRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(resolvedContainer)
+                .background(animatedContainer)
                 .border(
                     width = if (state.isActive || state.isBestResult) 1.dp else 0.75.dp,
-                    color = resolvedBorder,
+                    color = animatedBorder,
                     shape = cardShape
                 )
                 .padding(horizontal = 10.dp, vertical = 9.dp)
@@ -697,7 +724,7 @@ private fun LiquidGlassSearchTrackRow(
                                 text = track.title,
                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                                 fontWeight = if (state.isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (state.isActive) accentPalette.primary else primaryTextColor,
+                                color = animatedTitleColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -757,14 +784,16 @@ private fun LiquidGlassSearchTrackRow(
                 }
             }
 
-            if (state.isActive) {
-                Spacer(modifier = Modifier.height(6.dp))
-                ThinTrackProgressBar(
-                    playbackPositionMs = state.playbackPositionMs,
-                    playbackPositionProvider = state.playbackPositionProvider,
-                    playbackDurationMs = state.playbackDurationMs,
-                    onSeek = actions.onSeek
-                )
+            ListRowFold(visible = state.isActive) {
+                Column {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    ThinTrackProgressBar(
+                        playbackPositionMs = state.playbackPositionMs,
+                        playbackPositionProvider = state.playbackPositionProvider,
+                        playbackDurationMs = state.playbackDurationMs,
+                        onSeek = actions.onSeek
+                    )
+                }
             }
         }
     }
@@ -815,20 +844,27 @@ private fun CompactTrackActionButtons(
                 color = activeAccent
             )
         } else {
-            DownloadStateButton(
-                isDownloaded = state.isDownloaded,
-                size = CompactButtonSize,
-                onClick = actions.onDownload
-            )
-            if (state.isDownloaded && actions.onDelete != null) {
-                OutlineIconButton(
-                    icon = Icons.Filled.DeleteOutline,
-                    contentDescription = "Удалить с диска",
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DownloadStateButton(
+                    isDownloaded = state.isDownloaded,
                     size = CompactButtonSize,
-                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
-                    contentColor = MaterialTheme.colorScheme.error,
-                    onClick = actions.onDelete
+                    onClick = actions.onDownload
                 )
+                AnimatedRowPill(
+                    visible = state.isDownloaded && actions.onDelete != null,
+                    gap = 6.dp
+                ) {
+                    actions.onDelete?.let { onDelete ->
+                        OutlineIconButton(
+                            icon = Icons.Filled.DeleteOutline,
+                            contentDescription = "Удалить с диска",
+                            size = CompactButtonSize,
+                            borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
+                            contentColor = MaterialTheme.colorScheme.error,
+                            onClick = onDelete
+                        )
+                    }
+                }
             }
         }
     }

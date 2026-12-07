@@ -93,122 +93,130 @@ fun PlaylistsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val bodyContent: @Composable () -> Unit = {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-            ) {
-                // Верхняя шапка: переключается в режим Проводника по папке
-                if (browsingFolderSource != null) {
-                    val src = browsingFolderSource!!
-                    GlassDialogHeader(
-                        title = src.name,
-                        subtitle = "Проводник по папкам и трекам",
-                        leadingContent = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                GlassIconAction(
-                                    icon = Icons.Filled.Home,
-                                    contentDescription = "Домой",
-                                    size = 32.dp,
-                                    onClick = {
-                                        viewModel.resetBrowsedFolder()
-                                        onDismiss()
+            val headerBackdrop = remember { HeaderBackdropState() }
+            CompositionLocalProvider(LocalHeaderBackdrop provides headerBackdrop) {
+                FloatingBarsLayout(
+                    modifier = Modifier.fillMaxSize(),
+                    topBar = {
+                        // Верхняя шапка: переключается в режим Проводника по папке
+                        if (browsingFolderSource != null) {
+                            val src = browsingFolderSource!!
+                            GlassFloatingDialogHeader(
+                                title = src.name,
+                                subtitle = "Проводник по папкам и трекам",
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                                leadingContent = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        GlassIconAction(
+                                            icon = Icons.Filled.Home,
+                                            contentDescription = "Домой",
+                                            size = 32.dp,
+                                            onClick = {
+                                                viewModel.resetBrowsedFolder()
+                                                onDismiss()
+                                            }
+                                        )
+                                        GlassIconAction(
+                                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Назад",
+                                            size = 32.dp,
+                                            onClick = handleDialogBack
+                                        )
                                     }
-                                )
-                                GlassIconAction(
-                                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Назад",
-                                    size = 32.dp,
-                                    onClick = handleDialogBack
-                                )
-                            }
-                        },
-                        onDismiss = onDismiss
-                    )
-                } else {
-                    GlassDialogHeader(
-                        title = "Медиатека",
-                        subtitle = "Локальные коллекции и Яндекс Музыка",
-                        icon = Icons.Filled.LibraryMusic,
-                        trailingContent = {
-                            if (onOpenSync != null) {
-                                GlassIconAction(
-                                    icon = Icons.Filled.Wifi,
-                                    contentDescription = "Синхронизация YamSync",
-                                    size = 32.dp,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
-                                    onClick = onOpenSync
-                                )
-                            }
-                        },
-                        onDismiss = onDismiss
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    GlassSegmentedControl(
-                        options = tabs,
-                        selectedIndex = activeTab,
-                        onSelect = setActiveTab
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Контент вкладок или Проводника
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (browsingFolderSource != null) {
-                        LocalFolderBrowserView(
-                            viewModel = viewModel,
-                            source = browsingFolderSource!!,
-                            currentPath = currentFolderPath.ifBlank { browsingFolderSource!!.path },
-                            onCurrentPathChange = { currentFolderPath = it },
-                            onParentPathChanged = { currentFolderParentPath = it },
-                            scrollPositions = folderScrollPositions,
-                            onBack = exitFolderBrowser,
-                            onDismiss = onDismiss
-                        )
-                    } else {
-                        when (activeTab) {
-                            0 -> tabSaveableStateHolder.SaveableStateProvider("playlists_local_tab") {
-                                LocalPlaylistsTab(
-                                    viewModel = viewModel,
-                                    onAddSourceClick = { showAddSourceDialog = true },
-                                    onOpenSource = {
-                                        viewModel.openCustomSource(it)
-                                        onDismiss()
-                                    },
-                                    onBrowseFolder = { src ->
-                                        currentFolderPath = src.path
-                                        currentFolderParentPath = null
-                                        browsingFolderSource = src
-                                    },
-                                    onCreateClick = { showCreateDialog = true },
-                                    onRenameClick = { playlistToRename = it },
-                                    onDeleteClick = { playlistToDelete = it },
-                                    onOpenPlaylist = {
-                                        viewModel.openLocalPlaylist(it, autoPlayFirst = true)
-                                        onDismiss()
-                                    },
-                                    onOpenSync = onOpenSync,
-                                    onDismiss = onDismiss
+                                },
+                                onDismiss = onDismiss
+                            )
+                        } else {
+                            GlassFloatingDialogHeader(
+                                title = "Медиатека",
+                                subtitle = "Локальные коллекции и Яндекс Музыка",
+                                icon = Icons.Filled.LibraryMusic,
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                                trailingContent = {
+                                    if (onOpenSync != null) {
+                                        GlassIconAction(
+                                            icon = Icons.Filled.Wifi,
+                                            contentDescription = "Синхронизация YamSync",
+                                            size = 32.dp,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                                            onClick = onOpenSync
+                                        )
+                                    }
+                                },
+                                onDismiss = onDismiss
+                            ) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                GlassSegmentedControl(
+                                    options = tabs,
+                                    selectedIndex = activeTab,
+                                    onSelect = setActiveTab
                                 )
                             }
-                            1 -> tabSaveableStateHolder.SaveableStateProvider("playlists_yandex_tab") {
-                                YandexUserPlaylistsTab(
-                                    viewModel = viewModel,
-                                    onOpenPlaylist = {
-                                        viewModel.loadPlaylist(it)
-                                        onDismiss()
-                                    },
-                                    onRenameClick = { yandexPlaylistToRename = it },
-                                    onDismiss = onDismiss
-                                )
+                        }
+                    }
+                ) { topHeight, _ ->
+                    // Контент вкладок или Проводника
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        if (browsingFolderSource != null) {
+                            LocalFolderBrowserView(
+                                viewModel = viewModel,
+                                source = browsingFolderSource!!,
+                                currentPath = currentFolderPath.ifBlank { browsingFolderSource!!.path },
+                                onCurrentPathChange = { currentFolderPath = it },
+                                onParentPathChanged = { currentFolderParentPath = it },
+                                scrollPositions = folderScrollPositions,
+                                onBack = exitFolderBrowser,
+                                onDismiss = onDismiss,
+                                topPadding = topHeight + 4.dp
+                            )
+                        } else {
+                            when (activeTab) {
+                                0 -> tabSaveableStateHolder.SaveableStateProvider("playlists_local_tab") {
+                                    LocalPlaylistsTab(
+                                        viewModel = viewModel,
+                                        onAddSourceClick = { showAddSourceDialog = true },
+                                        onOpenSource = {
+                                            viewModel.openCustomSource(it)
+                                            onDismiss()
+                                        },
+                                        onBrowseFolder = { src ->
+                                            currentFolderPath = src.path
+                                            currentFolderParentPath = null
+                                            browsingFolderSource = src
+                                        },
+                                        onCreateClick = { showCreateDialog = true },
+                                        onRenameClick = { playlistToRename = it },
+                                        onDeleteClick = { playlistToDelete = it },
+                                        onOpenPlaylist = {
+                                            viewModel.openLocalPlaylist(it, autoPlayFirst = true)
+                                            onDismiss()
+                                        },
+                                        onOpenSync = onOpenSync,
+                                        onDismiss = onDismiss,
+                                        topPadding = topHeight + 4.dp
+                                    )
+                                }
+                                1 -> tabSaveableStateHolder.SaveableStateProvider("playlists_yandex_tab") {
+                                    YandexUserPlaylistsTab(
+                                        viewModel = viewModel,
+                                        onOpenPlaylist = {
+                                            viewModel.loadPlaylist(it)
+                                            onDismiss()
+                                        },
+                                        onRenameClick = { yandexPlaylistToRename = it },
+                                        onDismiss = onDismiss,
+                                        topPadding = topHeight + 4.dp
+                                    )
+                                }
                             }
                         }
                     }
@@ -217,7 +225,7 @@ fun PlaylistsDialog(
         }
         AppDialogSurface(
             modifier = Modifier
-                .fillMaxWidth()
+                .contentColumn(LiquidGlassTokens.DialogMaxWidth)
                 .padding(horizontal = 8.dp, vertical = 12.dp)
                 .fillMaxHeight(0.92f),
             isDarkTheme = isDarkTheme

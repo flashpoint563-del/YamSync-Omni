@@ -52,52 +52,54 @@ fun EqualizerDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val isDarkTheme = isAppThemeDark()
+        val eqScrollState = rememberScrollState()
         val containerContent: @Composable () -> Unit = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // ==================== 1. ЗАГОЛОВОК И ВКЛЮЧАТЕЛЬ (STICKY) ====================
-                GlassDialogHeader(
-                    title = "Эквалайзер",
-                    subtitle = if (eqState.isEnabled) "Включен" else "Выключен (Bypass)",
-                    subtitleColor = if (eqState.isEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.60f),
-                    icon = if (selectedTab == 0) Icons.Default.Tune else if (selectedTab == 1) Icons.Default.GraphicEq else Icons.Default.Waves,
-                    iconTint = if (eqState.isEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.60f),
-                    trailingContent = {
-                        GlassToggle(
-                            checked = eqState.isEnabled,
-                            onCheckedChange = { EqualizerEngine.setEnabled(it) }
-                        )
-                    },
-                    onDismiss = onDismissRequest
-                )
-
-                GlassDivider()
-
-                // ==================== 2. ВКЛАДКИ (STICKY) ====================
-                val hpfActive = eqState.hpfHz > 21f
-                val lpfActive = eqState.lpfHz < 19900f
-                GlassSegmentedControl(
-                    options = listOf(
-                        GlassSegmentOption("10 полос", icon = Icons.Default.Tune),
-                        GlassSegmentOption("Срезы", icon = Icons.Default.GraphicEq, showDot = hpfActive || lpfActive),
-                        GlassSegmentOption("ViPER DSP", icon = Icons.Default.Waves, showDot = eqState.viperBassEnabled || eqState.dynBassEnabled)
-                    ),
-                    selectedIndex = selectedTab,
-                    onSelect = { selectedTab = it }
-                )
-
-                // ==================== 3. СКРОЛЛИРУЕМАЯ ОБЛАСТЬ ====================
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            val headerBackdrop = remember { HeaderBackdropState() }
+            val hpfActive = eqState.hpfHz > 21f
+            val lpfActive = eqState.lpfHz < 19900f
+            CompositionLocalProvider(LocalHeaderBackdrop provides headerBackdrop) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    FloatingBarsLayout(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        wrapContentHeight = true,
+                        topBar = {
+                            GlassFloatingDialogHeader(
+                                title = "Эквалайзер",
+                                subtitle = if (eqState.isEnabled) "Включен" else "Выключен (Bypass)",
+                                subtitleColor = if (eqState.isEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.60f),
+                                icon = if (selectedTab == 0) Icons.Default.Tune else if (selectedTab == 1) Icons.Default.GraphicEq else Icons.Default.Waves,
+                                iconTint = if (eqState.isEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.60f),
+                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
+                                trailingContent = {
+                                    GlassToggle(
+                                        checked = eqState.isEnabled,
+                                        onCheckedChange = { EqualizerEngine.setEnabled(it) }
+                                    )
+                                },
+                                onDismiss = onDismissRequest
+                            ) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                GlassSegmentedControl(
+                                    options = listOf(
+                                        GlassSegmentOption("10 полос", icon = Icons.Default.Tune),
+                                        GlassSegmentOption("Срезы", icon = Icons.Default.GraphicEq, showDot = hpfActive || lpfActive),
+                                        GlassSegmentOption("ViPER DSP", icon = Icons.Default.Waves, showDot = eqState.viperBassEnabled || eqState.dynBassEnabled)
+                                    ),
+                                    selectedIndex = selectedTab,
+                                    onSelect = { selectedTab = it }
+                                )
+                            }
+                        }
+                    ) { topHeight, _ ->
+                        // ==================== 3. СКРОЛЛИРУЕМАЯ ОБЛАСТЬ ====================
+                        TrackHeaderBackdrop(eqScrollState)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(eqScrollState)
+                                .padding(start = 14.dp, end = 14.dp, top = topHeight + 8.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                     if (selectedTab == 0) {
                         // ===== ВКЛАДКА 0: 10 ПОЛОС ЭКВАЛАЙЗЕРА =====
                         Row(
@@ -539,59 +541,61 @@ fun EqualizerDialog(
                                     onCheckedChange = { EqualizerEngine.setViperBassEnabled(it) }
                                 )
 
-                                if (eqState.viperBassEnabled) {
-                                    GlassSegmentedControl(
-                                        labels = listOf("Natural", "Pure", "Subwoofer"),
-                                        selectedIndex = eqState.viperBassMode.coerceIn(0, 2),
-                                        onSelect = { EqualizerEngine.setViperBassMode(it) },
-                                        height = 36.dp
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Частота",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium
+                                ListRowFold(visible = eqState.viperBassEnabled) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        GlassSegmentedControl(
+                                            labels = listOf("Natural", "Pure", "Subwoofer"),
+                                            selectedIndex = eqState.viperBassMode.coerceIn(0, 2),
+                                            onSelect = { EqualizerEngine.setViperBassMode(it) },
+                                            height = 36.dp
                                         )
-                                        Text(
-                                            text = "${eqState.viperBassCutoffHz.roundToInt()} Гц",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Частота",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "${eqState.viperBassCutoffHz.roundToInt()} Гц",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        GlassSlider(
+                                            value = eqState.viperBassCutoffHz,
+                                            onValueChange = { EqualizerEngine.setViperBassCutoff(it) },
+                                            valueRange = 30f..120f
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Усиление",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "${(eqState.viperBassGainDb * 10).roundToInt() / 10f} дБ",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        GlassSlider(
+                                            value = eqState.viperBassGainDb,
+                                            onValueChange = { EqualizerEngine.setViperBassGain(it) },
+                                            valueRange = 0f..15f
                                         )
                                     }
-                                    GlassSlider(
-                                        value = eqState.viperBassCutoffHz,
-                                        onValueChange = { EqualizerEngine.setViperBassCutoff(it) },
-                                        valueRange = 30f..120f
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Усиление",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                        Text(
-                                            text = "${(eqState.viperBassGainDb * 10).roundToInt() / 10f} дБ",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    GlassSlider(
-                                        value = eqState.viperBassGainDb,
-                                        onValueChange = { EqualizerEngine.setViperBassGain(it) },
-                                        valueRange = 0f..15f
-                                    )
                                 }
                             }
                         }
@@ -609,36 +613,38 @@ fun EqualizerDialog(
                                     onCheckedChange = { EqualizerEngine.setDynBassEnabled(it) }
                                 )
 
-                                if (eqState.dynBassEnabled) {
-                                    GlassSegmentedControl(
-                                        labels = listOf("1", "2", "3", "4", "5"),
-                                        selectedIndex = eqState.dynBassPreset.coerceIn(0, 4),
-                                        onSelect = { EqualizerEngine.setDynBassPreset(it) },
-                                        height = 36.dp
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Усиление",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium
+                                ListRowFold(visible = eqState.dynBassEnabled) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        GlassSegmentedControl(
+                                            labels = listOf("1", "2", "3", "4", "5"),
+                                            selectedIndex = eqState.dynBassPreset.coerceIn(0, 4),
+                                            onSelect = { EqualizerEngine.setDynBassPreset(it) },
+                                            height = 36.dp
                                         )
-                                        Text(
-                                            text = "${eqState.dynBassGainPct.roundToInt()} %",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Усиление",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "${eqState.dynBassGainPct.roundToInt()} %",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        GlassSlider(
+                                            value = eqState.dynBassGainPct,
+                                            onValueChange = { EqualizerEngine.setDynBassGain(it) },
+                                            valueRange = 0f..100f
                                         )
                                     }
-                                    GlassSlider(
-                                        value = eqState.dynBassGainPct,
-                                        onValueChange = { EqualizerEngine.setDynBassGain(it) },
-                                        valueRange = 0f..100f
-                                    )
                                 }
                             }
                         }
@@ -657,11 +663,12 @@ fun EqualizerDialog(
                         }
                     }
                 }
+                }
 
                 // ==================== 4. КНОПКА ЗАКРЫТИЯ (STICKY FOOTER) ====================
                 GlassDivider()
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
                     GlassPrimaryButton(
@@ -671,11 +678,12 @@ fun EqualizerDialog(
                         Text("Готово")
                     }
                 }
+                }
             }
         }
         AppDialogSurface(
             modifier = Modifier
-                .fillMaxWidth()
+                .contentColumn(LiquidGlassTokens.DialogMaxWidth)
                 .padding(horizontal = 10.dp, vertical = 12.dp),
             isDarkTheme = isDarkTheme
         ) {

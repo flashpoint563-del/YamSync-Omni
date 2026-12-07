@@ -1,5 +1,6 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -135,106 +137,123 @@ fun SearchResultsList(
     }
 
     val isDejaVu = designStyle == AppDesignStyle.DEJA_VU || LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+    val listResizing = remember { ListRowResizing() }
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 5.dp else 8.dp)
-        ) {
-            if (filterOptions.isNotEmpty()) {
-                item(key = "search_filter_bar", contentType = "filter_bar") {
-                    SearchFilterBar(
-                        options = filterOptions,
-                        selectedFilter = selectedFilter,
-                        isDejaVu = isDejaVu,
-                        onSelect = { filter ->
-                            if (filter != selectedFilter) {
-                                selectedFilterName = filter.name
-                                dismissKeyboard()
-                                coroutineScope.launch {
-                                    listState.scrollToItem(0)
-                                }
-                            }
-                        },
-                        modifier = Modifier.padding(bottom = if (isDejaVu) 2.dp else 4.dp)
-                    )
-                }
-            }
-
-            items(
-                items = displayRows,
-                key = { it.key },
-                contentType = { it.contentType }
-            ) { row ->
-                when (row) {
-                    is SearchDisplayRow.SectionHeader -> {
-                        SearchSectionHeader(
-                            kind = row.kind,
-                            count = row.count,
-                            isDejaVu = isDejaVu
-                        )
-                    }
-                    is SearchDisplayRow.ResultItem -> {
-                        ResultCard(
-                            item = row.item,
-                            isBestResult = row.isBestResult,
-                            onArtistClick = {
-                                dismissKeyboard()
-                                onArtistClick(it)
-                            },
-                            onPlaylistClick = {
-                                dismissKeyboard()
-                                onPlaylistClick(it)
-                            },
-                            onAlbumClick = onAlbumClick?.let { callback ->
-                                { albumId, albumTitle ->
-                                    dismissKeyboard()
-                                    callback(albumId, albumTitle)
-                                }
-                            },
-                            isTrackDownloading = isTrackDownloading,
-                            downloadingTrackId = downloadingTrackId,
-                            onDownloadTrack = { trackId, trackTitle, artistName ->
-                                dismissKeyboard()
-                                onDownloadTrack(trackId, trackTitle, artistName)
-                            },
-                            onPlayTrack = { trackId, trackTitle, artistName ->
-                                dismissKeyboard()
-                                onPlayTrack(trackId, trackTitle, artistName)
-                            },
-                            playingTrackId = playingTrackId,
-                            isPlaying = isPlaying,
-                            isPaused = isPaused,
-                            playbackPositionMs = playbackPositionMs,
-                            playbackPositionProvider = playbackPositionProvider,
-                            playbackDurationMs = playbackDurationMs,
-                            onTogglePlayPause = onTogglePlayPause,
-                            onStopPlayback = onStopPlayback,
-                            onSeek = onSeek,
-                            isTrackDownloaded = isTrackDownloaded,
-                            isTrackInPlaylist = isTrackInPlaylist,
-                            onDeleteTrack = onDeleteTrack,
-                            onWaveClick = onWaveClick?.let { callback ->
-                                { wave ->
-                                    dismissKeyboard()
-                                    callback(wave)
-                                }
-                            },
-                            onAddToPlaylist = onAddToPlaylist,
-                            designStyle = designStyle
-                        )
-                    }
-                }
-            }
-        }
-
-        if (displayRows.isNotEmpty()) {
-            PlatformScrollbar(
+    CompositionLocalProvider(LocalListRowResizing provides listResizing) {
+        Box(modifier = modifier.fillMaxWidth()) {
+            LazyColumn(
                 state = listState,
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-            )
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .then(
+                        if (!isDejaVu) {
+                            Modifier
+                                .contentColumn(LiquidGlassTokens.WideContentMaxWidth)
+                                .align(Alignment.TopCenter)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
+                    ),
+                contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 5.dp else 8.dp)
+            ) {
+                if (filterOptions.isNotEmpty()) {
+                    item(key = "search_filter_bar", contentType = "filter_bar") {
+                        SearchFilterBar(
+                            options = filterOptions,
+                            selectedFilter = selectedFilter,
+                            isDejaVu = isDejaVu,
+                            onSelect = { filter ->
+                                if (filter != selectedFilter) {
+                                    selectedFilterName = filter.name
+                                    dismissKeyboard()
+                                    coroutineScope.launch {
+                                        listState.scrollToItem(0)
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                                .padding(bottom = if (isDejaVu) 2.dp else 4.dp)
+                        )
+                    }
+                }
+
+                items(
+                    items = displayRows,
+                    key = { it.key },
+                    contentType = { it.contentType }
+                ) { row ->
+                    when (row) {
+                        is SearchDisplayRow.SectionHeader -> {
+                            SearchSectionHeader(
+                                kind = row.kind,
+                                count = row.count,
+                                isDejaVu = isDejaVu,
+                                modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                            )
+                        }
+                        is SearchDisplayRow.ResultItem -> {
+                            ResultCard(
+                                item = row.item,
+                                isBestResult = row.isBestResult,
+                                onArtistClick = {
+                                    dismissKeyboard()
+                                    onArtistClick(it)
+                                },
+                                onPlaylistClick = {
+                                    dismissKeyboard()
+                                    onPlaylistClick(it)
+                                },
+                                onAlbumClick = onAlbumClick?.let { callback ->
+                                    { albumId, albumTitle ->
+                                        dismissKeyboard()
+                                        callback(albumId, albumTitle)
+                                    }
+                                },
+                                isTrackDownloading = isTrackDownloading,
+                                downloadingTrackId = downloadingTrackId,
+                                onDownloadTrack = { trackId, trackTitle, artistName ->
+                                    dismissKeyboard()
+                                    onDownloadTrack(trackId, trackTitle, artistName)
+                                },
+                                onPlayTrack = { trackId, trackTitle, artistName ->
+                                    dismissKeyboard()
+                                    onPlayTrack(trackId, trackTitle, artistName)
+                                },
+                                playingTrackId = playingTrackId,
+                                isPlaying = isPlaying,
+                                isPaused = isPaused,
+                                playbackPositionMs = playbackPositionMs,
+                                playbackPositionProvider = playbackPositionProvider,
+                                playbackDurationMs = playbackDurationMs,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onStopPlayback = onStopPlayback,
+                                onSeek = onSeek,
+                                isTrackDownloaded = isTrackDownloaded,
+                                isTrackInPlaylist = isTrackInPlaylist,
+                                onDeleteTrack = onDeleteTrack,
+                                onWaveClick = onWaveClick?.let { callback ->
+                                    { wave ->
+                                        dismissKeyboard()
+                                        callback(wave)
+                                    }
+                                },
+                                onAddToPlaylist = onAddToPlaylist,
+                                designStyle = designStyle,
+                                modifier = Modifier.animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (displayRows.isNotEmpty()) {
+                PlatformScrollbar(
+                    state = listState,
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                )
+            }
         }
     }
 }
@@ -302,16 +321,35 @@ private fun SearchFilterBar(
     ) {
         options.forEach { option ->
             val selected = option.filter == selectedFilter
-            val bg = if (selected) accentPalette.tintContainer else unselectedBg
-            val border = if (selected) accentPalette.tintBorder else unselectedBorder
-            val labelColor = if (selected) accentPalette.primary else unselectedText
-            val countColor = if (selected) accentPalette.primary.copy(alpha = 0.85f) else unselectedCountText
+            val chipShape = animateCornersAsState(
+                if (selected) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
+            )
+            val bg by animateColorAsState(
+                targetValue = if (selected) accentPalette.tintContainer else unselectedBg,
+                animationSpec = FluidMotion.defaultTween(160),
+                label = "searchFilterBg"
+            )
+            val border by animateColorAsState(
+                targetValue = if (selected) accentPalette.tintBorder else unselectedBorder,
+                animationSpec = FluidMotion.defaultTween(160),
+                label = "searchFilterBorder"
+            )
+            val labelColor by animateColorAsState(
+                targetValue = if (selected) accentPalette.primary else unselectedText,
+                animationSpec = FluidMotion.defaultTween(160),
+                label = "searchFilterLabel"
+            )
+            val countColor by animateColorAsState(
+                targetValue = if (selected) accentPalette.primary.copy(alpha = 0.85f) else unselectedCountText,
+                animationSpec = FluidMotion.defaultTween(160),
+                label = "searchFilterCount"
+            )
 
             Row(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(bg, CircleShape)
-                    .border(if (selected) 1.dp else 0.75.dp, border, CircleShape)
+                    .clip(chipShape)
+                    .background(bg, chipShape)
+                    .border(if (selected) 1.dp else 0.75.dp, border, chipShape)
                     .clickable(role = Role.Tab, onClick = { onSelect(option.filter) })
                     .pointerHoverIcon(PointerIcon.Hand)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -477,7 +515,8 @@ private fun ResultCard(
     isTrackInPlaylist: ((FullTrackInfo) -> Boolean)? = null,
     onDeleteTrack: ((trackId: String, trackTitle: String, artistName: String) -> Unit)? = null,
     onAddToPlaylist: ((FullTrackInfo) -> Unit)? = null,
-    designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS
+    designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
+    modifier: Modifier = Modifier
 ) {
     val track = item.track
     if (item.type == "track" && track != null) {
@@ -519,7 +558,8 @@ private fun ResultCard(
                 onAddToPlaylist = if (onAddToPlaylist != null) {
                     { onAddToPlaylist(fullTrack) }
                 } else null
-            )
+            ),
+            modifier = modifier
         )
         return
     }
@@ -537,6 +577,7 @@ private fun ResultCard(
                     artist.likesCount?.takeIf { it > 0 }?.let { "${formatCompactCount(it)} лайков" } ?: ""
                 ),
                 onClick = { onArtistClick(artist.id) },
+                modifier = modifier,
                 designStyle = designStyle,
                 entityType = "artist",
                 coverUri = artist.effectiveCoverUri,
@@ -550,6 +591,7 @@ private fun ResultCard(
                 typeLabel = "Плейлист",
                 meta = listOf(if (playlist.trackCount > 0) "${playlist.trackCount} треков" else ""),
                 onClick = { onPlaylistClick(playlist) },
+                modifier = modifier,
                 designStyle = designStyle,
                 entityType = "playlist",
                 coverUri = playlist.coverUri,
@@ -575,6 +617,7 @@ private fun ResultCard(
                     if (album.trackCount > 0) "${album.trackCount} треков" else ""
                 ),
                 onClick = { onAlbumClick?.invoke(album.id, album.title) },
+                modifier = modifier,
                 designStyle = designStyle,
                 entityType = "album",
                 coverUri = album.effectiveCoverUri,
@@ -590,6 +633,7 @@ private fun ResultCard(
             title = wave?.title ?: "Моя Волна",
             subtitle = wave?.subTitle,
             onClick = { wave?.let { onWaveClick?.invoke(it) } },
+            modifier = modifier,
             isBestResult = isBestResult
         )
         return
@@ -615,7 +659,7 @@ private fun ResultCard(
     val waveShape = RoundedCornerShape(18.dp)
 
     GlassBox(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = waveShape,
         style = GlassStyle.ULTRA_THIN,
         tintColor = null,

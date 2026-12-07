@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -129,12 +130,14 @@ fun LiquidGlassHomeHub(
                 .fillMaxSize()
                 .verticalScroll(scrollState)
                 .padding(bottom = bottomPadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. Заголовок страницы (iOS Large Title)
+            val columnModifier = Modifier.contentColumn(960.dp)
+
+            // 1. Заголовок страницы (Large Title)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = columnModifier
                     .padding(top = topPadding)
                     .padding(horizontal = 4.dp)
                     .padding(top = 4.dp),
@@ -161,7 +164,7 @@ fun LiquidGlassHomeHub(
                 isDarkTheme = isDarkTheme,
                 onOpenMediaLibrary = onOpenMediaLibrary,
                 onOpenDevices = onOpenDevices,
-                modifier = Modifier.fillMaxWidth()
+                modifier = columnModifier
             )
 
             // 3. Продолжить воспроизведение (поднято сразу под Bento-сетку)
@@ -172,11 +175,11 @@ fun LiquidGlassHomeHub(
                     backdropHazeState = backdropHazeState,
                     isDarkTheme = isDarkTheme,
                     onResume = { viewModel.resumeLastSession(lastSession) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = columnModifier
                 )
             }
 
-            // 4. Персональные подборки (чистые постеры Apple Music)
+            // 4. Персональные подборки
             if (viewModel.personalPlaylists.isNotEmpty()) {
                 LiquidPersonalPlaylistsSection(
                     items = viewModel.personalPlaylists,
@@ -188,7 +191,7 @@ fun LiquidGlassHomeHub(
                             viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = columnModifier
                 )
             }
 
@@ -210,7 +213,7 @@ fun LiquidGlassHomeHub(
                         }
                     },
                     onOpenMediaLibrary = onOpenMediaLibrary,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = columnModifier
                 )
             }
         }
@@ -374,7 +377,7 @@ private fun BentoHeroAndQuickSection(
         is YamSyncConnectionState.Syncing -> Color(0xFF2DD881) to "Синхр..."
         is YamSyncConnectionState.Hosting -> Color(0xFFF59E0B) to "Ожидание"
         is YamSyncConnectionState.Connecting -> Color(0xFFF59E0B) to "Связь..."
-        is YamSyncConnectionState.Disconnected -> Color.White.copy(alpha = if (isDarkTheme) 0.40f else 0.35f) to "Устройства"
+        is YamSyncConnectionState.Disconnected -> Color.White.copy(alpha = if (isDarkTheme) 0.40f else 0.35f) to "Wi-Fi синхронизация"
     }
 
     val likesCount = viewModel.likedTrackIds.size
@@ -474,7 +477,7 @@ private fun BentoHeroAndQuickSection(
                     }
 
                     BentoPrimaryActionTile(
-                        title = "Устройства YamSync",
+                        title = "Устройства",
                         subtitle = devicesSubtitle,
                         icon = Icons.Filled.Devices,
                         accentColor = accentPalette.syncAccent,
@@ -576,7 +579,7 @@ private fun BentoHeroAndQuickSection(
                             .fillMaxHeight()
                     )
                     BentoCompactTile(
-                        title = "YamSync",
+                        title = "Устройства",
                         subtitle = if (syncState !is YamSyncConnectionState.Disconnected) devicesSubtitle else null,
                         icon = Icons.Filled.Devices,
                         accentColor = accentPalette.syncAccent,
@@ -734,6 +737,18 @@ private fun BentoWaveHeroCard(
             )
         }
 
+        val heroSurfaceColor = when {
+            waveCoverBitmap != null -> Color(0xFF14141A)
+            isWaveActive -> primaryGlow
+            else -> accentPalette.waveStart
+        }
+        val contrast = remember(heroSurfaceColor) {
+            resolveContrastContentPalette(heroSurfaceColor)
+        }
+        val titleShadow = if (contrast.useTextShadow) {
+            Shadow(color = Color.Black.copy(alpha = 0.28f), offset = Offset(0f, 1.5f), blurRadius = 5f)
+        } else null
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -747,9 +762,9 @@ private fun BentoWaveHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.24f),
+                    color = contrast.badgeBackground,
                     shape = RoundedCornerShape(100.dp),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.34f))
+                    border = BorderStroke(0.5.dp, contrast.badgeBorder)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -759,7 +774,7 @@ private fun BentoWaveHeroCard(
                         Icon(
                             imageVector = Icons.Filled.Waves,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = contrast.primaryContent,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
@@ -769,7 +784,7 @@ private fun BentoWaveHeroCard(
                                 letterSpacing = 0.7.sp,
                                 fontSize = 9.5.sp
                             ),
-                            color = Color.White,
+                            color = contrast.primaryContent,
                             maxLines = 1
                         )
                     }
@@ -778,7 +793,7 @@ private fun BentoWaveHeroCard(
                 if (viewModel.isWaveLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
-                        color = Color.White,
+                        color = contrast.primaryContent,
                         strokeWidth = 2.dp
                     )
                 }
@@ -793,7 +808,8 @@ private fun BentoWaveHeroCard(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 19.sp,
                             lineHeight = 22.sp,
-                            color = Color.White
+                            color = contrast.primaryContent,
+                            shadow = titleShadow
                         ),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -801,7 +817,7 @@ private fun BentoWaveHeroCard(
                     Text(
                         text = heroSubtitle,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = Color.White.copy(alpha = 0.86f),
+                            color = contrast.secondaryContent,
                             fontSize = 11.5.sp,
                             lineHeight = 14.sp
                         ),
@@ -817,9 +833,9 @@ private fun BentoWaveHeroCard(
                 ) {
                     // Стеклянная кнопка выбора темы волны
                     Surface(
-                        color = Color.White.copy(alpha = 0.18f),
+                        color = contrast.badgeBackground,
                         shape = RoundedCornerShape(100.dp),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.35f)),
+                        border = BorderStroke(0.75.dp, contrast.badgeBorder),
                         modifier = Modifier
                             .clip(RoundedCornerShape(100.dp))
                             .clickable(onClick = onOpenThemes)
@@ -836,12 +852,12 @@ private fun BentoWaveHeroCard(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
                                 ),
-                                color = Color.White
+                                color = contrast.primaryContent
                             )
                             Icon(
                                 imageVector = Icons.Filled.ChevronRight,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = contrast.primaryContent,
                                 modifier = Modifier.size(14.dp)
                             )
                         }

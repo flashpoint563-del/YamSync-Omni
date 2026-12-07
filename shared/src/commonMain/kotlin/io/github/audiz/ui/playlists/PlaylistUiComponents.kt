@@ -6,7 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
+import io.github.audiz.ui.animateCornersAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
@@ -345,13 +348,15 @@ internal fun PlaylistPlayButton(
 @Composable
 internal fun PlaylistCardSurface(
     modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(16.dp),
     hasAccentStripe: Boolean = true,
     stripeColor: Color = MaterialTheme.colorScheme.primary,
     content: @Composable () -> Unit
 ) {
+    val resolvedShape = if (shape is CornerBasedShape) animateCornersAsState(shape) else shape
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = resolvedShape,
         color = Color.White.copy(alpha = 0.065f),
         border = BorderStroke(
             width = 0.75.dp,
@@ -363,7 +368,7 @@ internal fun PlaylistCardSurface(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(resolvedShape)
                 ) {
                     Box(
                         modifier = Modifier

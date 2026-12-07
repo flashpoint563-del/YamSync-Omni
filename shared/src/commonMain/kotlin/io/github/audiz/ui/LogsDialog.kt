@@ -2,6 +2,7 @@ package io.github.audiz.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,101 +53,147 @@ fun LogsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val bodyContent: @Composable () -> Unit = {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                GlassDialogHeader(
-                    title = "Журнал логов",
-                    subtitle = "Файл: ${getLogFilePath()}",
-                    icon = Icons.Filled.Description,
-                    onDismiss = onDismiss
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GlassPrimaryButton(
-                        onClick = {
-                            val text = AppLogger.getLogsText()
-                            clipboardManager.setText(AnnotatedString(text))
-                            copiedText = "Скопировано!"
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (copiedText != null) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(copiedText ?: "Скопировать всё", fontSize = 12.sp)
-                    }
-
-                    GlassDangerButton(
-                        onClick = { AppLogger.clear() },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Очистить", fontSize = 12.sp)
-                    }
-                }
-
-                val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
-                val logShape = if (isDejaVu) DejaVuShapes.LcdShape else RoundedCornerShape(16.dp)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .then(
-                            if (isDejaVu) {
-                                Modifier.winampInsetLcd(bevelWidth = 1.5.dp, showDotGrid = false)
-                            } else {
-                                Modifier
-                                    .background(
-                                        color = Color.Black.copy(alpha = 0.28f),
-                                        shape = logShape
-                                    )
-                                    .border(0.75.dp, Color.White.copy(alpha = 0.13f), logShape)
-                            }
-                        )
-                        .padding(10.dp)
-                ) {
-                    if (logs.isEmpty()) {
-                        Text(
-                            text = "Логов пока нет",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isDejaVu) DejaVuColors.LcdGreenMuted else Color.White.copy(alpha = 0.60f),
-                            modifier = Modifier.align(Alignment.Center)
-                        )
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize()
+            val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+            val headerBackdrop = remember { HeaderBackdropState() }
+            CompositionLocalProvider(LocalHeaderBackdrop provides headerBackdrop) {
+                FloatingBarsLayout(
+                    modifier = Modifier.fillMaxSize(),
+                    topBar = {
+                        GlassFloatingDialogHeader(
+                            title = "Журнал логов",
+                            subtitle = "Файл: ${getLogFilePath()}",
+                            icon = Icons.Filled.Description,
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                            onDismiss = onDismiss
                         ) {
-                            items(logs) { logLine ->
-                                val color = when {
-                                    logLine.startsWith("[ERROR]") -> MaterialTheme.colorScheme.error
-                                    logLine.startsWith("[WARN]") -> Color(0xFFFFA000)
-                                    logLine.startsWith("[INFO]") -> if (isDejaVu) DejaVuColors.LcdGreenBright else MaterialTheme.colorScheme.primary
-                                    else -> if (isDejaVu) DejaVuColors.LcdGreen else Color.White.copy(alpha = 0.90f)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            if (isDejaVu) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GlassPrimaryButton(
+                                        onClick = {
+                                            val text = AppLogger.getLogsText()
+                                            clipboardManager.setText(AnnotatedString(text))
+                                            copiedText = "Скопировано!"
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedText != null) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(copiedText ?: "Скопировать всё", fontSize = 12.sp)
+                                    }
+
+                                    GlassDangerButton(
+                                        onClick = { AppLogger.clear() },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Очистить", fontSize = 12.sp)
+                                    }
                                 }
-                                Text(
-                                    text = logLine,
-                                    color = color,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.padding(vertical = 2.dp)
-                                )
+                            } else {
+                                ButtonGroupRow(modifier = Modifier.fillMaxWidth()) {
+                                    val copyInteraction = remember { MutableInteractionSource() }
+                                    val clearInteraction = remember { MutableInteractionSource() }
+                                    GlassPrimaryButton(
+                                        onClick = {
+                                            val text = AppLogger.getLogsText()
+                                            clipboardManager.setText(AnnotatedString(text))
+                                            copiedText = "Скопировано!"
+                                        },
+                                        shape = ConnectedShapes.Pill.inRow(0, 2),
+                                        interactionSource = copyInteraction,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.buttonGroupItem(copyInteraction)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedText != null) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(copiedText ?: "Скопировать всё", fontSize = 12.sp, maxLines = 1)
+                                    }
+
+                                    GlassDangerButton(
+                                        onClick = { AppLogger.clear() },
+                                        shape = ConnectedShapes.Pill.inRow(1, 2),
+                                        interactionSource = clearInteraction,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.buttonGroupItem(clearInteraction)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Очистить", fontSize = 12.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ) { topHeight, _ ->
+                    val logShape = if (isDejaVu) DejaVuShapes.LcdShape else RoundedCornerShape(16.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 16.dp, end = 16.dp, top = topHeight + 4.dp, bottom = 16.dp)
+                            .then(
+                                if (isDejaVu) {
+                                    Modifier.winampInsetLcd(bevelWidth = 1.5.dp, showDotGrid = false)
+                                } else {
+                                    Modifier
+                                        .background(
+                                            color = Color.Black.copy(alpha = 0.28f),
+                                            shape = logShape
+                                        )
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.13f), logShape)
+                                }
+                            )
+                            .padding(10.dp)
+                    ) {
+                        TrackHeaderBackdrop(listState)
+                        if (logs.isEmpty()) {
+                            Text(
+                                text = "Логов пока нет",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isDejaVu) DejaVuColors.LcdGreenMuted else Color.White.copy(alpha = 0.60f),
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(logs) { logLine ->
+                                    val color = when {
+                                        logLine.startsWith("[ERROR]") -> MaterialTheme.colorScheme.error
+                                        logLine.startsWith("[WARN]") -> Color(0xFFFFA000)
+                                        logLine.startsWith("[INFO]") -> if (isDejaVu) DejaVuColors.LcdGreenBright else MaterialTheme.colorScheme.primary
+                                        else -> if (isDejaVu) DejaVuColors.LcdGreen else Color.White.copy(alpha = 0.90f)
+                                    }
+                                    Text(
+                                        text = logLine,
+                                        color = color,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -156,7 +203,7 @@ fun LogsDialog(
 
         AppDialogSurface(
             modifier = Modifier
-                .fillMaxWidth()
+                .contentColumn(LiquidGlassTokens.WideContentMaxWidth)
                 .padding(horizontal = 8.dp, vertical = 12.dp)
                 .fillMaxHeight(0.92f),
             isDarkTheme = isDarkTheme

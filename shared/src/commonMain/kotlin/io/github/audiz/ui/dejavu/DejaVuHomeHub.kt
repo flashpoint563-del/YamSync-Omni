@@ -156,7 +156,7 @@ private fun DejaVuWaveAndQuickSection(
         is YamSyncConnectionState.Syncing -> Triple(true, DejaVuColors.LcdCyan, "Синхр...")
         is YamSyncConnectionState.Hosting -> Triple(true, DejaVuColors.LcdAmber, "Ожидание")
         is YamSyncConnectionState.Connecting -> Triple(true, DejaVuColors.LcdAmber, "Связь...")
-        is YamSyncConnectionState.Disconnected -> Triple(false, DejaVuColors.LedOff, "Устройства")
+        is YamSyncConnectionState.Disconnected -> Triple(false, DejaVuColors.LedOff, "Wi-Fi синхронизация")
     }
 
     val likesCount = viewModel.likedTrackIds.size
@@ -230,7 +230,7 @@ private fun DejaVuWaveAndQuickSection(
                         )
                     }
                     DejaVuQuickActionTile(
-                        title = "YAMSYNC",
+                        title = "УСТРОЙСТВА",
                         subtitle = devicesSubtitle,
                         icon = Icons.Filled.Devices,
                         accentColor = DejaVuColors.LcdCyan,
@@ -293,7 +293,7 @@ private fun DejaVuWaveAndQuickSection(
                         modifier = Modifier.weight(1f)
                     )
                     DejaVuQuickCompactTile(
-                        title = "YAMSYNC",
+                        title = "УСТРОЙСТВА",
                         subtitle = if (syncState !is YamSyncConnectionState.Disconnected) devicesSubtitle else null,
                         icon = Icons.Filled.Devices,
                         accentColor = DejaVuColors.LcdCyan,

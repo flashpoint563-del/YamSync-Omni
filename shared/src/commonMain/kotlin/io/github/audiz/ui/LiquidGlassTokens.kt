@@ -17,19 +17,46 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+
 /**
  * 💎 Дизайн-токены и эффекты для стиля "Liquid Glass".
  */
 object LiquidGlassTokens {
+    // Вложенная шкала скруглений (Morphe nested corner scale)
+    val CornerInner: Dp = 4.dp
+    val CornerSmall: Dp = 8.dp
+    val CornerMedium: Dp = 12.dp
+    val CornerLarge: Dp = 16.dp
+    val CornerCard: Dp = 18.dp
+    val CornerSheet: Dp = 26.dp
+
+    // Единые отступы и промежутки
+    val SpaceSmall: Dp = 8.dp
+    val SpaceMedium: Dp = 12.dp
+    val SpaceLarge: Dp = 16.dp
+    val SegmentGap: Dp = 2.dp
+
+    // Ограничения ширины для читаемости на широких экранах (Desktop / Планшеты)
+    val ContentMaxWidth: Dp = 640.dp
+    val WideContentMaxWidth: Dp = 880.dp
+    val DialogMaxWidth: Dp = 620.dp
+
+    // Единые тайминги анимаций
+    const val ANIMATION_DURATION_MS: Int = 220
+    const val ANIMATION_DURATION_SHORT_MS: Int = 180
+    const val DIALOG_SCALE: Float = 0.95f
+
     // Формы и скругления
-    // Apple Liquid Glass: умеренное скругление суперэллипса вместо вытянутой таблетки
+    // Умеренное скругление суперэллипса вместо вытянутой таблетки
     val MiniPlayerCornerRadius: Dp = 22.dp
     val MiniPlayerShape: Shape = RoundedCornerShape(MiniPlayerCornerRadius)
 
-    val CardCornerRadius: Dp = 18.dp
+    val CardCornerRadius: Dp = CornerCard
     val CardShape: Shape = RoundedCornerShape(CardCornerRadius)
 
-    val DialogCornerRadius: Dp = 26.dp
+    val DialogCornerRadius: Dp = CornerSheet
     val DialogShape: Shape = RoundedCornerShape(DialogCornerRadius)
 
     val PillCornerRadius: Dp = 22.dp
@@ -50,6 +77,12 @@ object LiquidGlassTokens {
     val LiquidAccentPink = Color(0xFFFA2D48)
     val LiquidAccentPurple = Color(0xFF9D4EDD)
 }
+
+/**
+ * Ограничивает ширину колонки контента на широких экранах, сохраняя полную ширину на телефонах.
+ */
+fun Modifier.contentColumn(maxWidth: Dp = LiquidGlassTokens.ContentMaxWidth): Modifier =
+    this.widthIn(max = maxWidth).fillMaxWidth()
 
 /**
  * 🪟 Модификатор матового стекла с градиентным бликом на гранях (Liquid Frosted Glass)

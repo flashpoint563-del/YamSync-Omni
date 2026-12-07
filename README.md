@@ -30,6 +30,7 @@
 ---
 
 ### 📜 Что нового в YamSync Omni
+- **🌊 Fluid UI Motion, Morphe-настройки и живой поиск (v1.1.7):** фреймворк микроанимаций и микрофизики интерфейса (`FluidUiMotion`), связано-составные формы со сглаженными стыками (`ConnectedShapes`), реструктурированный хаб настроек (Morphe) с живым поиском (`SETTINGS_SEARCH_CATALOG`), обновлённый раздел «О приложении» и адаптация всех модальных диалогов и списков.
 - **🔍 Группировка поиска, локализация жанров и очереди «Далее» (v1.1.6):** структурированная группировка поиска по разделам (Лучший результат, Треки, Исполнители, Альбомы, Плейлисты), русская локализация жанров (`GenreLocalization`), доработанное управление очередью воспроизведения «Далее» (Up Next), кроссплатформенный парсер аудиозаголовков (`AudioHeaderParser`) и оптимизация DSP-спектроанализатора.
 - **🎛️ Задержка спектра и низкоуровневая DSP-синхронизация (v1.1.5):** перехват presentation timestamp ExoPlayer с измерением точной физической задержки `AudioTrack.getCurrentPositionUs()` (от 10 до 1500 мс), мгновенная очистка очереди задержек (`clearDelayQueue`/`reset`) при паузе/перемотке для устранения запаздывания спектра и улучшенная плавная баллистика затухания.
 - **📻 Металлический скроллбар и доработка стиля «Deja Vu» (v1.1.5):** аутентичный вертикальный скроллбар Winamp (`WinampScrollbar`) с шаговыми кнопками `▲`/`▼` и перетаскиванием, 3D-градиенты (`winampOutsetBevel`), канавки `winampInnerGroove`, GPU-оптимизация LCD-сетки (`PathEffect.dashPathEffect`), контрастное выделение активного трека белым цветом (`#FFFFFF`) и адаптация экранов исполнителей, альбомов, поиска, караоке и настроек под стиль Winamp.
@@ -68,38 +69,38 @@
   <table align="center">
     <tr align="center" valign="top">
       <td align="center" width="25%">
-        <img src="docs/screenshots/main_screen.jpg?v=1.1.2" width="195" alt="Главная и Моя Волна (Bento)"><br>
-        <sub><b>🌊 Главная (Bento)</b></sub>
+        <img src="docs/screenshots/main_screen.jpg" width="195" alt="Главная и Моя Волна (Bento)"><br>
+        <sub><b>🌊 Главная</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/player.jpg?v=1.1.2" width="195" alt="Плеер Liquid Glass"><br>
-        <sub><b>💎 Плеер Liquid Glass</b></sub>
+        <img src="docs/screenshots/player.jpg" width="195" alt="Плеер Liquid Glass"><br>
+        <sub><b>🎵 Плеер</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/lyrics.jpg?v=1.1.2" width="195" alt="Синхронизированный текст"><br>
+        <img src="docs/screenshots/lyrics.jpg" width="195" alt="Синхронизированный текст"><br>
         <sub><b>🎤 Тексты песен</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/album_screen.jpg?v=1.1.2" width="195" alt="Экран альбома и треклист"><br>
+        <img src="docs/screenshots/album_screen.jpg" width="195" alt="Экран альбома и треклист"><br>
         <sub><b>💿 Альбом и треклист</b></sub>
       </td>
     </tr>
     <tr align="center" valign="top">
       <td align="center" width="25%">
-        <img src="docs/screenshots/artist_profile.jpg?v=1.1.2" width="195" alt="Профиль исполнителя и дискография"><br>
-        <sub><b>👤 Профиль исполнителя</b></sub>
+        <img src="docs/screenshots/search_results.jpg" width="195" alt="Результаты поиска"><br>
+        <sub><b>🔍 Результаты поиска</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/tracks_list.jpg?v=1.1.2" width="195" alt="Плейлисты, пакетная загрузка и ИИ-метки"><br>
+        <img src="docs/screenshots/tracks_list.jpg" width="195" alt="Плейлисты, пакетная загрузка и ИИ-метки"><br>
         <sub><b>📜 Мне нравится и ИИ-метки</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/viper_dsp.jpg?v=1.1.2" width="195" alt="ViPER DSP и Peak Limiter"><br>
-        <sub><b>🎛️ ViPER DSP и Limiter</b></sub>
+        <img src="docs/screenshots/settings.jpg" width="195" alt="Настройки и темы"><br>
+        <sub><b>⚙️ Настройки</b></sub>
       </td>
       <td align="center" width="25%">
-        <img src="docs/screenshots/settings.jpg?v=1.1.2" width="195" alt="Настройки и темы"><br>
-        <sub><b>⚙️ Настройки и темы</b></sub>
+        <img src="docs/screenshots/Deja_vu.jpg" width="195" alt="Стиль оформления Deja Vu"><br>
+        <sub><b>📼 Стиль оформления Deja Vu</b></sub>
       </td>
     </tr>
   </table>
