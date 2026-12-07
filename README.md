@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Platforms-Desktop_%7C_Android_%7C_Auto-2ea44f" alt="Platforms">
   <img src="https://img.shields.io/badge/Storage-Offline--First_%7C_Local_Playlists-blue" alt="Offline-First">
   <img src="https://img.shields.io/badge/Sync-YamSync_P2P_%7C_Local_Wi--Fi-success" alt="P2P Sync">
-  <img src="https://img.shields.io/badge/Audio-10--Band_EQ_%7C_ViPER-DSP-orange" alt="Audio Features">
+  <img src="https://img.shields.io/badge/Audio-10--Band_EQ_%7C_ViPER_DSP-orange" alt="Audio Features">
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL v3">
   </a>
