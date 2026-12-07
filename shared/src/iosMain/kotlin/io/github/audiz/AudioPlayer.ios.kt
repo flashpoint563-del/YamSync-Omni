@@ -122,6 +122,7 @@ actual class AudioPlayer actual constructor() {
     private var nearEndThresholdMs: Long = 8500L
     private var expectedDurationMs: Long = 0L
     private var hasTriggeredNearEnd: Boolean = false
+    private var leadingSilenceSkipArmed: Boolean = false
 
     actual fun setOnNearEndListener(listener: (() -> Unit)?) {
         onNearEndListener = listener
@@ -132,6 +133,10 @@ actual class AudioPlayer actual constructor() {
         if (expectedDurationMs > 0L) {
             this.expectedDurationMs = expectedDurationMs
         }
+    }
+
+    actual fun setLeadingSilenceSkipArmed(armed: Boolean) {
+        leadingSilenceSkipArmed = armed
     }
 
     private fun detachTimeObserver() {
@@ -459,6 +464,7 @@ actual class AudioPlayer actual constructor() {
     }
 
     actual fun seekTo(positionMs: Long) {
+        leadingSilenceSkipArmed = false
         val seconds = positionMs / 1000.0
         val targetTime = CMTimeMakeWithSeconds(seconds, 1000)
         IosSpectrumFeed.reset()

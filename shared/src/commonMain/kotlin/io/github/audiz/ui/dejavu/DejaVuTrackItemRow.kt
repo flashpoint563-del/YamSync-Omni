@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDownload
@@ -49,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.audiz.ai.rememberArtistAiStatus
 import io.github.audiz.ai.rememberTrackAiStatus
+import io.github.audiz.censor.LocalOnSelectTrackSource
+import io.github.audiz.censor.rememberTrackLocalSubstitution
+import io.github.audiz.censor.rememberTrackSourceStatus
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.TrackOrigin
 import io.github.audiz.models.effectiveCoverUri
@@ -57,6 +61,7 @@ import io.github.audiz.ui.AppDropdownMenu
 import io.github.audiz.ui.NowPlayingIndicator
 import io.github.audiz.ui.TrackItemActions
 import io.github.audiz.ui.TrackItemState
+import io.github.audiz.ui.TrackSourceBadge
 import io.github.audiz.ui.rememberCoverBitmap
 
 /**
@@ -205,6 +210,12 @@ fun DejaVuTrackItemRow(
             }
 
             val aiStatus = rememberTrackAiStatus(track)
+            val sourceStatus = rememberTrackSourceStatus(track)
+            val localSubStatus = rememberTrackLocalSubstitution(track)
+            val isLocalSubstituted = state.trackOrigin != TrackOrigin.LOCAL_FILE && localSubStatus.isLocalSubstituted
+            val localOnSelectSource = LocalOnSelectTrackSource.current
+            val effectiveSelectSource: (() -> Unit)? = actions.onSelectAudioSource
+                ?: localOnSelectSource?.let { cb -> { cb(track) } }
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -229,6 +240,13 @@ fun DejaVuTrackItemRow(
                         AiContentBadge(
                             description = "Трек создан с помощью ИИ (Slopless)",
                             compact = true
+                        )
+                    }
+                    if (sourceStatus.hasBadge) {
+                        TrackSourceBadge(
+                            status = sourceStatus,
+                            compact = true,
+                            onClick = effectiveSelectSource
                         )
                     }
                 }
@@ -278,7 +296,7 @@ fun DejaVuTrackItemRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (state.trackOrigin != TrackOrigin.LOCAL_FILE && state.isDownloaded && !state.isDownloading) {
+                if (state.trackOrigin != TrackOrigin.LOCAL_FILE && (state.isDownloaded || isLocalSubstituted) && !state.isDownloading) {
                     Box(
                         modifier = Modifier
                             .size(16.dp)
@@ -369,19 +387,50 @@ fun DejaVuTrackItemRow(
 
                             if (state.trackOrigin != TrackOrigin.LOCAL_FILE) {
                                 DropdownMenuItem(
-                                    text = { Text(if (state.isDownloaded) "Скачано на устройство" else "Скачать на диск") },
+                                    text = {
+                                        Text(
+                                            when {
+                                                state.isDownloaded -> "Скачано на устройство"
+                                                isLocalSubstituted -> "Локальный файл (ЛОК)"
+                                                else -> "Скачать на диск"
+                                            }
+                                        )
+                                    },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (state.isDownloaded) Icons.Filled.Check else Icons.Filled.CloudDownload,
+                                            imageVector = if (state.isDownloaded || isLocalSubstituted) Icons.Filled.Check else Icons.Filled.CloudDownload,
                                             contentDescription = null,
-                                            tint = if (state.isDownloaded) DejaVuColors.LcdGreenBright else Color.Unspecified
+                                            tint = if (state.isDownloaded || isLocalSubstituted) DejaVuColors.LcdGreenBright else Color.Unspecified
                                         )
                                     },
                                     onClick = {
                                         menuExpanded = false
-                                        actions.onDownload()
+                                        if (isLocalSubstituted && !state.isDownloaded && effectiveSelectSource != null) {
+                                            effectiveSelectSource()
+                                        } else {
+                                            actions.onDownload()
+                                        }
                                     }
                                 )
+                                if (effectiveSelectSource != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Источник воспроизведения...") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.AutoFixHigh,
+                                                contentDescription = null,
+                                                tint = if (sourceStatus.isOverridden) DejaVuColors.LcdAmber else Color.Unspecified
+                                            )
+                                        },
+                                        trailingIcon = if (sourceStatus.hasBadge) {
+                                            { TrackSourceBadge(status = sourceStatus, compact = true) }
+                                        } else null,
+                                        onClick = {
+                                            menuExpanded = false
+                                            effectiveSelectSource()
+                                        }
+                                    )
+                                }
                             }
 
                             if ((state.isDownloaded || state.trackOrigin == TrackOrigin.LOCAL_FILE) && actions.onDelete != null) {
@@ -494,6 +543,11 @@ fun DejaVuSearchTrackRow(
     val subtitle = listOfNotNull(artists.takeIf { it.isNotBlank() }, album).joinToString(" • ")
         .ifBlank { "Яндекс Музыка" }
     val aiStatus = rememberTrackAiStatus(track)
+    val searchSourceStatus = rememberTrackSourceStatus(track)
+    val searchLocalSubStatus = rememberTrackLocalSubstitution(track)
+    val isSearchLocalSubstituted = state.trackOrigin != TrackOrigin.LOCAL_FILE && searchLocalSubStatus.isLocalSubstituted
+    val searchSelectSource = actions.onSelectAudioSource
+        ?: LocalOnSelectTrackSource.current?.let { cb -> { cb(track) } }
 
     WinampPanel(
         modifier = modifier.fillMaxWidth(),
@@ -586,6 +640,13 @@ fun DejaVuSearchTrackRow(
                         if (aiStatus.isAiTrack) {
                             AiContentBadge(description = "Трек создан с помощью ИИ (Slopless)", compact = true)
                         }
+                        if (searchSourceStatus.hasBadge) {
+                            TrackSourceBadge(
+                                status = searchSourceStatus,
+                                compact = true,
+                                onClick = searchSelectSource
+                            )
+                        }
                         Spacer(modifier = Modifier.weight(1f))
                         if (track.durationMs > 0L) {
                             Text(
@@ -666,6 +727,27 @@ fun DejaVuSearchTrackRow(
                     )
                 }
 
+                if (state.trackOrigin != TrackOrigin.LOCAL_FILE && searchSelectSource != null) {
+                    WinampChassisButton(
+                        onClick = searchSelectSource,
+                        selected = searchSourceStatus.isOverridden,
+                        minHeight = 36.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoFixHigh,
+                            contentDescription = "Источник воспроизведения",
+                            tint = if (searchSourceStatus.isOverridden || searchSourceStatus.hasBadge) {
+                                DejaVuColors.LcdAmber
+                            } else {
+                                DejaVuColors.TextPrimary
+                            },
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+
                 if (state.isDownloading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp).padding(3.dp),
@@ -673,14 +755,21 @@ fun DejaVuSearchTrackRow(
                         color = DejaVuColors.LcdAmber
                     )
                 } else {
+                    val effectiveSaved = state.isDownloaded || isSearchLocalSubstituted
                     WinampLedToggleButton(
-                        label = if (state.isDownloaded) "SAVED" else "SAVE",
-                        checked = state.isDownloaded,
-                        icon = if (state.isDownloaded) Icons.Filled.Check else Icons.Filled.CloudDownload,
-                        onClick = actions.onDownload,
+                        label = if (effectiveSaved) "SAVED" else "SAVE",
+                        checked = effectiveSaved,
+                        icon = if (effectiveSaved) Icons.Filled.Check else Icons.Filled.CloudDownload,
+                        onClick = {
+                            if (isSearchLocalSubstituted && !state.isDownloaded && searchSelectSource != null) {
+                                searchSelectSource()
+                            } else {
+                                actions.onDownload()
+                            }
+                        },
                         minHeight = 36.dp
                     )
-                    if (state.isDownloaded && actions.onDelete != null) {
+                    if (state.isDownloaded && state.trackOrigin != TrackOrigin.LOCAL_FILE && actions.onDelete != null) {
                         WinampChassisButton(
                             onClick = actions.onDelete,
                             minHeight = 36.dp,

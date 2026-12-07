@@ -106,7 +106,7 @@ class AudioResourceLoaderDelegate(
                     while (pos <= targetEnd && isActive) {
                         val chunkEnd = minOf(pos + chunkSize - 1L, targetEnd)
                         val enc = repository.fetchEncryptedRange(meta.directUrl, pos, chunkEnd)
-                        val dec = decryptAesCtrChunk(enc, meta.aesKey, pos)
+                        val dec = if (meta.aesKey.isEmpty()) enc else decryptAesCtrChunk(enc, meta.aesKey, pos)
 
                         dec.usePinned { pinned ->
                             val nsData = NSData.create(bytes = pinned.addressOf(0), length = dec.size.toULong())

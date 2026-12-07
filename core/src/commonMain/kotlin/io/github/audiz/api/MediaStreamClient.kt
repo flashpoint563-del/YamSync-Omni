@@ -7,6 +7,7 @@ import io.github.audiz.models.BatchDownloadResponse
 import io.github.audiz.models.BatchTrackDownloadInfo
 import io.github.audiz.models.DownloadedTrackAudio
 import io.github.audiz.models.DownloadedTrackStreamInfo
+import io.github.audiz.models.FckCensorAudioReplacement
 import io.github.audiz.models.TrackStreamMeta
 import io.ktor.client.call.*
 import io.ktor.client.plugins.*
@@ -22,7 +23,8 @@ import kotlinx.coroutines.CancellationException
  * 🎧 Клиент загрузки и подготовки аудиопотоков, метаданных воспроизведения и обложек
  */
 class MediaStreamClient(
-    private val context: ApiSessionContext
+    private val context: ApiSessionContext,
+    private val fckCensorRegistry: FckCensorRegistry = FckCensorRegistry()
 ) {
     private val client get() = context.client
 
@@ -95,6 +97,84 @@ class MediaStreamClient(
         return parsedInfo to bitrate
     }
 
+    private suspend fun getExternalWithRedirects(
+        initialUrl: String,
+        rangeHeader: String? = null,
+        maxRedirects: Int = 5
+    ): Pair<String, HttpResponse> {
+        var currentUrl = initialUrl
+        var redirectsLeft = maxRedirects
+        while (true) {
+            val response = client.get(currentUrl) {
+                headers.remove(HttpHeaders.Authorization)
+                if (rangeHeader != null) {
+                    header("Range", rangeHeader)
+                }
+                timeout {
+                    requestTimeoutMillis = 300_000
+                    connectTimeoutMillis = 15_000
+                    socketTimeoutMillis = 30_000
+                }
+            }
+            if (response.status.value in 300..399 && redirectsLeft > 0) {
+                val loc = response.headers[HttpHeaders.Location]?.trim()
+                if (!loc.isNullOrBlank()) {
+                    currentUrl = FckCensorClient.resolveRedirectUrl(currentUrl, loc)
+                    redirectsLeft--
+                    continue
+                }
+            }
+            return currentUrl to response
+        }
+    }
+
+    private suspend fun <T> executeExternalPrepareGetWithRedirects(
+        initialUrl: String,
+        rangeHeader: String? = null,
+        requestTimeoutMs: Long = 300_000,
+        maxRedirects: Int = 5,
+        block: suspend (finalUrl: String, response: HttpResponse) -> T
+    ): T {
+        var currentUrl = initialUrl
+        var redirectsLeft = maxRedirects
+        while (true) {
+            var nextRedirect: String? = null
+            var hasResult = false
+            var capturedResult: T? = null
+            client.prepareGet(currentUrl) {
+                headers.remove(HttpHeaders.Authorization)
+                if (rangeHeader != null) {
+                    header("Range", rangeHeader)
+                }
+                timeout {
+                    requestTimeoutMillis = requestTimeoutMs
+                    connectTimeoutMillis = 15_000
+                    socketTimeoutMillis = 30_000
+                }
+            }.execute { httpResponse ->
+                if (httpResponse.status.value in 300..399 && redirectsLeft > 0) {
+                    val loc = httpResponse.headers[HttpHeaders.Location]?.trim()
+                    if (!loc.isNullOrBlank()) {
+                        nextRedirect = FckCensorClient.resolveRedirectUrl(currentUrl, loc)
+                        return@execute
+                    }
+                }
+                capturedResult = block(currentUrl, httpResponse)
+                hasResult = true
+            }
+            val redirectUrl = nextRedirect
+            if (redirectUrl != null) {
+                currentUrl = redirectUrl
+                redirectsLeft--
+                continue
+            }
+            if (hasResult) {
+                @Suppress("UNCHECKED_CAST")
+                return capturedResult as T
+            }
+        }
+    }
+
     private suspend fun streamDecryptedAudio(
         url: String,
         hexKey: String,
@@ -144,6 +224,65 @@ class MediaStreamClient(
         )
     }
 
+    private suspend fun streamUnencryptedAudio(
+        url: String,
+        durationMs: Long?,
+        onStart: suspend (codecType: String, bitrate: Int?, contentLength: Long?) -> Boolean,
+        onChunk: suspend (decryptedBytes: ByteArray, length: Int) -> Unit
+    ): DownloadedTrackStreamInfo {
+        return executeExternalPrepareGetWithRedirects(initialUrl = url) { finalUrl, httpResponse ->
+            if (httpResponse.status.value !in 200..299) {
+                throw Exception("Ошибка загрузки внешнего аудиопотока (FckCensor): HTTP ${httpResponse.status}")
+            }
+
+            val contentType = httpResponse.headers[HttpHeaders.ContentType]
+            val contentLength = httpResponse.contentLength()
+            val channel: ByteReadChannel = httpResponse.bodyAsChannel()
+            val firstBuffer = ByteArray(64 * 1024)
+            var firstRead = 0
+            while (!channel.isClosedForRead && firstRead == 0) {
+                val r = channel.readAvailable(firstBuffer, 0, firstBuffer.size)
+                if (r < 0) break
+                firstRead = r
+            }
+            val headerSlice = if (firstRead > 0) firstBuffer.copyOf(firstRead) else ByteArray(0)
+            val codecType = detectExternalAudioCodec(headerSlice, contentType, finalUrl)
+            val bitrate = estimateBitrateKbps(contentLength ?: 0L, durationMs)
+
+            if (!onStart(codecType, bitrate, contentLength)) {
+                return@executeExternalPrepareGetWithRedirects DownloadedTrackStreamInfo(
+                    type = codecType,
+                    bitrate = bitrate,
+                    totalBytesWritten = 0L,
+                    abortedByCaller = true
+                )
+            }
+
+            var totalWritten = 0L
+            if (headerSlice.isNotEmpty()) {
+                onChunk(headerSlice, headerSlice.size)
+                totalWritten += headerSlice.size
+            }
+
+            val buffer = ByteArray(256 * 1024)
+            while (!channel.isClosedForRead) {
+                val read = channel.readAvailable(buffer, 0, buffer.size)
+                if (read < 0) break
+                if (read == 0) continue
+                val slice = if (read == buffer.size) buffer else buffer.copyOf(read)
+                onChunk(slice, slice.size)
+                totalWritten += read
+            }
+
+            DownloadedTrackStreamInfo(
+                type = codecType,
+                bitrate = bitrate,
+                totalBytesWritten = totalWritten,
+                abortedByCaller = false
+            )
+        }
+    }
+
     /**
      * Потоковая загрузка и расшифровка аудиопотока трека чанками (без выделения всего файла в RAM).
      */
@@ -155,7 +294,25 @@ class MediaStreamClient(
         onChunk: suspend (decryptedBytes: ByteArray, length: Int) -> Unit
     ): DownloadedTrackStreamInfo {
         try {
-            val (parsedInfo, bitrate) = fetchParsedDownloadInfo(trackId, quality, customTimestamp)
+            val replacement = fckCensorRegistry.resolveAudioReplacement(trackId)
+            val effectiveTrackId = when (replacement) {
+                is FckCensorAudioReplacement.DirectUrl -> {
+                    CoreLogger.i("MediaStreamClient", "FckCensor потоковая загрузка по внешнему URL для трека $trackId")
+                    return streamUnencryptedAudio(
+                        url = replacement.url,
+                        durationMs = replacement.durationMs,
+                        onStart = onStart,
+                        onChunk = onChunk
+                    )
+                }
+                is FckCensorAudioReplacement.AudioSourceTrack -> {
+                    CoreLogger.i("MediaStreamClient", "FckCensor перенаправление аудио $trackId -> ${replacement.sourceTrackId}")
+                    replacement.sourceTrackId
+                }
+                null -> trackId
+            }
+
+            val (parsedInfo, bitrate) = fetchParsedDownloadInfo(effectiveTrackId, quality, customTimestamp)
             CoreLogger.d("MediaStreamClient", "Старт потоковой загрузки аудио...")
             val result = streamDecryptedAudio(
                 url = parsedInfo.url,
@@ -184,7 +341,32 @@ class MediaStreamClient(
         customTimestamp: String? = null
     ): DownloadedTrackAudio {
         try {
-            val (parsedInfo, bitrate) = fetchParsedDownloadInfo(trackId, quality, customTimestamp)
+            val replacement = fckCensorRegistry.resolveAudioReplacement(trackId)
+            val effectiveTrackId = when (replacement) {
+                is FckCensorAudioReplacement.DirectUrl -> {
+                    CoreLogger.i("MediaStreamClient", "FckCensor загрузка аудио по внешнему URL для трека $trackId")
+                    val (finalUrl, response) = getExternalWithRedirects(replacement.url)
+                    if (response.status.value !in 200..299) {
+                        throw Exception("Ошибка загрузки внешнего аудио (FckCensor): HTTP ${response.status}")
+                    }
+                    val streamBytes = response.bodyAsBytes()
+                    val codec = detectExternalAudioCodec(
+                        headerBytes = streamBytes,
+                        contentType = response.headers[HttpHeaders.ContentType],
+                        url = finalUrl
+                    )
+                    val estBitrate = estimateBitrateKbps(streamBytes.size.toLong(), replacement.durationMs)
+                    CoreLogger.i("MediaStreamClient", "Внешнее аудио загружено. Размер: ${streamBytes.size} байт, codec=$codec")
+                    return DownloadedTrackAudio(streamBytes, codec, estBitrate)
+                }
+                is FckCensorAudioReplacement.AudioSourceTrack -> {
+                    CoreLogger.i("MediaStreamClient", "FckCensor перенаправление аудио $trackId -> ${replacement.sourceTrackId}")
+                    replacement.sourceTrackId
+                }
+                null -> trackId
+            }
+
+            val (parsedInfo, bitrate) = fetchParsedDownloadInfo(effectiveTrackId, quality, customTimestamp)
 
             CoreLogger.d("MediaStreamClient", "Старт загрузки аудиопотока...")
             val streamBytes: ByteArray = client.get(parsedInfo.url) {
@@ -214,52 +396,20 @@ class MediaStreamClient(
         quality: String = "1",
         customTimestamp: String? = null
     ): TrackStreamMeta {
-        val timestamp = customTimestamp ?: (io.ktor.util.date.getTimeMillis() / 1000).toString()
-        var fileInfoUrl = context.trackSigner.signTrackUrl(trackId, quality, timestamp)
-            ?: throw Exception("Не удалось получить ссылку на поток")
-
-        if (fileInfoUrl.contains("sign=")) {
-            val urlParts = fileInfoUrl.split("sign=")
-            val baseUrl = urlParts[0]
-            val sign = urlParts[1]
-            val encodedSign = sign.replace("+", "%2B").replace("/", "%2F").replace("=", "%3D")
-            fileInfoUrl = "${baseUrl}sign=$encodedSign"
-        }
-
-        val response: HttpResponse = client.get(fileInfoUrl) {
-            applyAuthHeaders()
-            headers["x-yandex-music-client"] = "YandexMusicWebNext/1.0.0"
-            header("x-yandex-music-without-invocation-info", "1")
-        }
-
-        val rawJsonText = response.bodyAsText()
-        val parsedInfo = parseTrackDownloadInfo(rawJsonText)
-            ?: throw Exception("Не удалось распарсить JSON метаданных скачивания трека")
-
-        var bitrate: Int? = null
-        try {
-            val json = Json { ignoreUnknownKeys = true }
-            val root = json.parseToJsonElement(rawJsonText).jsonObject
-            val resultArray = root["result"] as? JsonArray
-            if (resultArray != null && resultArray.isNotEmpty()) {
-                val item = resultArray[0].jsonObject
-                bitrate = item["bitrateInKbps"]?.jsonPrimitive?.content?.toIntOrNull()
-                    ?: item["bitrate"]?.jsonPrimitive?.content?.toIntOrNull()
-            } else {
-                val resultObj = (root["result"] as? JsonObject)
-                    ?: (root["downloadInfo"] as? JsonObject)
-                    ?: root
-                bitrate = resultObj["bitrateInKbps"]?.jsonPrimitive?.content?.toIntOrNull()
-                    ?: resultObj["bitrate"]?.jsonPrimitive?.content?.toIntOrNull()
+        val replacement = fckCensorRegistry.resolveAudioReplacement(trackId)
+        val effectiveTrackId = when (replacement) {
+            is FckCensorAudioReplacement.DirectUrl -> {
+                CoreLogger.i("MediaStreamClient", "FckCensor стриминг-мета по внешнему URL для трека $trackId")
+                return getDirectUrlStreamMeta(replacement.url, replacement.durationMs)
             }
-        } catch (_: Exception) {}
-
-        if (bitrate == null && parsedInfo.type.contains("-")) {
-            val candidate = parsedInfo.type.substringAfter("-").substringBefore("-").toIntOrNull()
-            if (candidate != null && candidate in 32..1000) {
-                bitrate = candidate
+            is FckCensorAudioReplacement.AudioSourceTrack -> {
+                CoreLogger.i("MediaStreamClient", "FckCensor перенаправление стрима $trackId -> ${replacement.sourceTrackId}")
+                replacement.sourceTrackId
             }
+            null -> trackId
         }
+
+        val (parsedInfo, bitrate) = fetchParsedDownloadInfo(effectiveTrackId, quality, customTimestamp)
 
         var totalSizeBytes = 0L
         try {
@@ -286,13 +436,79 @@ class MediaStreamClient(
         )
     }
 
+    private suspend fun getDirectUrlStreamMeta(
+        url: String,
+        durationMs: Long?
+    ): TrackStreamMeta {
+        return executeExternalPrepareGetWithRedirects(
+            initialUrl = url,
+            rangeHeader = "bytes=0-63",
+            requestTimeoutMs = 20_000
+        ) { finalUrl, resp ->
+            if (resp.status.value !in 200..299) {
+                throw Exception("Внешний источник FckCensor недоступен (HTTP ${resp.status})")
+            }
+
+            val contentRange = resp.headers[HttpHeaders.ContentRange]
+            var totalSizeBytes = 0L
+            if (contentRange != null && contentRange.contains("/")) {
+                totalSizeBytes = contentRange.substringAfterLast("/").trim().toLongOrNull() ?: 0L
+            }
+            if (totalSizeBytes <= 0L && resp.status == HttpStatusCode.OK) {
+                totalSizeBytes = resp.contentLength() ?: resp.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L
+            }
+
+            val channel = resp.bodyAsChannel()
+            val headerBuf = ByteArray(64)
+            var offset = 0
+            while (offset < headerBuf.size && !channel.isClosedForRead) {
+                val read = channel.readAvailable(headerBuf, offset, headerBuf.size - offset)
+                if (read < 0) break
+                offset += read
+            }
+            val headerBytes = if (offset > 0) headerBuf.copyOf(offset) else ByteArray(0)
+            val codec = detectExternalAudioCodec(
+                headerBytes = headerBytes,
+                contentType = resp.headers[HttpHeaders.ContentType],
+                url = finalUrl
+            )
+            val bitrate = estimateBitrateKbps(totalSizeBytes, durationMs)
+
+            TrackStreamMeta(
+                directUrl = finalUrl,
+                aesKey = ByteArray(0),
+                codec = codec,
+                bitrate = bitrate,
+                totalSizeBytes = totalSizeBytes
+            )
+        }
+    }
+
     /**
      * 📥 Загрузка фрагмента аудиопотока по HTTP Range
      */
     suspend fun fetchEncryptedRange(directUrl: String, startByte: Long, endByte: Long): ByteArray {
-        return client.get(directUrl) {
-            header("Range", "bytes=$startByte-$endByte")
-        }.bodyAsBytes()
+        val (_, response) = getExternalWithRedirects(
+            initialUrl = directUrl,
+            rangeHeader = "bytes=$startByte-$endByte"
+        )
+        if (response.status == HttpStatusCode.RequestedRangeNotSatisfiable) {
+            return ByteArray(0)
+        }
+        if (response.status.value !in 200..299) {
+            throw Exception("Ошибка загрузки диапазона аудио: HTTP ${response.status}")
+        }
+        val bytes = response.bodyAsBytes()
+        if (response.status == HttpStatusCode.OK) {
+            val expectedLen = (endByte - startByte + 1).coerceAtLeast(0L)
+            if (startByte >= bytes.size) return ByteArray(0)
+            if (bytes.size > expectedLen || startByte > 0L) {
+                val from = startByte.toInt().coerceIn(0, bytes.size)
+                val to = (endByte + 1L).coerceAtMost(bytes.size.toLong()).toInt().coerceAtLeast(from)
+                return bytes.copyOfRange(from, to)
+            }
+        }
+        return bytes
     }
 
     /**
@@ -427,4 +643,62 @@ class MediaStreamClient(
         onStart = onStart,
         onChunk = onChunk
     )
+
+    companion object {
+        internal fun detectExternalAudioCodec(
+            headerBytes: ByteArray?,
+            contentType: String?,
+            url: String
+        ): String {
+            if (headerBytes != null && headerBytes.size >= 4) {
+                val b0 = headerBytes[0].toInt() and 0xFF
+                val b1 = headerBytes[1].toInt() and 0xFF
+                val b2 = headerBytes[2].toInt() and 0xFF
+                val b3 = headerBytes[3].toInt() and 0xFF
+                // ID3 tag or MPEG ADTS sync frame
+                if ((b0 == 0x49 && b1 == 0x44 && b2 == 0x33) || (b0 == 0xFF && (b1 and 0xE0) == 0xE0)) {
+                    return "mp3"
+                }
+                // fLaC
+                if (b0 == 0x66 && b1 == 0x4C && b2 == 0x61 && b3 == 0x43) {
+                    return "flac"
+                }
+                // OggS
+                if (b0 == 0x4F && b1 == 0x67 && b2 == 0x67 && b3 == 0x53) {
+                    return "ogg"
+                }
+                // MP4/M4A ftyp box at offset 4..7
+                if (headerBytes.size >= 8 &&
+                    (headerBytes[4].toInt() and 0xFF) == 0x66 &&
+                    (headerBytes[5].toInt() and 0xFF) == 0x74 &&
+                    (headerBytes[6].toInt() and 0xFF) == 0x79 &&
+                    (headerBytes[7].toInt() and 0xFF) == 0x70
+                ) {
+                    return "aac-mp4"
+                }
+            }
+
+            val ct = contentType?.lowercase().orEmpty()
+            when {
+                ct.contains("flac") -> return "flac"
+                ct.contains("mp4") || ct.contains("m4a") || ct.contains("aac") -> return "aac-mp4"
+                ct.contains("ogg") || ct.contains("opus") -> return "ogg"
+                ct.contains("mpeg") || ct.contains("mp3") -> return "mp3"
+            }
+
+            val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
+            return when {
+                cleanPath.endsWith(".flac") -> "flac"
+                cleanPath.endsWith(".m4a") || cleanPath.endsWith(".mp4") || cleanPath.endsWith(".aac") -> "aac-mp4"
+                cleanPath.endsWith(".ogg") || cleanPath.endsWith(".opus") -> "ogg"
+                else -> "mp3"
+            }
+        }
+
+        internal fun estimateBitrateKbps(sizeBytes: Long, durationMs: Long?): Int? {
+            if (sizeBytes <= 0L || durationMs == null || durationMs <= 0L) return null
+            val kbps = ((sizeBytes * 8L) / durationMs).toInt()
+            return if (kbps in 32..5000) kbps else null
+        }
+    }
 }

@@ -70,6 +70,22 @@ actual object LocalStreamProxy {
 
     actual fun isRunning(): Boolean = isStarted && repository != null
 
+    actual fun invalidateTrackSession(trackId: String) {
+        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        if (cleanTrackId.isBlank()) return
+        val toCancel: List<Job>
+        stateLock.lock()
+        try {
+            toCancel = listOfNotNull(
+                activeDownloadJobs.remove(cleanTrackId),
+                activeDownloadJobs.remove(trackId)
+            )
+        } finally {
+            stateLock.unlock()
+        }
+        toCancel.forEach { it.cancel() }
+    }
+
     actual suspend fun preloadTrack(trackId: String, quality: String): String {
         val repo = repository ?: return ""
         return try {
@@ -181,7 +197,7 @@ actual object LocalStreamProxy {
                 while (pos < totalSize && isActive) {
                     val end = minOf(pos + chunkSize - 1L, totalSize - 1L)
                     val enc = repo.fetchEncryptedRange(meta.directUrl, pos, end)
-                    val dec = decryptAesCtrChunk(enc, meta.aesKey, pos)
+                    val dec = if (meta.aesKey.isEmpty()) enc else decryptAesCtrChunk(enc, meta.aesKey, pos)
 
                     dec.usePinned { pinned ->
                         val chunkData = NSData.create(bytes = pinned.addressOf(0), length = dec.size.toULong())

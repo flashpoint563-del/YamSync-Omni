@@ -1395,9 +1395,28 @@ actual fun getLogFilePath(): String {
     return file.absolutePath
 }
 
+private val isJvmUnitTestProcess: Boolean by lazy {
+    val isAndroid = System.getProperty("java.vendor")?.contains("Android", ignoreCase = true) == true ||
+        System.getProperty("java.vm.name")?.contains("Dalvik", ignoreCase = true) == true
+    if (isAndroid) {
+        false
+    } else {
+        System.getProperty("org.gradle.test.worker") != null ||
+            runCatching { Class.forName("org.junit.Test") != null }.getOrDefault(false)
+    }
+}
+
 actual fun appendLogToFile(line: String) {
     try {
         val file = File(getLogFilePath())
+        if (isJvmUnitTestProcess) {
+            val tmpDir = System.getProperty("java.io.tmpdir")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { File(it).canonicalPath }
+            if (tmpDir == null || !file.canonicalPath.startsWith(tmpDir, ignoreCase = true)) {
+                return
+            }
+        }
         file.parentFile?.mkdirs()
         file.appendText("$line\n")
     } catch (_: Throwable) {}
@@ -1688,5 +1707,72 @@ actual fun loadDislikedTrackIdsCache(basePath: String): List<String> {
         emptyList()
     }
 }
+
+private fun resolveFckCensorCacheDir(basePath: String): File? {
+    val root = getAppPrivateCacheDir()?.takeIf { it.isNotBlank() }
+        ?: basePath.takeIf { it.isNotBlank() }
+        ?: return null
+    val dir = File(root, "fckcensor_cache")
+    if (!dir.exists()) {
+        dir.mkdirs()
+    }
+    return dir
+}
+
+actual fun saveFckCensorCache(basePath: String, rawJson: String, sourceUrl: String) {
+    if (rawJson.isBlank()) return
+    try {
+        val dir = resolveFckCensorCacheDir(basePath) ?: return
+        val target = File(dir, "list_v2.json")
+        val tmp = File(dir, "list_v2.json.tmp")
+        tmp.writeText(rawJson, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(rawJson, Charsets.UTF_8)
+            tmp.delete()
+        }
+        val sourceFile = File(dir, "list_v2.source")
+        sourceFile.writeText(sourceUrl.trim(), Charsets.UTF_8)
+        target.setLastModified(System.currentTimeMillis())
+    } catch (e: Exception) {
+        println("MusicStorage: Ошибка сохранения кэша FckCensor: ${e.message}")
+    }
+}
+
+actual fun loadFckCensorCache(basePath: String, maxAgeMs: Long, expectedSourceUrl: String): FckCensorCachedPayload? {
+    return try {
+        val dir = resolveFckCensorCacheDir(basePath) ?: return null
+        val file = File(dir, "list_v2.json")
+        if (!file.exists() || file.length() == 0L) return null
+        val rawJson = file.readText(Charsets.UTF_8)
+        if (rawJson.isBlank()) return null
+        val updatedAtMs = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+        val ageMs = (System.currentTimeMillis() - updatedAtMs).coerceAtLeast(0L)
+        val sourceFile = File(dir, "list_v2.source")
+        val savedSource = if (sourceFile.exists()) sourceFile.readText(Charsets.UTF_8).trim() else ""
+        val sourceMismatch = expectedSourceUrl.isNotBlank() && savedSource != expectedSourceUrl.trim()
+        val isExpired = sourceMismatch || (maxAgeMs > 0L && ageMs > maxAgeMs)
+        FckCensorCachedPayload(
+            rawJson = rawJson,
+            updatedAtMs = updatedAtMs,
+            isExpired = isExpired
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+actual fun clearFckCensorCache(basePath: String): Boolean {
+    return try {
+        val dir = resolveFckCensorCacheDir(basePath) ?: return false
+        val file = File(dir, "list_v2.json")
+        val sourceFile = File(dir, "list_v2.source")
+        val deletedJson = !file.exists() || file.delete()
+        val deletedSource = !sourceFile.exists() || sourceFile.delete()
+        deletedJson && deletedSource
+    } catch (_: Exception) {
+        false
+    }
+}
+
 
 

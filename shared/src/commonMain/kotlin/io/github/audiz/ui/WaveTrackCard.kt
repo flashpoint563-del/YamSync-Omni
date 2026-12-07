@@ -150,6 +150,10 @@ fun WaveTrackCard(
                     }
 
                     val aiStatus = io.github.audiz.ai.rememberTrackAiStatus(currentTrack)
+                    val sourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(currentTrack)
+                    val localSubStatus = io.github.audiz.censor.rememberTrackLocalSubstitution(currentTrack)
+                    val isLocalSubstituted = localSubStatus.isLocalSubstituted
+                    val localOnSelectSource = io.github.audiz.censor.LocalOnSelectTrackSource.current
                     // Название трека и артист
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -168,6 +172,13 @@ fun WaveTrackCard(
                                 AiContentBadge(
                                     description = "Трек создан с помощью ИИ (Slopless)",
                                     compact = true
+                                )
+                            }
+                            if (sourceStatus.hasBadge) {
+                                TrackSourceBadge(
+                                    status = sourceStatus,
+                                    compact = true,
+                                    onClick = localOnSelectSource?.let { cb -> { cb(currentTrack) } }
                                 )
                             }
                         }
@@ -214,9 +225,15 @@ fun WaveTrackCard(
                             )
                         } else {
                             DownloadStateButton(
-                                isDownloaded = isTrackDownloaded,
+                                isDownloaded = isTrackDownloaded || isLocalSubstituted,
                                 size = 36.dp,
-                                onClick = { onDownload(currentTrack.id, currentTrack.title, artistsString) }
+                                onClick = {
+                                    if (isLocalSubstituted && !isTrackDownloaded && localOnSelectSource != null) {
+                                        localOnSelectSource(currentTrack)
+                                    } else {
+                                        onDownload(currentTrack.id, currentTrack.title, artistsString)
+                                    }
+                                }
                             )
                         }
 

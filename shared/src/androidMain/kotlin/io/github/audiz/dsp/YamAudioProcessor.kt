@@ -15,9 +15,28 @@ class YamAudioProcessor(
 
     // Собственный независимый процессор фильтров для этого плеера
     private val dspProcessor = AudioDspProcessor()
+    private val leadingSilenceFilter = LeadingSilenceFilter()
+    @Volatile
+    private var pendingLeadingSilenceArm: Boolean = false
+    @Volatile
+    private var hasEmittedAudioForSession: Boolean = false
     private var sampleRateHz: Int = -1
     private var channelCount: Int = 2
     private var tempByteArray = ByteArray(0)
+
+    fun setLeadingSilenceSkipArmed(armed: Boolean) {
+        if (armed) {
+            pendingLeadingSilenceArm = true
+            hasEmittedAudioForSession = false
+            if (sampleRateHz > 0) {
+                leadingSilenceFilter.reset(armed = true, sampleRateHz = sampleRateHz, channelCount = channelCount)
+                pendingLeadingSilenceArm = false
+            }
+        } else {
+            pendingLeadingSilenceArm = false
+            leadingSilenceFilter.disarm()
+        }
+    }
 
     override fun isActive(): Boolean {
         return true
@@ -43,6 +62,10 @@ class YamAudioProcessor(
         if (chChanged) {
             channelCount = ch
         }
+        if (pendingLeadingSilenceArm && !hasEmittedAudioForSession) {
+            leadingSilenceFilter.reset(armed = true, sampleRateHz = sampleRateHz, channelCount = channelCount)
+            pendingLeadingSilenceArm = false
+        }
         if (srChanged || chChanged || onAudioFormatConfigured != null) {
             onAudioFormatConfigured?.invoke(inputAudioFormat.sampleRate, ch)
         }
@@ -54,22 +77,40 @@ class YamAudioProcessor(
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
 
-        val buffer = replaceOutputBuffer(remaining)
-        buffer.order(ByteOrder.LITTLE_ENDIAN)
-
         if (tempByteArray.size < remaining) {
             tempByteArray = ByteArray(remaining)
         }
         inputBuffer.get(tempByteArray, 0, remaining)
 
+        val startOffset = if (leadingSilenceFilter.isActive) {
+            leadingSilenceFilter.processPcm16Le(tempByteArray, remaining)
+        } else {
+            0
+        }
+        if (startOffset >= remaining) {
+            // Всё содержимое входного буфера — начальная тишина; не отправляем на выход AudioSink
+            return
+        }
+
+        hasEmittedAudioForSession = true
+        pendingLeadingSilenceArm = false
+
+        val outLen = remaining - startOffset
+        if (startOffset > 0) {
+            tempByteArray.copyInto(tempByteArray, destinationOffset = 0, startIndex = startOffset, endIndex = remaining)
+        }
+
+        val buffer = replaceOutputBuffer(outLen)
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+
         // Используем собственный изолированный dspProcessor с актуальным состоянием настроек
         val currentState = equalizerEngine.state.value
-        dspProcessor.processPcm(tempByteArray, remaining, currentState, channelCount)
+        dspProcessor.processPcm(tempByteArray, outLen, currentState, channelCount)
 
         // Отправляем на визуализацию
-        audioVisualizer.processPcmChunk(tempByteArray, remaining, channelCount)
+        audioVisualizer.processPcmChunk(tempByteArray, outLen, channelCount)
 
-        buffer.put(tempByteArray, 0, remaining)
+        buffer.put(tempByteArray, 0, outLen)
         buffer.flip()
     }
 }

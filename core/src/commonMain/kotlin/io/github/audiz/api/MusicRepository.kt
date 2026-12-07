@@ -13,12 +13,14 @@ import io.github.audiz.models.*
  */
 class MusicRepository(
     val context: ApiSessionContext = ApiSessionContext(),
-    val searchClient: SearchClient = SearchClient(context),
-    val playlistsClient: PlaylistsClient = PlaylistsClient(context, searchClient),
-    val mediaStreamClient: MediaStreamClient = MediaStreamClient(context),
+    val fckCensorRegistry: FckCensorRegistry = FckCensorRegistry(),
+    val fckCensorClient: FckCensorClient = FckCensorClient(context),
+    val searchClient: SearchClient = SearchClient(context, fckCensorRegistry),
+    val playlistsClient: PlaylistsClient = PlaylistsClient(context, searchClient, fckCensorRegistry),
+    val mediaStreamClient: MediaStreamClient = MediaStreamClient(context, fckCensorRegistry),
     val ynisonService: YnisonService = YnisonService(context.client),
-    val waveClient: WaveClient = WaveClient(context, ynisonService),
-    val lyricsClient: LyricsClient = LyricsClient(context),
+    val waveClient: WaveClient = WaveClient(context, ynisonService, fckCensorRegistry),
+    val lyricsClient: LyricsClient = LyricsClient(context, fckCensorRegistry),
     val sloplessClient: SloplessClient = SloplessClient(context)
 ) {
     // === Авторизация и сессия ===

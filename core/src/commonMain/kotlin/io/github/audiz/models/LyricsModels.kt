@@ -11,10 +11,12 @@ data class LyricLine(
 
 enum class LyricsSource(val label: String) {
     LOCAL_LRC("Локальный LRC"),
+    FCK_CENSOR_SYNC("FkCensorData · Синхронизация"),
     YANDEX_SYNC("Яндекс Музыка · Синхронизация"),
     LRCLIB_SYNC("LRCLIB · Синхронизация"),
     LRCMUX_SYNC("LrcMux · Синхронизация"),
     KUGOU_SYNC("KuGou · Синхронизация"),
+    FCK_CENSOR_PLAIN("FkCensorData"),
     YANDEX_PLAIN("Яндекс Музыка"),
     LRCMUX_PLAIN("LrcMux"),
     LRCLIB_PLAIN("LRCLIB"),

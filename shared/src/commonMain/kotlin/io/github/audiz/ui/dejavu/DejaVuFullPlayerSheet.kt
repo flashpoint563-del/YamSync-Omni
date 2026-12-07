@@ -75,7 +75,9 @@ import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.TrackOrigin
 import io.github.audiz.player.PlaybackQueueManager
 import io.github.audiz.saveAppConfig
+import io.github.audiz.censor.rememberTrackSourceStatus
 import io.github.audiz.ui.AiContentBadge
+import io.github.audiz.ui.TrackSourceBadge
 import io.github.audiz.ui.AppDropdownMenu
 import io.github.audiz.ui.BackHandler
 import io.github.audiz.ui.PlayerBarActions
@@ -743,6 +745,44 @@ fun DejaVuFullPlayerSheet(
                                         },
                                         compact = true
                                     )
+                                    val fullSourceStatus = rememberTrackSourceStatus(
+                                        trackId = state.trackId,
+                                        title = state.trackTitle,
+                                        artist = state.artistName,
+                                        activeLocalMatch = state.activeLocalMatch
+                                    )
+                                    if (fullSourceStatus.hasBadge) {
+                                        TrackSourceBadge(
+                                            status = fullSourceStatus,
+                                            compact = true,
+                                            onClick = actions.onSelectTrackSource
+                                        )
+                                    } else if (actions.onSelectTrackSource != null &&
+                                        state.hasTrackCandidate &&
+                                        state.trackOrigin != TrackOrigin.LOCAL_FILE
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(DejaVuShapes.LcdShape)
+                                                .winampInsetLcd(
+                                                    bevelWidth = 1.dp,
+                                                    backgroundColor = DejaVuColors.LcdBackground,
+                                                    showDotGrid = false
+                                                )
+                                                .clickable(onClick = actions.onSelectTrackSource)
+                                                .pointerHoverIcon(PointerIcon.Hand)
+                                                .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "SRC",
+                                                style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
+                                                color = DejaVuColors.LcdGreenMuted,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
 
                                 val monoGlow by animateFloatAsState(
@@ -933,7 +973,11 @@ fun DejaVuFullPlayerSheet(
                                             } else {
                                                 Icon(
                                                     imageVector = if (state.isRecordToDisk) Icons.Filled.CloudDone else Icons.Filled.CloudDownload,
-                                                    contentDescription = "Сохранить на диск",
+                                                    contentDescription = if (state.isLocalSubstituted && state.trackOrigin != TrackOrigin.YANDEX_DOWNLOADED) {
+                                                        "Источник воспроизведения (ЛОК)"
+                                                    } else {
+                                                        "Сохранить на диск"
+                                                    },
                                                     modifier = Modifier.size(15.dp)
                                                 )
                                             }

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
@@ -69,6 +70,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Tune
@@ -104,7 +106,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -144,9 +148,17 @@ data class SettingsState(
     val storageStatusMessage: String? = null,
     val uiMode: String = "mobile",
     val crossfadeSeconds: Int = 3,
+    val skipTrackSilence: Boolean = false,
     val isUiWatchdogActive: Boolean = false,
     val hasPlusSubscription: Boolean? = null,
     val showAiLabels: Boolean = true,
+    val skipAiTracksInWave: Boolean = false,
+    val prioritizeCustomLocalSources: Boolean = true,
+    val fuzzyLocalMatching: Boolean = true,
+    val enableCensorBypass: Boolean = true,
+    val isCensorBypassRefreshing: Boolean = false,
+    val censorBypassStatus: String = "",
+    val showSourceBadges: Boolean = true,
     val appVersion: String = BuildInfo.APP_VERSION,
     val availableUpdate: UpdateInfo? = null,
 )
@@ -172,9 +184,16 @@ data class SettingsActions(
     val onOpenLogs: (() -> Unit)? = null,
     val onSaveUiMode: (String) -> Unit = {},
     val onSaveCrossfade: (Int) -> Unit = {},
+    val onSaveSkipTrackSilence: (Boolean) -> Unit = {},
     val onToggleUiWatchdog: (Boolean) -> Unit = {},
     val onRefreshPlusSubscription: () -> Unit = {},
     val onSaveShowAiLabels: (Boolean) -> Unit = {},
+    val onSaveSkipAiTracksInWave: (Boolean) -> Unit = {},
+    val onSavePrioritizeCustomLocalSources: (Boolean) -> Unit = {},
+    val onSaveFuzzyLocalMatching: (Boolean) -> Unit = {},
+    val onSaveEnableCensorBypass: (Boolean) -> Unit = {},
+    val onRefreshCensorBypass: () -> Unit = {},
+    val onSaveShowSourceBadges: (Boolean) -> Unit = {},
     val onProjectOpened: () -> Unit = {},
 )
 
@@ -535,9 +554,14 @@ private fun SettingsMainHub(
         "$themeText • ${selectedAccent.title}"
     }
     val crossfadeSummary = if (state.crossfadeSeconds == 0) {
-        "Умный стык (0 сек)"
+        "Стык (0 сек)"
     } else {
         "Кроссфейд ${state.crossfadeSeconds} сек"
+    }
+    val playbackSummary = buildString {
+        append(crossfadeSummary)
+        if (state.skipTrackSilence) append(" • Пропуск тишины")
+        append(" • 10 полос EQ и срезы")
     }
     val qualitySummary = if (state.selectedQuality == "2") "High (FLAC / HQ)" else "Low"
     val pathSummary = state.musicStoragePath.ifBlank { "Папка по умолчанию" }
@@ -588,7 +612,7 @@ private fun SettingsMainHub(
         )
         SettingsNavRow(
             title = "Кроссфейд, эквалайзер и ViPER DSP",
-            subtitle = "$crossfadeSummary • 10 полос EQ и срезы",
+            subtitle = playbackSummary,
             icon = Icons.Filled.GraphicEq,
             shape = ConnectedShapes.Card.inColumn(2, 3),
             onClick = { onNavigate(SettingsPage.PLAYBACK) }
@@ -840,9 +864,7 @@ private fun SettingsAppearancePage(
                                         text = style.title,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = if (isSelected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary
                                     )
                                 }
                                 if (isSelected) {
@@ -910,8 +932,6 @@ private fun SettingsAppearancePage(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (isSelected) {
@@ -1012,8 +1032,6 @@ private fun SettingsAppearancePage(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (isSelected) {
@@ -1165,8 +1183,7 @@ private fun SettingsAppearancePage(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (isSelected) Color.White else SettingsMatteSubtitleColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -1218,7 +1235,7 @@ private fun SettingsPlaybackPage(
             subtitle = "Автоматически скачивать треки при добавлении в «Мне нравится»",
             icon = Icons.Filled.Favorite,
             checked = state.isRecordToDiskActive,
-            shape = ConnectedShapes.Card.inColumn(0, 2),
+            shape = ConnectedShapes.Card.inColumn(0, 3),
             onCheckedChange = actions.onToggleRecordToDisk
         )
         SettingsToggleCardRow(
@@ -1226,9 +1243,118 @@ private fun SettingsPlaybackPage(
             subtitle = "Показывать бейдж у треков и исполнителей, созданных с помощью ИИ (база Slopless)",
             icon = Icons.Filled.AutoAwesome,
             checked = state.showAiLabels,
-            shape = ConnectedShapes.Card.inColumn(1, 2),
+            shape = ConnectedShapes.Card.inColumn(1, 3),
             badge = { AiContentBadge(compact = true) },
             onCheckedChange = actions.onSaveShowAiLabels
+        )
+        SettingsToggleCardRow(
+            title = "Пропускать ИИ-треки в Моей волне",
+            subtitle = "Автоматически пропускать треки и исполнителей, размеченных как ИИ в базе Slopless",
+            icon = Icons.Filled.SkipNext,
+            checked = state.skipAiTracksInWave,
+            shape = ConnectedShapes.Card.inColumn(2, 3),
+            onCheckedChange = actions.onSaveSkipAiTracksInWave
+        )
+    }
+
+    GlassSectionHeader(
+        title = "Подмена и обход ограничений",
+        icon = Icons.Filled.FolderOpen
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+        SettingsToggleCardRow(
+            title = "Разблокировка треков и обложек (FckCensor)",
+            subtitle = "Восстанавливает цензурные метаданные, скрытые релизы и аудиопоток из базы FckCensor",
+            icon = Icons.Filled.MusicNote,
+            checked = state.enableCensorBypass,
+            shape = ConnectedShapes.Card.inColumn(0, 4),
+            onCheckedChange = actions.onSaveEnableCensorBypass
+        )
+        SettingsToggleCardRow(
+            title = "Приоритет своих папок и плейлистов",
+            subtitle = "Если трек найден в «Моих папках и плейлистах», воспроизводить локальный файл вместо потока",
+            icon = Icons.Filled.FolderOpen,
+            checked = state.prioritizeCustomLocalSources,
+            shape = ConnectedShapes.Card.inColumn(1, 4),
+            onCheckedChange = actions.onSavePrioritizeCustomLocalSources
+        )
+        SettingsToggleCardRow(
+            title = "Нечёткое сопоставление треков",
+            subtitle = "Учитывать отличия в символах, ё/е, скобках (Explicit/feat.) и цензурных масках со *",
+            icon = Icons.Filled.Tune,
+            checked = state.fuzzyLocalMatching,
+            shape = ConnectedShapes.Card.inColumn(2, 4),
+            onCheckedChange = actions.onSaveFuzzyLocalMatching
+        )
+        SettingsToggleCardRow(
+            title = "Индикаторы источников и подмен",
+            subtitle = "Компактные бейджи (ЛОК / FCK / ЯНД) в списках треков и плеере",
+            icon = Icons.Filled.AutoFixHigh,
+            checked = state.showSourceBadges,
+            shape = ConnectedShapes.Card.inColumn(3, 4),
+            badge = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TrackSourceBadge(
+                        status = io.github.audiz.censor.TrackSourceStatus(
+                            kind = io.github.audiz.censor.TrackSubstitutionKind.LOCAL_CUSTOM_FOLDER,
+                            badgeLabel = "ЛОК"
+                        ),
+                        compact = true
+                    )
+                    TrackSourceBadge(
+                        status = io.github.audiz.censor.TrackSourceStatus(
+                            kind = io.github.audiz.censor.TrackSubstitutionKind.FCK_CENSOR_AUDIO,
+                            badgeLabel = "FCK"
+                        ),
+                        compact = true
+                    )
+                }
+            },
+            onCheckedChange = actions.onSaveShowSourceBadges
+        )
+    }
+
+    SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "База подмен FckCensor",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = state.censorBypassStatus.ifBlank { "Готово к синхронизации" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SettingsMatteSubtitleColor
+                )
+            }
+            GlassIconAction(
+                icon = Icons.Filled.Refresh,
+                contentDescription = "Обновить базу FckCensor",
+                size = 36.dp,
+                tint = if (state.isCensorBypassRefreshing) Color.White.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                onClick = {
+                    if (!state.isCensorBypassRefreshing) {
+                        actions.onRefreshCensorBypass()
+                    }
+                }
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        GlassDivider()
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Дисклеймер: разблокировка метаданных, обложек, текстов и аудиопотоков основана на открытой базе FkCensorData (github.com/fcensor-data/FkCensorData, включает оригинальную FckCensorData от @Hazzz895) и проекте F_ckCensor (@S4YN3X). Потоки предоставляются «как есть», без передачи вашего токена Яндекса; при совпадении трека в «Моих папках и плейлистах» приоритет отдаётся вашим локальным файлам.",
+            style = MaterialTheme.typography.bodySmall,
+            color = SettingsMatteSubtitleColor.copy(alpha = 0.85f)
         )
     }
 
@@ -1262,7 +1388,7 @@ private fun SettingsPlaybackPage(
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = if (state.crossfadeSeconds == 0) {
-                "Умный стык: отрезает тишину в конце трека и переключает мгновенно."
+                "Мгновенный стык: переход к следующему треку без плавного наложения."
             } else {
                 "Радио-сведение: плавное наложение следующего трека за ${state.crossfadeSeconds} сек до конца."
             },
@@ -1277,6 +1403,15 @@ private fun SettingsPlaybackPage(
             steps = 11
         )
     }
+
+    SettingsToggleCardRow(
+        title = "Пропускать тишину в начале и конце трека",
+        subtitle = "Срезает тихие вступления и длинные затишья в концовках, ускоряя переход",
+        icon = Icons.Filled.GraphicEq,
+        checked = state.skipTrackSilence,
+        shape = ConnectedShapes.Card.single,
+        onCheckedChange = actions.onSaveSkipTrackSilence
+    )
 
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
         Text(
@@ -2004,9 +2139,7 @@ private fun SettingsAboutPage(
                         text = "Доступно обновление ${update.version}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
                 Icon(
@@ -2124,8 +2257,6 @@ private fun SettingsAboutPage(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Оригинальный YamSync (@audiz)",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -2148,7 +2279,7 @@ private fun SettingsAboutPage(
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Отдельная благодарность проектам Slopless (база ИИ-треков) и RootlessViPER4Android (алгоритмы ViPER DSP).",
+            text = "Отдельная благодарность проектам FkCensorData / F_ckCensor (@S4YN3X) и FckCensor (@Hazzz895 — оригинальная база и потоки обхода цензуры), Slopless (база ИИ-треков) и RootlessViPER4Android (алгоритмы ViPER DSP).",
             style = MaterialTheme.typography.bodySmall,
             color = SettingsMatteSubtitleColor
         )
@@ -2176,6 +2307,9 @@ private fun aboutLinkIcon(id: String): ImageVector = when (id) {
     "releases" -> Icons.Filled.Download
     "original_yamsync" -> Icons.Filled.History
     "slopless" -> Icons.Filled.AutoAwesome
+    "fkcensor_data" -> Icons.Filled.AutoFixHigh
+    "fckcensor" -> Icons.Filled.AutoFixHigh
+    "fckcensor_legacy" -> Icons.Filled.History
     "viper_dsp" -> Icons.Filled.Waves
     "license" -> Icons.Filled.Description
     else -> Icons.AutoMirrored.Filled.OpenInNew
@@ -2217,6 +2351,41 @@ private fun SettingsMatteCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsRowTitleWithBadge(
+    title: String,
+    style: TextStyle,
+    fontWeight: FontWeight,
+    color: Color,
+    badge: (@Composable () -> Unit)?
+) {
+    if (badge == null) {
+        Text(
+            text = title,
+            style = style,
+            fontWeight = fontWeight,
+            color = color
+        )
+    } else {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = style,
+                fontWeight = fontWeight,
+                color = color,
+                modifier = Modifier.align(Alignment.CenterVertically)
+            )
+            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                badge()
+            }
+        }
+    }
+}
+
 @Composable
 private fun SettingsNavRow(
     title: String,
@@ -2255,29 +2424,19 @@ private fun SettingsNavRow(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = DejaVuColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    badge?.invoke()
-                }
+                SettingsRowTitleWithBadge(
+                    title = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = DejaVuColors.TextPrimary,
+                    badge = badge
+                )
                 if (!subtitle.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = DejaVuColors.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = DejaVuColors.TextSecondary
                     )
                 }
             }
@@ -2334,29 +2493,19 @@ private fun SettingsNavRow(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    badge?.invoke()
-                }
+                SettingsRowTitleWithBadge(
+                    title = title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    badge = badge
+                )
                 if (!subtitle.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = SettingsMatteSubtitleColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = SettingsMatteSubtitleColor
                     )
                 }
             }
@@ -2406,29 +2555,19 @@ private fun SettingsToggleCardRow(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = DejaVuColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    badge?.invoke()
-                }
+                SettingsRowTitleWithBadge(
+                    title = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = DejaVuColors.TextPrimary,
+                    badge = badge
+                )
                 if (!subtitle.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = DejaVuColors.TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = DejaVuColors.TextSecondary
                     )
                 }
             }
@@ -2467,29 +2606,19 @@ private fun SettingsToggleCardRow(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    badge?.invoke()
-                }
+                SettingsRowTitleWithBadge(
+                    title = title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    badge = badge
+                )
                 if (!subtitle.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = SettingsMatteSubtitleColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = SettingsMatteSubtitleColor
                     )
                 }
             }
@@ -2537,17 +2666,13 @@ private fun AboutLinkTile(
                 Text(
                     text = title,
                     style = DejaVuTypography.ButtonLabel,
-                    color = DejaVuColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = DejaVuColors.TextPrimary
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = DejaVuColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = DejaVuColors.TextSecondary
                     )
                 }
             }
@@ -2605,17 +2730,13 @@ private fun AboutLinkTile(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = Color.White
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = SettingsMatteSubtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = SettingsMatteSubtitleColor
                     )
                 }
             }

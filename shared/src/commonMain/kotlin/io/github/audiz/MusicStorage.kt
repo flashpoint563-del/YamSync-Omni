@@ -1,5 +1,7 @@
 package io.github.audiz
 
+import io.github.audiz.models.FCK_CENSOR_DEFAULT_LIST_URL
+
 /**
  * 🔥 КРОСС-ПЛАТФОРМЕННЫЕ КОНТРАКТЫ ДЛЯ ХРАНЕНИЯ МУЗЫКИ
  * Организованная структура: {basePath}/{Artist}/{Artist — Title.ext}
@@ -205,3 +207,28 @@ expect fun saveDislikedTrackIdsCache(basePath: String, ids: List<String>)
 
 /** Загрузить локальный кеш ID дизлайкнутых треков Яндекс Музыки */
 expect fun loadDislikedTrackIdsCache(basePath: String): List<String>
+
+const val FCK_CENSOR_CACHE_MAX_AGE_MS = 6L * 60 * 60 * 1000L // 6 часов
+
+data class FckCensorCachedPayload(
+    val rawJson: String,
+    val updatedAtMs: Long,
+    val isExpired: Boolean
+)
+
+/** Сохранить кэш базы FckCensor (list_v2.json) на диск */
+expect fun saveFckCensorCache(
+    basePath: String,
+    rawJson: String,
+    sourceUrl: String = FCK_CENSOR_DEFAULT_LIST_URL
+)
+
+/** Загрузить кэш базы FckCensor с диска с проверкой срока актуальности maxAgeMs и источника */
+expect fun loadFckCensorCache(
+    basePath: String,
+    maxAgeMs: Long = FCK_CENSOR_CACHE_MAX_AGE_MS,
+    expectedSourceUrl: String = FCK_CENSOR_DEFAULT_LIST_URL
+): FckCensorCachedPayload?
+
+/** Удалить локальный кэш базы FckCensor */
+expect fun clearFckCensorCache(basePath: String): Boolean

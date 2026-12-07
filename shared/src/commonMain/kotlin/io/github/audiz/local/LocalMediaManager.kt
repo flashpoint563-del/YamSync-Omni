@@ -9,15 +9,19 @@ import io.github.audiz.api.generatePlayUuid
 import io.github.audiz.currentTimeMillis
 import io.github.audiz.getTracksFromLocalPaths
 import io.github.audiz.isDirectory
+import io.github.audiz.isFolderScanRecentlyVerified
 import io.github.audiz.loadAppConfig
+import io.github.audiz.loadFolderScanCache
 import io.github.audiz.localFileExists
 import io.github.audiz.listFolderContents
 import io.github.audiz.models.CustomMediaSource
 import io.github.audiz.models.FolderListing
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.LocalSourceType
+import io.github.audiz.player.LocalTrackResolver
 import io.github.audiz.readTextFile
 import io.github.audiz.saveAppConfig
+import io.github.audiz.saveFolderScanCache
 import io.github.audiz.scanDownloadedTracks
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -164,6 +168,7 @@ class LocalMediaManager {
 
         customSources.add(0, source)
         saveCustomSources()
+        LocalTrackResolver.invalidateAllCaches()
         statusMessage = "✅ Источник '${source.name}' успешно добавлен!"
         return source
     }
@@ -175,6 +180,7 @@ class LocalMediaManager {
         val removed = customSources.removeAll { it.id == id }
         if (removed) {
             saveCustomSources()
+            LocalTrackResolver.invalidateAllCaches()
             statusMessage = "🗑️ Источник удален"
         }
     }
@@ -196,6 +202,30 @@ class LocalMediaManager {
                 val paths = parseM3uFile(source.path)
                 getTracksFromLocalPaths(paths)
             }
+        }
+    }
+
+    /**
+     * ⚡ Получить треки пользовательского источника с использованием дискового/memory-кеша папок.
+     */
+    fun getCachedTracksForSource(source: CustomMediaSource, cacheBasePath: String): List<FullTrackInfo> {
+        return when (source.type) {
+            LocalSourceType.FOLDER -> {
+                val cleanCacheBase = cacheBasePath.trim()
+                if (cleanCacheBase.isNotBlank()) {
+                    val cached = loadFolderScanCache(cleanCacheBase, source.path)
+                    if (cached.isNotEmpty() || isFolderScanRecentlyVerified(source.path)) {
+                        return cached
+                    }
+                    val scanned = scanDownloadedTracks(source.path)
+                    saveFolderScanCache(cleanCacheBase, source.path, scanned)
+                    scanned
+                } else {
+                    scanDownloadedTracks(source.path)
+                }
+            }
+            LocalSourceType.SINGLE_FILE,
+            LocalSourceType.PLAYLIST_FILE -> getTracksForSource(source)
         }
     }
 

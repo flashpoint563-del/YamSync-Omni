@@ -625,6 +625,12 @@ internal fun LiquidGlassMiniPlayerRowContent(
                         )
                         val displaySubtitle = artist.ifBlank { "Яндекс Музыка" }
                         val miniAiStatus = io.github.audiz.ai.rememberTrackAiStatus(state.trackId, state.artistIds)
+                        val miniSourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(
+                            trackId = state.trackId,
+                            title = state.trackTitle,
+                            artist = state.artistName,
+                            activeLocalMatch = state.activeLocalMatch
+                        )
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -648,6 +654,13 @@ internal fun LiquidGlassMiniPlayerRowContent(
                                     } else {
                                         "ИИ-исполнитель (Slopless)"
                                     },
+                                    onPlayerSurface = true,
+                                    compact = true
+                                )
+                            }
+                            if (miniSourceStatus.hasBadge) {
+                                TrackSourceBadge(
+                                    status = miniSourceStatus,
                                     onPlayerSurface = true,
                                     compact = true
                                 )

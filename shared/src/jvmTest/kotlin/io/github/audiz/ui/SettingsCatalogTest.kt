@@ -32,6 +32,15 @@ class SettingsCatalogTest {
         assertTrue(filterSettingsSearchEntries("watchdog").any { it.page == SettingsPage.DEBUG })
         assertTrue(filterSettingsSearchEntries("audiz").any { it.page == SettingsPage.ABOUT })
         assertTrue(filterSettingsSearchEntries("версия").any { it.page == SettingsPage.ABOUT })
+        assertTrue(filterSettingsSearchEntries("бейджи").any { it.id == "show_source_badges" && it.page == SettingsPage.PLAYBACK })
+        assertTrue(
+            filterSettingsSearchEntries("пропускать ии волне")
+                .any { it.id == "skip_ai_tracks_in_wave" && it.page == SettingsPage.PLAYBACK }
+        )
+        assertTrue(
+            filterSettingsSearchEntries("пропускать тишину")
+                .any { it.id == "skip_track_silence" && it.page == SettingsPage.PLAYBACK }
+        )
     }
 
     @Test
@@ -50,6 +59,10 @@ class SettingsCatalogTest {
         assertEquals(urls.distinct().size, urls.size)
         assertTrue(urls.all { it.startsWith("https://") })
         assertTrue(SETTINGS_ABOUT_LINKS.any { it.url == "https://github.com/audiz/YamSync" })
+        assertTrue(SETTINGS_ABOUT_LINKS.any { it.url == "https://github.com/fcensor-data/FkCensorData" })
+        assertTrue(SETTINGS_ABOUT_LINKS.any { it.url == "https://github.com/S4YN3X/F_ckCensor" })
+        assertTrue(SETTINGS_ABOUT_LINKS.any { it.url == "https://github.com/Hazzz895/FckCensor" })
         assertTrue(SETTINGS_ABOUT_LINKS.any { it.url == "https://github.com/flashpoint563-del/YamSync-Omni" })
+        assertTrue(filterSettingsSearchEntries("fkcensordata").any { it.id == "censor_bypass" && it.page == SettingsPage.PLAYBACK })
     }
 }

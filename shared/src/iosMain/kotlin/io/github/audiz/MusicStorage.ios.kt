@@ -1397,6 +1397,83 @@ actual fun loadDislikedTrackIdsCache(basePath: String): List<String> {
     }
 }
 
+private fun resolveIosFckCensorCacheDir(basePath: String): String? {
+    val root = getAppPrivateCacheDir()?.takeIf { it.isNotBlank() }
+        ?: basePath.takeIf { it.isNotBlank() }
+        ?: (NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, true).firstOrNull() as? String)
+        ?: return null
+    val dir = "$root/fckcensor_cache"
+    val fileManager = NSFileManager.defaultManager
+    if (!fileManager.fileExistsAtPath(dir)) {
+        fileManager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
+    }
+    return dir
+}
+
+@OptIn(BetaInteropApi::class)
+actual fun saveFckCensorCache(basePath: String, rawJson: String, sourceUrl: String) {
+    if (rawJson.isBlank()) return
+    try {
+        val dir = resolveIosFckCensorCacheDir(basePath) ?: return
+        val filePath = "$dir/list_v2.json"
+        (rawJson as NSString).writeToFile(filePath, atomically = true, encoding = NSUTF8StringEncoding, error = null)
+        val sourcePath = "$dir/list_v2.source"
+        (sourceUrl.trim() as NSString).writeToFile(sourcePath, atomically = true, encoding = NSUTF8StringEncoding, error = null)
+    } catch (e: Throwable) {
+        println("iOS Storage: Ошибка сохранения кэша FckCensor: ${e.message}")
+    }
+}
+
+actual fun loadFckCensorCache(basePath: String, maxAgeMs: Long, expectedSourceUrl: String): FckCensorCachedPayload? {
+    return try {
+        val dir = resolveIosFckCensorCacheDir(basePath) ?: return null
+        val filePath = "$dir/list_v2.json"
+        val fm = NSFileManager.defaultManager
+        if (!fm.fileExistsAtPath(filePath)) return null
+        val rawJson = NSString.stringWithContentsOfFile(filePath, encoding = NSUTF8StringEncoding, error = null)
+            ?: return null
+        if (rawJson.isBlank()) return null
+        val attrs = fm.attributesOfItemAtPath(filePath, error = null)
+        val modDate = attrs?.get(NSFileModificationDate) as? NSDate
+        val nowMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+        val updatedAtMs = if (modDate != null) {
+            (modDate.timeIntervalSince1970 * 1000.0).toLong()
+        } else {
+            nowMs
+        }
+        val ageMs = (nowMs - updatedAtMs).coerceAtLeast(0L)
+        val sourcePath = "$dir/list_v2.source"
+        val savedSource = if (fm.fileExistsAtPath(sourcePath)) {
+            NSString.stringWithContentsOfFile(sourcePath, encoding = NSUTF8StringEncoding, error = null)?.trim().orEmpty()
+        } else {
+            ""
+        }
+        val sourceMismatch = expectedSourceUrl.isNotBlank() && savedSource != expectedSourceUrl.trim()
+        val isExpired = sourceMismatch || (maxAgeMs > 0L && ageMs > maxAgeMs)
+        FckCensorCachedPayload(
+            rawJson = rawJson,
+            updatedAtMs = updatedAtMs,
+            isExpired = isExpired
+        )
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+actual fun clearFckCensorCache(basePath: String): Boolean {
+    return try {
+        val dir = resolveIosFckCensorCacheDir(basePath) ?: return false
+        val filePath = "$dir/list_v2.json"
+        val sourcePath = "$dir/list_v2.source"
+        val fm = NSFileManager.defaultManager
+        val deletedJson = !fm.fileExistsAtPath(filePath) || fm.removeItemAtPath(filePath, error = null)
+        val deletedSource = !fm.fileExistsAtPath(sourcePath) || fm.removeItemAtPath(sourcePath, error = null)
+        deletedJson && deletedSource
+    } catch (_: Throwable) {
+        false
+    }
+}
+
 
 
 

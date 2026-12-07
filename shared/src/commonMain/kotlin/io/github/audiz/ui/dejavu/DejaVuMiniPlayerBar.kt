@@ -54,7 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.audiz.ai.rememberTrackAiStatus
+import io.github.audiz.censor.rememberTrackSourceStatus
 import io.github.audiz.ui.AiContentBadge
+import io.github.audiz.ui.TrackSourceBadge
 import io.github.audiz.ui.BouncingMarqueeText
 import io.github.audiz.ui.PlayerBarActions
 import io.github.audiz.ui.PlayerBarState
@@ -421,6 +423,12 @@ fun DejaVuMiniPlayerBar(
 
                         // Центральный LCD-экран Windowshade с анимацией смены трека
                         val aiStatus = rememberTrackAiStatus(state.trackId, state.artistIds)
+                        val sourceStatus = rememberTrackSourceStatus(
+                            trackId = state.trackId,
+                            title = state.trackTitle,
+                            artist = state.artistName,
+                            activeLocalMatch = state.activeLocalMatch
+                        )
                         AnimatedContent(
                             targetState = Triple(state.trackTitle, state.artistName, state.coverUri),
                             transitionSpec = {
@@ -543,6 +551,12 @@ fun DejaVuMiniPlayerBar(
                                                 if (aiStatus.isAiTrack || aiStatus.isAiArtist) {
                                                     AiContentBadge(
                                                         description = if (aiStatus.isAiTrack) "Трек создан с помощью ИИ" else "ИИ-исполнитель",
+                                                        compact = true
+                                                    )
+                                                }
+                                                if (sourceStatus.hasBadge) {
+                                                    TrackSourceBadge(
+                                                        status = sourceStatus,
                                                         compact = true
                                                     )
                                                 }

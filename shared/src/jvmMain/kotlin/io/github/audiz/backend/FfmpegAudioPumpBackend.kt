@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.dsp.EqualizerEngine
+import io.github.audiz.dsp.LeadingSilenceFilter
 import io.github.audiz.dsp.PcmGainProcessor
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
@@ -84,6 +85,11 @@ class FfmpegAudioPumpBackend(
 
     @Volatile private var nearEndThresholdMs: Long = 0L
     @Volatile private var nearEndExpectedDurationMs: Long = 0L
+    @Volatile private var leadingSilenceSkipArmed: Boolean = false
+
+    override fun setLeadingSilenceSkipArmed(armed: Boolean) {
+        leadingSilenceSkipArmed = armed
+    }
 
     override fun play(
         source: PlaybackSource,
@@ -131,12 +137,39 @@ class FfmpegAudioPumpBackend(
         isPausedState = false
         currentPositionMs = seekPosMs
 
+        val shouldSkipLeadingSilence = leadingSilenceSkipArmed && seekPosMs == 0L
+
         ensureAudioPumpRunning()
 
         Thread {
             if (sessionId != currentSessionId || session.isClosed) return@Thread
             var proc: Process? = null
             try {
+                val silenceFilter = LeadingSilenceFilter().apply {
+                    reset(armed = shouldSkipLeadingSilence, sampleRateHz = 44100, channelCount = 2)
+                }
+
+                fun emitChunk(rawChunk: ByteArray) {
+                    val chunkToPush = if (silenceFilter.isActive) {
+                        val startOffset = silenceFilter.processPcm16Le(rawChunk, rawChunk.size)
+                        if (startOffset >= rawChunk.size) {
+                            return
+                        }
+                        if (!silenceFilter.isActive && silenceFilter.skippedMs > 0L) {
+                            session.seekPosMs += silenceFilter.skippedMs
+                            if (session.id == currentSessionId) {
+                                currentPositionMs = session.seekPosMs
+                            }
+                        }
+                        if (startOffset > 0) rawChunk.copyOfRange(startOffset, rawChunk.size) else rawChunk
+                    } else {
+                        rawChunk
+                    }
+                    while (!session.isClosed && !Thread.currentThread().isInterrupted) {
+                        if (session.pcmQueue.offer(chunkToPush, 100, TimeUnit.MILLISECONDS)) break
+                    }
+                }
+
                 val args = mutableListOf(ffmpeg, "-v", "error", "-nostdin", "-vn", "-sn")
                 if (seekPosMs > 0L) {
                     args.addAll(listOf("-ss", String.format(java.util.Locale.US, "%.3f", seekPosMs / 1000.0)))
@@ -160,10 +193,7 @@ class FfmpegAudioPumpBackend(
                         if (offset > 0) {
                             val alignedLen = offset - (offset % 4)
                             if (alignedLen > 0) {
-                                val chunk = buffer.copyOf(alignedLen)
-                                while (!session.isClosed && !Thread.currentThread().isInterrupted) {
-                                    if (session.pcmQueue.offer(chunk, 100, TimeUnit.MILLISECONDS)) break
-                                }
+                                emitChunk(buffer.copyOf(alignedLen))
                             }
                         }
                         break
@@ -172,9 +202,7 @@ class FfmpegAudioPumpBackend(
                     if (offset == buffer.size) {
                         val chunk = buffer.clone()
                         offset = 0
-                        while (!session.isClosed && !Thread.currentThread().isInterrupted) {
-                            if (session.pcmQueue.offer(chunk, 100, TimeUnit.MILLISECONDS)) break
-                        }
+                        emitChunk(chunk)
                     }
                 }
                 session.isEofReached = true
@@ -443,6 +471,7 @@ class FfmpegAudioPumpBackend(
     }
 
     override fun seekTo(positionMs: Long) {
+        leadingSilenceSkipArmed = false
         currentPositionMs = positionMs
         AudioVisualizer.clearDelayQueue()
     }

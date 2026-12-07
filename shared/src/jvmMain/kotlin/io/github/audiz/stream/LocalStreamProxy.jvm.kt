@@ -99,7 +99,11 @@ actual object LocalStreamProxy {
                     deferred.complete(null)
                     null
                 } else {
-                    val decrypted = decryptAesCtrChunk(encrypted, meta.aesKey, startByte)
+                    val decrypted = if (meta.aesKey.isEmpty()) {
+                        encrypted
+                    } else {
+                        decryptAesCtrChunk(encrypted, meta.aesKey, startByte)
+                    }
                     chunkCache[chunkIndex] = decrypted
                     if (chunkIndex == 0) {
                         val extHint = meta.codec.substringBefore('-')
@@ -144,7 +148,11 @@ actual object LocalStreamProxy {
                     val endByte = minOf(startByte + chunkSize - 1L, totalSize - 1L)
                     val encrypted = repository.fetchEncryptedRange(meta.directUrl, startByte, endByte)
                     if (!isClosed && encrypted.isNotEmpty()) {
-                        val decrypted = decryptAesCtrChunk(encrypted, meta.aesKey, startByte)
+                        val decrypted = if (meta.aesKey.isEmpty()) {
+                            encrypted
+                        } else {
+                            decryptAesCtrChunk(encrypted, meta.aesKey, startByte)
+                        }
                         chunkCache[nextChunkIndex] = decrypted
                         deferred.complete(decrypted)
                     } else {
@@ -228,6 +236,15 @@ actual object LocalStreamProxy {
         return serverSocket?.isClosed == false && repository != null
     }
 
+    actual fun invalidateTrackSession(trackId: String) {
+        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        if (cleanTrackId.isBlank()) return
+        val keys = sessions.keys.filter { it == cleanTrackId || it.startsWith("$cleanTrackId:") }
+        for (key in keys) {
+            sessions.remove(key)?.close()
+        }
+    }
+
     /**
      * ⚡ Предзагрузка 0-го чанка (256 КБ) для нулевой задержки старта следующего трека
      */
@@ -286,11 +303,24 @@ actual object LocalStreamProxy {
             when {
                 rawCodec.equals("flac", ignoreCase = true) -> "flac"
                 rawCodec.equals("mp3", ignoreCase = true) -> "mp3"
+                rawCodec.equals("ogg", ignoreCase = true) -> "ogg"
                 else -> "m4a"
             }
         } else {
-            // По умолчанию m4a (AAC) — аппаратно поддерживается всеми ОС без вызова сторонних ffmpeg
-            "m4a"
+            val directRepl = repository?.fckCensorRegistry?.resolveAudioReplacement(cleanTrackId)
+                as? io.github.audiz.models.FckCensorAudioReplacement.DirectUrl
+            if (directRepl != null) {
+                val path = directRepl.url.substringBefore('?').lowercase()
+                when {
+                    path.endsWith(".flac") -> "flac"
+                    path.endsWith(".m4a") || path.endsWith(".mp4") -> "m4a"
+                    path.endsWith(".ogg") || path.endsWith(".opus") -> "ogg"
+                    else -> "mp3"
+                }
+            } else {
+                // По умолчанию m4a (AAC) — аппаратно поддерживается всеми ОС без вызова сторонних ffmpeg
+                "m4a"
+            }
         }
         val encTitle = encodeParam(title)
         val encArtist = encodeParam(artist)

@@ -222,11 +222,14 @@ fun App() {
     MaterialTheme(colorScheme = colors) {
         val screenBgColor = if (isDejaVu) DejaVuColors.ChassisDeep else MaterialTheme.colorScheme.background
         val hazeState = remember { HazeState() }
+        var trackForSourceDialog by remember { mutableStateOf<FullTrackInfo?>(null) }
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
             LocalAppDesignStyle provides searchViewModel.appDesignStyle,
             LocalLiquidAccentPalette provides accentPalette,
-            io.github.audiz.ai.LocalAiLabelingManager provides searchViewModel.aiLabelingManager
+            io.github.audiz.ai.LocalAiLabelingManager provides searchViewModel.aiLabelingManager,
+            io.github.audiz.censor.LocalTrackSourceManager provides searchViewModel.trackSourceOverrideManager,
+            io.github.audiz.censor.LocalOnSelectTrackSource provides { track -> trackForSourceDialog = track }
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -329,6 +332,7 @@ fun App() {
                 showWaveThemesDialog ||
                 showLogsDialog ||
                 trackForPlaylistDialog != null ||
+                trackForSourceDialog != null ||
                 showSleepTimerDialog ||
                 statusToastMessage != null ||
                 playerConfirmDialog != null ||
@@ -367,6 +371,9 @@ fun App() {
                 derivedStateOf { searchViewModel.currentTrackOrigin }
             }
             val isLocalFile = currentOrigin == TrackOrigin.LOCAL_FILE
+            val isLocalSubstituted by remember(searchViewModel) {
+                derivedStateOf { searchViewModel.isCurrentTrackLocalSubstituted }
+            }
             val isCurrentTrackDownloaded = remember(
                 currentOrigin,
                 displayArtist,
@@ -378,7 +385,7 @@ fun App() {
                     searchViewModel.isCurrentTrackSavedToDisk ||
                     (currentOrigin != TrackOrigin.LOCAL_FILE && displayTitle.isNotBlank() && searchViewModel.isTrackDownloaded(displayArtist, displayTitle))
             }
-            val isCurrentTrackDownloadedOrLocal = isLocalFile || isCurrentTrackDownloaded
+            val isCurrentTrackDownloadedOrLocal = isLocalFile || isLocalSubstituted || isCurrentTrackDownloaded
 
             val isCurrentTrackLiked by remember(searchViewModel) {
                 derivedStateOf { searchViewModel.isCurrentTrackLiked }
@@ -431,7 +438,7 @@ fun App() {
                 isNextLoading = searchViewModel.isNextTrackLoading,
                 isPrevLoading = searchViewModel.isPrevTrackLoading,
                 isPlayLoading = searchViewModel.isPlayTrackLoading,
-                isRecordToDisk = if (isLocalFile) true else searchViewModel.isCurrentTrackSavedToDisk,
+                isRecordToDisk = if (isLocalFile || isLocalSubstituted) true else searchViewModel.isCurrentTrackSavedToDisk,
                 isSavingToDisk = if (isLocalFile) false else searchViewModel.isCurrentTrackSavingToDisk,
                 isSharing = searchViewModel.isSharingTrack,
                 isFavorite = isCurrentTrackLiked,
@@ -458,7 +465,9 @@ fun App() {
                 lyricsError = searchViewModel.lyricsError,
                 isSleepTimerActive = searchViewModel.sleepTimerState.isActive,
                 sleepTimerRemainingSeconds = searchViewModel.sleepTimerState.remainingSeconds,
-                sleepTimerWaitingForTrackEnd = searchViewModel.sleepTimerState.waitingForTrackEnd
+                sleepTimerWaitingForTrackEnd = searchViewModel.sleepTimerState.waitingForTrackEnd,
+                activeLocalMatch = searchViewModel.currentLocalMatch,
+                isLocalSubstituted = isLocalSubstituted
             )
 
             val playerBarActions = PlayerBarActions(
@@ -486,6 +495,21 @@ fun App() {
                         }
                         if (targetTrack != null) {
                             playerConfirmDialog = PlayerConfirmDialogState.PermanentDeleteLocalFile(targetTrack)
+                        }
+                    } else if (isLocalSubstituted && !searchViewModel.isCurrentTrackSavedToDisk) {
+                        val targetTrack = activeTrack
+                            ?: searchViewModel.plannedNextTrack
+                            ?: searchViewModel.playerTrackId?.let { tid ->
+                                FullTrackInfo(
+                                    id = tid,
+                                    realId = tid,
+                                    title = displayTitle,
+                                    artists = if (displayArtist.isNotBlank()) listOf(FullArtistInfo(id = 0L, name = displayArtist)) else emptyList(),
+                                    coverUri = resolvedCoverUri
+                                )
+                            }
+                        if (targetTrack != null) {
+                            trackForSourceDialog = targetTrack
                         }
                     } else {
                         searchViewModel.toggleCurrentTrackSaveOrDelete()
@@ -625,6 +649,25 @@ fun App() {
                 onToggleLyrics = { searchViewModel.toggleLyrics() },
                 onRetryLyrics = { searchViewModel.retryLoadLyrics() },
                 onOpenSleepTimer = { showSleepTimerDialog = true },
+                onSelectTrackSource = if (!hasTrackCandidate || isLocalFile) null else {
+                    {
+                        val targetTrack = searchViewModel.getCurrentPlayingTrackInfo()
+                            ?: currentWave
+                            ?: searchViewModel.plannedNextTrack
+                            ?: searchViewModel.playerTrackId?.let { tid ->
+                                FullTrackInfo(
+                                    id = tid,
+                                    realId = tid,
+                                    title = displayTitle,
+                                    artists = if (displayArtist.isNotBlank()) listOf(FullArtistInfo(id = 0L, name = displayArtist)) else emptyList(),
+                                    coverUri = resolvedCoverUri
+                                )
+                            }
+                        if (targetTrack != null) {
+                            trackForSourceDialog = targetTrack
+                        }
+                    }
+                },
                 livePositionProvider = { searchViewModel.getLivePlaybackPositionMs() },
                 positionStateProvider = { searchViewModel.playerPositionMs }
             )
@@ -1578,9 +1621,17 @@ fun App() {
                     storageStatusMessage = searchViewModel.storageStatusMessage,
                     uiMode = searchViewModel.uiMode,
                     crossfadeSeconds = searchViewModel.playerCrossfadeSeconds,
+                    skipTrackSilence = searchViewModel.skipTrackSilence,
                     isUiWatchdogActive = searchViewModel.isUiWatchdogActive,
                     hasPlusSubscription = searchViewModel.hasPlusSubscription,
                     showAiLabels = searchViewModel.showAiLabels,
+                    skipAiTracksInWave = searchViewModel.skipAiTracksInWave,
+                    prioritizeCustomLocalSources = searchViewModel.prioritizeCustomLocalSources,
+                    fuzzyLocalMatching = searchViewModel.fuzzyLocalMatching,
+                    enableCensorBypass = searchViewModel.enableCensorBypass,
+                    isCensorBypassRefreshing = searchViewModel.isCensorBypassRefreshing,
+                    censorBypassStatus = searchViewModel.censorBypassStatus,
+                    showSourceBadges = searchViewModel.showSourceBadges,
                     availableUpdate = updateManager.availableUpdate,
                 ),
                 actions = SettingsActions(
@@ -1608,9 +1659,16 @@ fun App() {
                     },
                     onSaveUiMode = { searchViewModel.saveUiMode(it) },
                     onSaveCrossfade = { searchViewModel.changeCrossfade(it) },
+                    onSaveSkipTrackSilence = { searchViewModel.saveSkipTrackSilence(it) },
                     onToggleUiWatchdog = { searchViewModel.toggleUiWatchdog(it) },
                     onRefreshPlusSubscription = { searchViewModel.refreshPlusSubscription() },
-                    onSaveShowAiLabels = { searchViewModel.saveShowAiLabels(it) }
+                    onSaveShowAiLabels = { searchViewModel.saveShowAiLabels(it) },
+                    onSaveSkipAiTracksInWave = { searchViewModel.saveSkipAiTracksInWave(it) },
+                    onSavePrioritizeCustomLocalSources = { searchViewModel.savePrioritizeCustomLocalSources(it) },
+                    onSaveFuzzyLocalMatching = { searchViewModel.saveFuzzyLocalMatching(it) },
+                    onSaveEnableCensorBypass = { searchViewModel.saveEnableCensorBypass(it) },
+                    onRefreshCensorBypass = { searchViewModel.refreshCensorBypass() },
+                    onSaveShowSourceBadges = { searchViewModel.saveShowSourceBadges(it) }
                 )
             )
 
@@ -1670,6 +1728,14 @@ fun App() {
                     track = track,
                     viewModel = searchViewModel,
                     onDismiss = { trackForPlaylistDialog = null }
+                )
+            }
+
+            trackForSourceDialog?.let { track ->
+                io.github.audiz.ui.TrackSourceDialog(
+                    track = track,
+                    viewModel = searchViewModel,
+                    onDismiss = { trackForSourceDialog = null }
                 )
             }
 

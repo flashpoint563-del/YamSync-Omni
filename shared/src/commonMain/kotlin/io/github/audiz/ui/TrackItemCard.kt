@@ -66,6 +66,7 @@ data class TrackItemActions(
     val onAddToQueue: (() -> Unit)? = null,
     val onOpenArtist: (() -> Unit)? = null,
     val onOpenAlbum: (() -> Unit)? = null,
+    val onSelectAudioSource: (() -> Unit)? = null,
 )
 
 /**
@@ -261,6 +262,12 @@ private fun LiquidGlassTrackItemRow(
             }
 
             val aiStatus = io.github.audiz.ai.rememberTrackAiStatus(track)
+            val sourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(track)
+            val localSubStatus = io.github.audiz.censor.rememberTrackLocalSubstitution(track)
+            val isLocalSubstituted = state.trackOrigin != TrackOrigin.LOCAL_FILE && localSubStatus.isLocalSubstituted
+            val localOnSelectSource = io.github.audiz.censor.LocalOnSelectTrackSource.current
+            val effectiveSelectSource: (() -> Unit)? = actions.onSelectAudioSource
+                ?: localOnSelectSource?.let { cb -> { cb(track) } }
 
             // 📝 Название и исполнитель
             Column(
@@ -286,6 +293,13 @@ private fun LiquidGlassTrackItemRow(
                         AiContentBadge(
                             description = "Трек создан с помощью ИИ (Slopless)",
                             compact = true
+                        )
+                    }
+                    if (sourceStatus.hasBadge) {
+                        TrackSourceBadge(
+                            status = sourceStatus,
+                            compact = true,
+                            onClick = effectiveSelectSource
                         )
                     }
                 }
@@ -330,7 +344,7 @@ private fun LiquidGlassTrackItemRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 AnimatedRowPill(
-                    visible = state.trackOrigin != TrackOrigin.LOCAL_FILE && state.isDownloaded && !state.isDownloading,
+                    visible = state.trackOrigin != TrackOrigin.LOCAL_FILE && (state.isDownloaded || isLocalSubstituted) && !state.isDownloading,
                     gap = 0.dp
                 ) {
                     Box(
@@ -408,19 +422,50 @@ private fun LiquidGlassTrackItemRow(
 
                         if (state.trackOrigin != TrackOrigin.LOCAL_FILE) {
                             DropdownMenuItem(
-                                text = { Text(if (state.isDownloaded) "Скачано на устройство" else "Скачать на диск") },
+                                text = {
+                                    Text(
+                                        when {
+                                            state.isDownloaded -> "Скачано на устройство"
+                                            isLocalSubstituted -> "Локальный файл (ЛОК)"
+                                            else -> "Скачать на диск"
+                                        }
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (state.isDownloaded) Icons.Filled.Check else Icons.Filled.CloudDownload,
+                                        imageVector = if (state.isDownloaded || isLocalSubstituted) Icons.Filled.Check else Icons.Filled.CloudDownload,
                                         contentDescription = null,
-                                        tint = if (state.isDownloaded) highlightAccent else MaterialTheme.colorScheme.onSurface
+                                        tint = if (state.isDownloaded || isLocalSubstituted) highlightAccent else MaterialTheme.colorScheme.onSurface
                                     )
                                 },
                                 onClick = {
                                     menuExpanded = false
-                                    actions.onDownload()
+                                    if (isLocalSubstituted && !state.isDownloaded && effectiveSelectSource != null) {
+                                        effectiveSelectSource()
+                                    } else {
+                                        actions.onDownload()
+                                    }
                                 }
                             )
+                            if (effectiveSelectSource != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Источник воспроизведения...") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.AutoFixHigh,
+                                            contentDescription = null,
+                                            tint = if (sourceStatus.isOverridden) highlightAccent else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = if (sourceStatus.hasBadge) {
+                                        { TrackSourceBadge(status = sourceStatus, compact = true) }
+                                    } else null,
+                                    onClick = {
+                                        menuExpanded = false
+                                        effectiveSelectSource()
+                                    }
+                                )
+                            }
                         }
 
                         if ((state.isDownloaded || state.trackOrigin == TrackOrigin.LOCAL_FILE) && actions.onDelete != null) {

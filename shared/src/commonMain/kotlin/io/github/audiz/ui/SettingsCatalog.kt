@@ -43,6 +43,9 @@ internal object SettingsAboutUrls {
     const val ORIGINAL_YAMSYNC = "https://github.com/audiz/YamSync"
     const val UPSTREAM_SYNC_VERSION = "1.0.12"
     const val SLOPLESS = "https://slopless.art"
+    const val FK_CENSOR_DATA = "https://github.com/fcensor-data/FkCensorData"
+    const val FCK_CENSOR = "https://github.com/S4YN3X/F_ckCensor"
+    const val FCK_CENSOR_LEGACY = "https://github.com/Hazzz895/FckCensor"
     const val VIPER_DSP = "https://github.com/alienware377/RootlessViPER4Android/tree/viper-extras"
     const val LICENSE_GPL3 = "$PROJECT_GITHUB_URL/blob/main/LICENSE"
 }
@@ -71,6 +74,24 @@ internal val SETTINGS_ABOUT_LINKS: List<SettingsAboutLink> = listOf(
         title = "База ИИ (Slopless)",
         subtitle = "Метки ИИ-треков",
         url = SettingsAboutUrls.SLOPLESS
+    ),
+    SettingsAboutLink(
+        id = "fkcensor_data",
+        title = "База FkCensorData",
+        subtitle = "Объединённая база (включая FckCensorData)",
+        url = SettingsAboutUrls.FK_CENSOR_DATA
+    ),
+    SettingsAboutLink(
+        id = "fckcensor",
+        title = "F_ckCensor (@S4YN3X)",
+        subtitle = "Обход блокировок и цензуры",
+        url = SettingsAboutUrls.FCK_CENSOR
+    ),
+    SettingsAboutLink(
+        id = "fckcensor_legacy",
+        title = "FckCensor (@Hazzz895)",
+        subtitle = "Оригинальная база и формат",
+        url = SettingsAboutUrls.FCK_CENSOR_LEGACY
     ),
     SettingsAboutLink(
         id = "viper_dsp",
@@ -137,10 +158,52 @@ internal val SETTINGS_SEARCH_CATALOG: List<SettingsSearchEntry> = listOf(
         page = SettingsPage.PLAYBACK
     ),
     SettingsSearchEntry(
+        id = "skip_ai_tracks_in_wave",
+        title = "Пропускать ИИ-треки в Моей волне",
+        subtitle = "Автоматически пропускать ИИ-треки и исполнителей (база Slopless)",
+        keywords = "пропускать ии ai треки моя волна slopless нейросеть фильтр",
+        page = SettingsPage.PLAYBACK
+    ),
+    SettingsSearchEntry(
+        id = "censor_bypass",
+        title = "Обход цензуры и разблокировка (FkCensorData)",
+        subtitle = "Восстановление названий, обложек, текстов и подмена удалённых треков",
+        keywords = "цензура fckcensor f_ckcensor fkcensordata fkcensor разблокировка подмена обложки аудио база",
+        page = SettingsPage.PLAYBACK
+    ),
+    SettingsSearchEntry(
+        id = "prioritize_custom_local_sources",
+        title = "Приоритет своих папок и плейлистов",
+        subtitle = "Воспроизводить локальные файлы из «Моих папок» вместо потока",
+        keywords = "подмена локальные папки плейлисты замена цензура приоритет",
+        page = SettingsPage.PLAYBACK
+    ),
+    SettingsSearchEntry(
+        id = "fuzzy_local_matching",
+        title = "Нечёткое сопоставление локальных треков",
+        subtitle = "Поиск совпадений при отличии символов, ё/е, (Explicit) и масок *",
+        keywords = "нечеткий поиск fuzzy совпадение опечатки звездочки подмена локальные",
+        page = SettingsPage.PLAYBACK
+    ),
+    SettingsSearchEntry(
+        id = "show_source_badges",
+        title = "Индикаторы источников и подмен",
+        subtitle = "Компактные бейджи ЛОК / FCK / ЯНД в списках треков и плеере",
+        keywords = "индикаторы бейджи источники подмена лок fck янд fckcensor fkcensordata",
+        page = SettingsPage.PLAYBACK
+    ),
+    SettingsSearchEntry(
         id = "crossfade",
         title = "Плавный переход (Кроссфейд)",
         subtitle = "Умный стык или наложение треков (0–12 сек)",
         keywords = "кроссфейд переход стык пауза тишина crossfade секунды",
+        page = SettingsPage.PLAYBACK
+    ),
+    SettingsSearchEntry(
+        id = "skip_track_silence",
+        title = "Пропускать тишину в начале и конце трека",
+        subtitle = "Обрезка тихих вступлений и концовок при воспроизведении",
+        keywords = "пропускать тишина начало конец трека обрезка пауза silence gapless",
         page = SettingsPage.PLAYBACK
     ),
     SettingsSearchEntry(

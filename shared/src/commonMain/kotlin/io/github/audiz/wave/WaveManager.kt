@@ -28,6 +28,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -49,7 +51,12 @@ class WaveManager(
     private val restoreTrackDetails: suspend (String) -> FullTrackInfo? = { id ->
         if (getAccessToken().isBlank()) null
         else repository.getTracksDetails(listOf(id)).result.firstOrNull { it.id == id }
-    }
+    },
+    private val isSkipAiTracksEnabled: () -> Boolean = { false },
+    private val isTrackKnownAi: (FullTrackInfo) -> Boolean? = { null },
+    private val checkTrackAi: suspend (FullTrackInfo) -> Boolean = { false },
+    private val prefetchWaveTracksAi: (List<FullTrackInfo>) -> Unit = {},
+    private val onAiTrackSkipped: ((FullTrackInfo) -> Unit)? = null
 ) : WavePlaybackBridge {
     private var playbackManager: PlaybackManager? = null
 
@@ -110,6 +117,8 @@ class WaveManager(
             ThematicWavePreset("Синти-поп", listOf("genre:synthpop")),
             ThematicWavePreset("Фанк", listOf("genre:funk"))
         )
+        private const val AI_CHECK_TIMEOUT_MS = 1800L
+        private const val MAX_CONSECUTIVE_AI_BATCH_SKIPS = 3
     }
 
     // 🌊 Постоянные пресеты тематических волн (динамически разные музыкальные стили):
@@ -204,12 +213,14 @@ class WaveManager(
      */
     override fun getNextWaveTrackCandidate(): FullTrackInfo? {
         val currentId = currentWaveTrack?.id
-        val futureCandidate = waveFutureTracks.firstOrNull { it.id != currentId && !isTrackDisliked(it.id) }
+        val futureCandidate = waveFutureTracks.firstOrNull {
+            it.id != currentId && !isTrackDisliked(it.id) && !isAiConfirmed(it)
+        }
         if (futureCandidate != null) return futureCandidate
 
         for (i in (waveCurrentIndex + 1) until waveTracks.size) {
             val candidate = waveTracks.getOrNull(i)
-            if (candidate != null && candidate.id != currentId && !isTrackDisliked(candidate.id)) {
+            if (candidate != null && candidate.id != currentId && !isTrackDisliked(candidate.id) && !isAiConfirmed(candidate)) {
                 return candidate
             }
         }
@@ -226,6 +237,13 @@ class WaveManager(
     private val trackStartTimestamps = mutableMapOf<String, String>()
     private val trackPlayIds = mutableMapOf<String, String>()
     private var replenishmentJob: Job? = null
+    private var pendingWavePlayJob: Job? = null
+    private var wavePlayRequestId: Long = 0L
+
+    private fun shouldSkipAiTracks(): Boolean = isSkipAiTracksEnabled()
+
+    private fun isAiConfirmed(track: FullTrackInfo): Boolean =
+        shouldSkipAiTracks() && isTrackKnownAi(track) == true
 
     /** Восстановить последний трек без автозапуска и загрузить продолжение волны. */
     fun restoreSession(session: LastPlaybackSession): Job? {
@@ -350,15 +368,19 @@ class WaveManager(
                 waveFutureTracks.clear()
                 pendingWaveFeedbacks.clear()
                 waveTrackBatchMap.clear()
-                val parsedTracks = response.sequence.mapNotNull { it.track }
+                val rawParsed = response.sequence.mapNotNull { it.track }
                     .filterNot { isTrackDisliked(it.id) }
                     .distinctBy { it.id }
+                if (shouldSkipAiTracks() && rawParsed.isNotEmpty()) {
+                    prefetchWaveTracksAi(rawParsed)
+                }
+                val parsedTracks = rawParsed.filterNot { isAiConfirmed(it) }
                 installInitialTracks(
                     tracks = parsedTracks,
                     restoredTrack = restoredTrack,
                     activateWaveMode = autoPlay || restoredTrack != null
                 )
-                parsedTracks.forEach { t ->
+                rawParsed.forEach { t ->
                     response.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
                 }
                 response.sequence.forEach { item ->
@@ -371,6 +393,8 @@ class WaveManager(
 
                 if (autoPlay && waveTracks.isNotEmpty()) {
                     playWaveTrack(0, source = source)
+                } else if (autoPlay && restoredTrack == null && rawParsed.isNotEmpty() && shouldSkipAiTracks()) {
+                    handleAllRemainingWaveTracksAreAi(source = source, crossfadeMs = 0L, consecutiveBatchSkips = 1)
                 } else if (autoPlay) {
                     playbackManager?.resetLoadingFlags()
                 }
@@ -432,12 +456,16 @@ class WaveManager(
                 println("WaveManager: Запуск тематической Волны '$title', seeds=$seeds")
                 val response = repository.createRotorSession(seeds)
                 val sid = response.radioSessionId
-                val parsedTracks = response.sequence.mapNotNull { it.track }
+                val rawParsed = response.sequence.mapNotNull { it.track }
                     .filterNot { isTrackDisliked(it.id) }
                     .distinctBy { it.id }
-                if (parsedTracks.isEmpty()) {
+                if (rawParsed.isEmpty()) {
                     throw IllegalStateException("Для волны не найдено доступных треков")
                 }
+                if (shouldSkipAiTracks()) {
+                    prefetchWaveTracksAi(rawParsed)
+                }
+                val parsedTracks = rawParsed.filterNot { isAiConfirmed(it) }
 
                 if (restoredTrack != null && (!isWaveMode || currentWaveTrack?.id != restoredTrack.id)) return@launch
                 waveRadioSessionId = sid
@@ -456,7 +484,7 @@ class WaveManager(
                     restoredTrack = restoredTrack,
                     activateWaveMode = autoPlay || restoredTrack != null
                 )
-                parsedTracks.forEach { t ->
+                rawParsed.forEach { t ->
                     response.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
                 }
                 response.sequence.forEach { item ->
@@ -469,6 +497,8 @@ class WaveManager(
 
                 if (autoPlay && waveTracks.isNotEmpty()) {
                     playWaveTrack(0, source = source)
+                } else if (autoPlay && restoredTrack == null && shouldSkipAiTracks()) {
+                    handleAllRemainingWaveTracksAreAi(source = source, crossfadeMs = 0L, consecutiveBatchSkips = 1)
                 } else if (autoPlay) {
                     playbackManager?.resetLoadingFlags()
                 }
@@ -482,7 +512,7 @@ class WaveManager(
                 isWaveLoading = false
                 if (fallbackToPersonal) {
                     initializeWave(autoPlay = autoPlay, source = source, restoredTrack = restoredTrack)
-                } else if (autoPlay && waveTracks.isEmpty()) {
+                } else if (autoPlay && waveTracks.isEmpty() && pendingWavePlayJob?.isActive != true && replenishmentJob?.isActive != true) {
                     playbackManager?.resetLoadingFlags()
                 }
             }
@@ -511,8 +541,90 @@ class WaveManager(
     }
 
     override fun playWaveTrack(index: Int, source: TrackPlaySource, crossfadeMs: Long) {
+        playWaveTrackInternal(index = index, source = source, crossfadeMs = crossfadeMs, consecutiveAiBatchSkips = 0)
+    }
+
+    private fun playWaveTrackInternal(
+        index: Int,
+        source: TrackPlaySource,
+        crossfadeMs: Long,
+        consecutiveAiBatchSkips: Int
+    ) {
         if (index < 0 || index >= waveTracks.size) return
-        val track = waveTracks[index]
+        pendingWavePlayJob?.cancel()
+        val requestId = ++wavePlayRequestId
+
+        if (!shouldSkipAiTracks()) {
+            startWaveTrackPlayback(waveTracks[index], index, source, crossfadeMs)
+            return
+        }
+
+        var cursor = index
+        while (cursor < waveTracks.size) {
+            val candidate = waveTracks[cursor]
+            if (isTrackDisliked(candidate.id) || isAiConfirmed(candidate)) {
+                cursor++
+                continue
+            }
+            val knownAi = isTrackKnownAi(candidate)
+            if (knownAi == false) {
+                startWaveTrackPlayback(candidate, cursor, source, crossfadeMs)
+                return
+            }
+            break
+        }
+
+        if (cursor >= waveTracks.size) {
+            handleAllRemainingWaveTracksAreAi(source, crossfadeMs, consecutiveAiBatchSkips)
+            return
+        }
+
+        when (source) {
+            TrackPlaySource.NEXT -> playbackManager?.setLoadingFlags(next = true, prev = false, play = false)
+            TrackPlaySource.PREV -> playbackManager?.setLoadingFlags(next = false, prev = true, play = false)
+            TrackPlaySource.PLAY -> playbackManager?.setLoadingFlags(next = false, prev = false, play = true)
+        }
+        pendingWavePlayJob = scope.launch {
+            var scanIdx = cursor
+            while (scanIdx < waveTracks.size) {
+                if (wavePlayRequestId != requestId) return@launch
+                val candidate = waveTracks[scanIdx]
+                if (isTrackDisliked(candidate.id) || isAiConfirmed(candidate)) {
+                    scanIdx++
+                    continue
+                }
+                val known = isTrackKnownAi(candidate)
+                val isAi = known ?: (withTimeoutOrNull(AI_CHECK_TIMEOUT_MS.milliseconds) {
+                    try {
+                        checkTrackAi(candidate)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        false
+                    }
+                } ?: false)
+                if (wavePlayRequestId != requestId) return@launch
+                if (isAi && shouldSkipAiTracks()) {
+                    println("🤖 Волна: пропускаем ИИ-трек ${candidate.title} (${candidate.id})")
+                    onAiTrackSkipped?.invoke(candidate)
+                    scanIdx++
+                    continue
+                }
+                startWaveTrackPlayback(candidate, scanIdx, source, crossfadeMs)
+                return@launch
+            }
+            if (wavePlayRequestId == requestId) {
+                handleAllRemainingWaveTracksAreAi(source, crossfadeMs, consecutiveAiBatchSkips)
+            }
+        }
+    }
+
+    private fun startWaveTrackPlayback(
+        track: FullTrackInfo,
+        index: Int,
+        source: TrackPlaySource,
+        crossfadeMs: Long
+    ) {
         waveCurrentIndex = index
         isWaveMode = true
         activeWaveTrack = track
@@ -538,7 +650,94 @@ class WaveManager(
         )
     }
 
+    private fun handleAllRemainingWaveTracksAreAi(
+        source: TrackPlaySource,
+        crossfadeMs: Long,
+        consecutiveBatchSkips: Int
+    ) {
+        if (consecutiveBatchSkips >= MAX_CONSECUTIVE_AI_BATCH_SKIPS) {
+            AppLogger.w("WaveManager", "Волна: $MAX_CONSECUTIVE_AI_BATCH_SKIPS пачек подряд состояли только из ИИ-треков")
+            onError?.invoke("В этой волне подряд идут только ИИ-треки. Попробуйте другую волну или отключите фильтр.")
+            playbackManager?.resetLoadingFlags()
+            return
+        }
+        val radioSessionId = waveRadioSessionId ?: ynisonWaveSessionId
+        if (radioSessionId == null || getAccessToken().isBlank()) {
+            playbackManager?.resetLoadingFlags()
+            return
+        }
+        when (source) {
+            TrackPlaySource.NEXT -> playbackManager?.setLoadingFlags(next = true, prev = false, play = false)
+            TrackPlaySource.PREV -> playbackManager?.setLoadingFlags(next = false, prev = true, play = false)
+            TrackPlaySource.PLAY -> playbackManager?.setLoadingFlags(next = false, prev = false, play = true)
+        }
+        val requestId = wavePlayRequestId
+        replenishmentJob?.cancel()
+        replenishmentJob = scope.launch {
+            isWaveLoading = true
+            try {
+                val feedbacksToSend = pendingWaveFeedbacks.toList()
+                pendingWaveFeedbacks.clear()
+                val nextResponse = repository.getRotorNextTracks(
+                    radioSessionId = radioSessionId,
+                    feedbacks = feedbacksToSend,
+                    remainingQueue = emptyList()
+                )
+                if (wavePlayRequestId != requestId) return@launch
+                waveBatchId = nextResponse.batchId
+                waveTracks.clear()
+                val newTracks = nextResponse.sequence.mapNotNull { it.track }
+                if (shouldSkipAiTracks() && newTracks.isNotEmpty()) {
+                    prefetchWaveTracksAi(newTracks)
+                }
+                val pastIds = wavePastTracks.map { it.id }.toSet()
+                val filteredNew = newTracks
+                    .filter { it.id !in pastIds && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                    .distinctBy { it.id }
+                val finalNew = if (filteredNew.isNotEmpty()) {
+                    filteredNew
+                } else {
+                    newTracks.filter { !isTrackDisliked(it.id) && !isAiConfirmed(it) }.distinctBy { it.id }
+                }
+                waveTracks.addAll(finalNew)
+                newTracks.forEach { t ->
+                    nextResponse.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
+                }
+                nextResponse.sequence.forEach { item ->
+                    val t = item.track
+                    if (item.liked && t != null) {
+                        onTrackLiked?.invoke(t.id)
+                    }
+                }
+                waveCurrentIndex = 0
+                isWaveMode = true
+                if (waveTracks.isNotEmpty()) {
+                    playWaveTrackInternal(
+                        index = 0,
+                        source = source,
+                        crossfadeMs = crossfadeMs,
+                        consecutiveAiBatchSkips = consecutiveBatchSkips + 1
+                    )
+                } else if (newTracks.isNotEmpty() && shouldSkipAiTracks()) {
+                    handleAllRemainingWaveTracksAreAi(source, crossfadeMs, consecutiveBatchSkips + 1)
+                } else {
+                    playbackManager?.resetLoadingFlags()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                AppLogger.e("WaveManager", "Ошибка дозагрузки Волны при фильтрации ИИ-треков: ${e.message}", e)
+                onError?.invoke("Ошибка загрузки Волны: ${e.message}")
+                playbackManager?.resetLoadingFlags()
+            } finally {
+                isWaveLoading = false
+            }
+        }
+    }
+
     fun playWaveTrackDirect(track: FullTrackInfo, source: TrackPlaySource = TrackPlaySource.PLAY, crossfadeMs: Long = 0L) {
+        pendingWavePlayJob?.cancel()
+        wavePlayRequestId++
         isWaveMode = true
         activeWaveTrack = track
         val idx = waveTracks.indexOfFirst { it.id == track.id }
@@ -600,6 +799,9 @@ class WaveManager(
                 return
             }
 
+            while (wavePastTracks.isNotEmpty() && isAiConfirmed(wavePastTracks.last())) {
+                wavePastTracks.removeLastOrNull()
+            }
             if (wavePastTracks.isEmpty()) {
                 println("🌊 Волна: История назад пуста (достигнут лимит 5 треков)")
                 if (allowRestart) {
@@ -646,7 +848,9 @@ class WaveManager(
         playbackManager?.setLoadingFlags(next = true, prev = false, play = false)
 
         val current = currentWaveTrack
-        while (waveFutureTracks.isNotEmpty() && waveFutureTracks.first().id == current?.id) {
+        while (waveFutureTracks.isNotEmpty() &&
+            (waveFutureTracks.first().id == current?.id || isAiConfirmed(waveFutureTracks.first()) || isTrackDisliked(waveFutureTracks.first().id))
+        ) {
             waveFutureTracks.removeAt(0)
         }
 
@@ -698,6 +902,10 @@ class WaveManager(
      * и в фоне отправляем фидбек + обновляем хвост очереди.
      */
     fun skipWaveTrack(crossfadeMs: Long = 0L) {
+        skipWaveTrackInternal(crossfadeMs = crossfadeMs, recordCurrentInPast = true)
+    }
+
+    private fun skipWaveTrackInternal(crossfadeMs: Long = 0L, recordCurrentInPast: Boolean = true) {
         if (!isWaveMode) {
             if (waveTracks.isNotEmpty()) {
                 val nextIndex = if (waveCurrentIndex + 1 < waveTracks.size) waveCurrentIndex + 1 else 0
@@ -706,13 +914,18 @@ class WaveManager(
             return
         }
 
+        // Ищем следующий допустимый трек в текущей пачке (пропуская подтверждённые ИИ/дизлайкнутые треки)
+        var nextIndex = waveCurrentIndex + 1
+        while (nextIndex < waveTracks.size && (isAiConfirmed(waveTracks[nextIndex]) || isTrackDisliked(waveTracks[nextIndex].id))) {
+            nextIndex++
+        }
+
         // Если в текущей очереди есть следующий трек — мгновенно переключаем на него (Zero Latency)
-        if (waveCurrentIndex + 1 < waveTracks.size) {
+        if (nextIndex < waveTracks.size) {
             val oldTrack = currentWaveTrack
-            val nextIndex = waveCurrentIndex + 1
             val nextTrack = waveTracks[nextIndex]
 
-            if (oldTrack != null && wavePastTracks.lastOrNull()?.id != oldTrack.id) {
+            if (recordCurrentInPast && oldTrack != null && wavePastTracks.lastOrNull()?.id != oldTrack.id) {
                 wavePastTracks.add(oldTrack)
                 if (wavePastTracks.size > 5) {
                     wavePastTracks.removeAt(0)
@@ -784,6 +997,9 @@ class WaveManager(
 
                     waveBatchId = nextResponse.batchId
                     val newTracks = nextResponse.sequence.mapNotNull { it.track }
+                    if (shouldSkipAiTracks() && newTracks.isNotEmpty()) {
+                        prefetchWaveTracksAi(newTracks)
+                    }
 
                     // Заменяем треки в очереди ПОСЛЕ текущего играющего (waveCurrentIndex)
                     while (waveTracks.size > waveCurrentIndex + 1) {
@@ -797,11 +1013,15 @@ class WaveManager(
                         oldTrack?.let { add(it.id) }
                         add(nextTrack.id)
                     }
-                    val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                    val filteredNew = newTracks
+                        .filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                        .distinctBy { it.id }
                     val finalNew = if (filteredNew.isNotEmpty()) {
                         filteredNew
                     } else {
-                        newTracks.filter { it.id !in existingIds && it.id != oldTrack?.id && it.id != nextTrack.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                        newTracks
+                            .filter { it.id !in existingIds && it.id != oldTrack?.id && it.id != nextTrack.id && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                            .distinctBy { it.id }
                     }
                     waveTracks.addAll(finalNew)
                     newTracks.forEach { t ->
@@ -836,7 +1056,7 @@ class WaveManager(
         // Показываем загрузку и ждем ответа сервера
         playbackManager?.setLoadingFlags(next = true, prev = false, play = false)
         val current = currentWaveTrack
-        if (current != null && wavePastTracks.lastOrNull()?.id != current.id) {
+        if (recordCurrentInPast && current != null && wavePastTracks.lastOrNull()?.id != current.id) {
             wavePastTracks.add(current)
             if (wavePastTracks.size > 5) {
                 wavePastTracks.removeAt(0)
@@ -895,18 +1115,25 @@ class WaveManager(
                 waveBatchId = nextResponse.batchId
                 waveTracks.clear()
                 val newTracks = nextResponse.sequence.mapNotNull { it.track }
+                if (shouldSkipAiTracks() && newTracks.isNotEmpty()) {
+                    prefetchWaveTracksAi(newTracks)
+                }
                 val pastIds = wavePastTracks.map { it.id }.toSet()
                 val forbiddenIds = buildSet {
                     addAll(pastIds)
                     current?.let { add(it.id) }
                 }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                val filteredNew = newTracks
+                    .filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                    .distinctBy { it.id }
                 val finalNew = if (filteredNew.isNotEmpty()) {
                     filteredNew
                 } else {
-                    newTracks.filter { it.id != current?.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                    newTracks
+                        .filter { it.id != current?.id && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                        .distinctBy { it.id }
                 }
-                waveTracks.addAll(if (finalNew.isNotEmpty()) finalNew else newTracks)
+                waveTracks.addAll(finalNew)
                 newTracks.forEach { t ->
                     nextResponse.batchId?.let { b -> waveTrackBatchMap[t.id] = b }
                 }
@@ -922,6 +1149,8 @@ class WaveManager(
 
                 if (waveTracks.isNotEmpty()) {
                     playWaveTrack(0, source = TrackPlaySource.NEXT)
+                } else if (newTracks.isNotEmpty() && shouldSkipAiTracks()) {
+                    handleAllRemainingWaveTracksAreAi(source = TrackPlaySource.NEXT, crossfadeMs = 0L, consecutiveBatchSkips = 1)
                 } else {
                     playbackManager?.resetLoadingFlags()
                 }
@@ -955,8 +1184,10 @@ class WaveManager(
         val current = currentWaveTrack
         if (current != null) recordWaveTrackFinished(current)
 
-        // Очищаем из waveFutureTracks любые вхождения текущего доигравшего трека
-        while (waveFutureTracks.isNotEmpty() && waveFutureTracks.first().id == current?.id) {
+        // Очищаем из waveFutureTracks любые вхождения текущего доигравшего трека и отфильтрованных ИИ-треков
+        while (waveFutureTracks.isNotEmpty() &&
+            (waveFutureTracks.first().id == current?.id || isAiConfirmed(waveFutureTracks.first()) || isTrackDisliked(waveFutureTracks.first().id))
+        ) {
             waveFutureTracks.removeAt(0)
         }
 
@@ -969,7 +1200,9 @@ class WaveManager(
 
         if (waveCurrentIndex + 1 < waveTracks.size) {
             var nextIndex = waveCurrentIndex + 1
-            while (nextIndex < waveTracks.size && waveTracks[nextIndex].id == current?.id) {
+            while (nextIndex < waveTracks.size &&
+                (waveTracks[nextIndex].id == current?.id || isAiConfirmed(waveTracks[nextIndex]) || isTrackDisliked(waveTracks[nextIndex].id))
+            ) {
                 nextIndex++
             }
             if (nextIndex < waveTracks.size) {
@@ -1069,6 +1302,9 @@ class WaveManager(
 
                 waveBatchId = nextResponse.batchId
                 val newTracks = nextResponse.sequence.mapNotNull { it.track }
+                if (shouldSkipAiTracks() && newTracks.isNotEmpty()) {
+                    prefetchWaveTracksAi(newTracks)
+                }
                 val existingIds = waveTracks.map { it.id }.toSet()
                 val pastIds = wavePastTracks.map { it.id }.toSet()
                 val forbiddenIds = buildSet {
@@ -1077,11 +1313,15 @@ class WaveManager(
                     finishedTrack?.let { add(it.id) }
                     add(currentPlayingTrack.id)
                 }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                val filteredNew = newTracks
+                    .filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                    .distinctBy { it.id }
                 val finalNew = if (filteredNew.isNotEmpty()) {
                     filteredNew
                 } else {
-                    newTracks.filter { it.id !in existingIds && it.id != finishedTrack?.id && it.id != currentPlayingTrack.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                    newTracks
+                        .filter { it.id !in existingIds && it.id != finishedTrack?.id && it.id != currentPlayingTrack.id && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                        .distinctBy { it.id }
                 }
                 waveTracks.addAll(finalNew)
                 newTracks.forEach { t ->
@@ -1131,18 +1371,25 @@ class WaveManager(
                 waveBatchId = nextResponse.batchId
                 waveTracks.clear()
                 val newTracks = nextResponse.sequence.mapNotNull { it.track }
+                if (shouldSkipAiTracks() && newTracks.isNotEmpty()) {
+                    prefetchWaveTracksAi(newTracks)
+                }
                 val pastIds = wavePastTracks.map { it.id }.toSet()
                 val forbiddenIds = buildSet {
                     addAll(pastIds)
                     lastFinishedTrack?.let { add(it.id) }
                 }
-                val filteredNew = newTracks.filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                val filteredNew = newTracks
+                    .filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                    .distinctBy { it.id }
                 val finalNew = if (filteredNew.isNotEmpty()) {
                     filteredNew
                 } else {
-                    newTracks.filter { it.id != lastFinishedTrack?.id && !isTrackDisliked(it.id) }.distinctBy { it.id }
+                    newTracks
+                        .filter { it.id != lastFinishedTrack?.id && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                        .distinctBy { it.id }
                 }
-                waveTracks.addAll(if (finalNew.isNotEmpty()) finalNew else newTracks.filterNot { isTrackDisliked(it.id) })
+                waveTracks.addAll(finalNew)
                 newTracks.forEach { t ->
                     nextResponse.batchId?.let { bId -> waveTrackBatchMap[t.id] = bId }
                 }
@@ -1158,6 +1405,8 @@ class WaveManager(
 
                 if (waveTracks.isNotEmpty()) {
                     playWaveTrack(0, source = TrackPlaySource.PLAY, crossfadeMs = crossfadeMs)
+                } else if (newTracks.isNotEmpty() && shouldSkipAiTracks()) {
+                    handleAllRemainingWaveTracksAreAi(source = TrackPlaySource.PLAY, crossfadeMs = crossfadeMs, consecutiveBatchSkips = 1)
                 } else {
                     playbackManager?.resetLoadingFlags()
                 }
@@ -1283,10 +1532,55 @@ class WaveManager(
     }
 
     /**
+     * Проверяет, не является ли текущий активный трек Моей волны ИИ-треком (например, когда ответ Slopless
+     * пришёл с небольшой задержкой после начала воспроизведения), и при необходимости пропускает его.
+     */
+    fun checkActiveWaveTrackAi() {
+        if (!isWaveMode || !shouldSkipAiTracks()) return
+        if (playbackManager?.isPlayingUpNextTrack == true) return
+        val current = currentWaveTrack ?: return
+        val activeId = playbackManager?.trackId
+        if (activeId != null && !PlaybackQueueManager.isSameTrack(current, activeId)) return
+        if (isAiConfirmed(current)) {
+            println("🤖 Волна: активный трек ${current.title} определён как ИИ — пропускаем")
+            onAiTrackSkipped?.invoke(current)
+            skipWaveTrackInternal(crossfadeMs = 0L, recordCurrentInPast = false)
+        }
+    }
+
+    fun onSkipAiTracksSettingChanged(enabled: Boolean) {
+        if (!enabled || !isWaveMode) return
+        if (waveTracks.isNotEmpty()) {
+            prefetchWaveTracksAi(waveTracks.toList())
+        }
+        if (playbackManager?.isPlayingUpNextTrack == true) return
+        val current = currentWaveTrack ?: return
+        val decision = isTrackKnownAi(current)
+        if (decision == true) {
+            checkActiveWaveTrackAi()
+        } else if (decision == null) {
+            scope.launch {
+                val isAi = try {
+                    checkTrackAi(current)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    false
+                }
+                if (isAi && shouldSkipAiTracks() && isWaveMode && currentWaveTrack?.id == current.id) {
+                    checkActiveWaveTrackAi()
+                }
+            }
+        }
+    }
+
+    /**
      * Сбросить режим Волны при запуске трека не из Волны (из поиска или плейлиста).
      */
     fun resetWaveMode() {
         isWaveMode = false
+        pendingWavePlayJob?.cancel()
+        wavePlayRequestId++
         replenishmentJob?.cancel()
         pendingWaveFeedbacks.clear()
         trackStartTimestamps.clear()

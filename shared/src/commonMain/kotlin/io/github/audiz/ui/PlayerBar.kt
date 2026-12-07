@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Lyrics
 import io.github.audiz.models.TrackLyrics
 import io.github.audiz.models.TrackOrigin
+import io.github.audiz.player.LocalTrackResolution
 import io.github.audiz.ui.dejavu.DejaVuMiniPlayerBar
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -74,6 +75,8 @@ data class PlayerBarState(
     val isSleepTimerActive: Boolean = false,
     val sleepTimerRemainingSeconds: Long = 0L,
     val sleepTimerWaitingForTrackEnd: Boolean = false,
+    val activeLocalMatch: LocalTrackResolution? = null,
+    val isLocalSubstituted: Boolean = false,
 )
 
 /**
@@ -110,6 +113,7 @@ data class PlayerBarActions(
     val onOpenWaveThemes: (() -> Unit)? = null,
     val onOpenArtist: (() -> Unit)? = null,
     val onOpenAlbum: (() -> Unit)? = null,
+    val onSelectTrackSource: (() -> Unit)? = null,
 )
 
 /**
@@ -242,6 +246,19 @@ fun DesktopPlayerBar(
                                 compact = true
                             )
                         }
+                        val sourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(
+                            trackId = state.trackId,
+                            title = state.trackTitle,
+                            artist = state.artistName,
+                            activeLocalMatch = state.activeLocalMatch
+                        )
+                        if (sourceStatus.hasBadge) {
+                            TrackSourceBadge(
+                                status = sourceStatus,
+                                compact = true,
+                                onClick = actions.onSelectTrackSource
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(2.dp))
@@ -328,6 +345,32 @@ fun DesktopPlayerBar(
                                         contentDescription = "Таймер сна",
                                         tint = if (state.isSleepTimerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            if (actions.onSelectTrackSource != null && state.hasTrackCandidate && state.trackOrigin != TrackOrigin.LOCAL_FILE) {
+                                val desktopSourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(
+                                    trackId = state.trackId,
+                                    title = state.trackTitle,
+                                    artist = state.artistName,
+                                    activeLocalMatch = state.activeLocalMatch
+                                )
+                                IconButton(
+                                    onClick = { actions.onSelectTrackSource.invoke() },
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .pointerHoverIcon(PointerIcon.Hand)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoFixHigh,
+                                        contentDescription = "Источник воспроизведения",
+                                        tint = if (desktopSourceStatus.isOverridden || desktopSourceStatus.hasBadge) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }

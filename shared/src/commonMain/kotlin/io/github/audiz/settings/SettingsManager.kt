@@ -107,7 +107,40 @@ class SettingsManager(
     var showAiLabels by mutableStateOf(loadAppConfig(AppConfigKeys.SHOW_AI_LABELS) != "false")
         private set
 
+    // 🌊 Автопропуск ИИ-треков в Моей волне
+    var skipAiTracksInWave by mutableStateOf(loadAppConfig(AppConfigKeys.SKIP_AI_TRACKS_IN_WAVE) == "true")
+        private set
+
+    // 🔇 Пропуск тишины в начале и конце трека
+    var skipTrackSilence by mutableStateOf(loadAppConfig(AppConfigKeys.SKIP_TRACK_SILENCE) == "true")
+        private set
+
+    // 📂 Приоритет пользовательских папок и плейлистов при воспроизведении
+    var prioritizeCustomLocalSources by mutableStateOf(
+        loadAppConfig(AppConfigKeys.PRIORITIZE_CUSTOM_LOCAL_SOURCES) != "false"
+    )
+        private set
+
+    // 🔍 Нечёткий поиск локальных совпадений (ё/е, теги, опечатки, звёздочки)
+    var fuzzyLocalMatching by mutableStateOf(
+        loadAppConfig(AppConfigKeys.FUZZY_LOCAL_MATCHING) != "false"
+    )
+        private set
+
+    // 🛡️ Разблокировка треков и обход цензуры (FckCensor)
+    var enableCensorBypass by mutableStateOf(
+        loadAppConfig(AppConfigKeys.ENABLE_CENSOR_BYPASS) != "false"
+    )
+        private set
+
+    // 🏷️ Индикаторы источников и подмен (ЛОК / FCK)
+    var showSourceBadges by mutableStateOf(
+        loadAppConfig(AppConfigKeys.SHOW_SOURCE_BADGES) != "false"
+    )
+        private set
+
     init {
+        repository.fckCensorRegistry.isEnabled = enableCensorBypass
         val savedSession = loadSavedSessionToken()
         if (!savedSession.isNullOrBlank()) {
             val cleanToken = YandexCookieService.extractAccessToken(savedSession)
@@ -203,5 +236,39 @@ class SettingsManager(
 
     fun saveShowAiLabels(enabled: Boolean) {
         toggleAiLabels(enabled)
+    }
+
+    fun saveSkipAiTracksInWave(enabled: Boolean) {
+        skipAiTracksInWave = enabled
+        saveAppConfig(AppConfigKeys.SKIP_AI_TRACKS_IN_WAVE, enabled.toString())
+    }
+
+    fun saveSkipTrackSilence(enabled: Boolean) {
+        skipTrackSilence = enabled
+        saveAppConfig(AppConfigKeys.SKIP_TRACK_SILENCE, enabled.toString())
+    }
+
+    fun savePrioritizeCustomLocalSources(enabled: Boolean) {
+        prioritizeCustomLocalSources = enabled
+        saveAppConfig(AppConfigKeys.PRIORITIZE_CUSTOM_LOCAL_SOURCES, enabled.toString())
+        io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+    }
+
+    fun saveFuzzyLocalMatching(enabled: Boolean) {
+        fuzzyLocalMatching = enabled
+        saveAppConfig(AppConfigKeys.FUZZY_LOCAL_MATCHING, enabled.toString())
+        io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+    }
+
+    fun saveEnableCensorBypass(enabled: Boolean) {
+        enableCensorBypass = enabled
+        saveAppConfig(AppConfigKeys.ENABLE_CENSOR_BYPASS, enabled.toString())
+        repository.fckCensorRegistry.isEnabled = enabled
+        io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+    }
+
+    fun saveShowSourceBadges(enabled: Boolean) {
+        showSourceBadges = enabled
+        saveAppConfig(AppConfigKeys.SHOW_SOURCE_BADGES, enabled.toString())
     }
 }

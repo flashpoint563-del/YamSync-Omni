@@ -354,7 +354,9 @@ class DownloadManager(
                 val playingFilePath = getPlayingFilePath()?.removePrefix("local:")
                 val localPath = resolvedPath ?: if (
                     (getPlayingTrackId() == trackId || getPlayingTrackId()?.removePrefix("local:") == trackId.removePrefix("local:")) &&
-                    playingFilePath != null && localFileExists(playingFilePath)
+                    playingFilePath != null &&
+                    localFileExists(playingFilePath) &&
+                    (isLocalTrackId(trackId) || localTrackResolver.isPathInMusicStorage(playingFilePath))
                 ) {
                     playingFilePath
                 } else null

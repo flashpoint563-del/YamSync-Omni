@@ -945,18 +945,21 @@ private fun AlbumContextHeaderCard(
         playlistDownloadProgress.playlistId == albumCollectionId
     val isOtherDownloadActive = playlistDownloadProgress != null && !isThisAlbumDownloading
 
+    val trackSourceManager = io.github.audiz.censor.LocalTrackSourceManager.current
+    val overrideVersion = trackSourceManager?.overrideVersion ?: 0
     val onlineTracks by remember(tracks, trackOriginResolver) {
         derivedStateOf {
             tracks.filter { trackOriginResolver(it) != TrackOrigin.LOCAL_FILE }
         }
     }
-    val allAlbumDownloaded by remember(tracks, trackOriginResolver, isTrackDownloaded) {
+    val allAlbumDownloaded by remember(tracks, trackOriginResolver, isTrackDownloaded, trackSourceManager, overrideVersion) {
         derivedStateOf {
             val currentOnline = onlineTracks
             currentOnline.isNotEmpty() && currentOnline.all { track ->
                 val origin = trackOriginResolver(track)
                 origin == TrackOrigin.YANDEX_DOWNLOADED ||
-                    isTrackDownloaded(track.artists.joinToString { it.name }, track.title)
+                    isTrackDownloaded(track.artists.joinToString { it.name }, track.title) ||
+                    trackSourceManager?.resolveTrackStatus(track)?.isLocalSubstituted == true
             }
         }
     }
@@ -1090,16 +1093,35 @@ private fun AlbumContextHeaderCard(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = album.title.ifBlank { "Альбом" },
-                                style = DejaVuTypography.PlaylistRow.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = DejaVuColors.LcdGreenBright,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            val trackSourceManager = io.github.audiz.censor.LocalTrackSourceManager.current
+                            val isAlbumSpoofed = trackSourceManager?.isAlbumSpoofed(album.id) == true
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = album.title.ifBlank { "Альбом" },
+                                    style = DejaVuTypography.PlaylistRow.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = DejaVuColors.LcdGreenBright,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (isAlbumSpoofed) {
+                                    TrackSourceBadge(
+                                        status = io.github.audiz.censor.TrackSourceStatus(
+                                            kind = io.github.audiz.censor.TrackSubstitutionKind.FCK_CENSOR_META,
+                                            badgeLabel = "FCK",
+                                            badgeDescription = "Название и обложка альбома восстановлены по базе FckCensor",
+                                            isFckCensorMetaSpoofed = true
+                                        ),
+                                        compact = true
+                                    )
+                                }
+                            }
                             val meta = buildList {
                                 album.year?.takeIf { it > 0 }?.let { add(it.toString()) }
                                 album.genre?.takeIf { it.isNotBlank() }?.let { add(localizeGenre(it)) }
@@ -1293,16 +1315,35 @@ private fun AlbumContextHeaderCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = album.title.ifBlank { "Альбом" },
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
-                            ),
-                            color = primaryTextColor,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        val trackSourceManager = io.github.audiz.censor.LocalTrackSourceManager.current
+                        val isAlbumSpoofed = trackSourceManager?.isAlbumSpoofed(album.id) == true
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = album.title.ifBlank { "Альбом" },
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                ),
+                                color = primaryTextColor,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (isAlbumSpoofed) {
+                                TrackSourceBadge(
+                                    status = io.github.audiz.censor.TrackSourceStatus(
+                                        kind = io.github.audiz.censor.TrackSubstitutionKind.FCK_CENSOR_META,
+                                        badgeLabel = "FCK",
+                                        badgeDescription = "Название и обложка альбома восстановлены по базе FckCensor",
+                                        isFckCensorMetaSpoofed = true
+                                    ),
+                                    compact = true
+                                )
+                            }
+                        }
                         val meta = buildList {
                             album.year?.takeIf { it > 0 }?.let { add(it.toString()) }
                             album.genre?.takeIf { it.isNotBlank() }?.let { add(localizeGenre(it)) }

@@ -61,6 +61,15 @@ actual object LocalStreamProxy {
 
     actual fun isRunning(): Boolean = isStarted && repository != null
 
+    actual fun invalidateTrackSession(trackId: String) {
+        val cleanTrackId = trackId.removePrefix("local:").substringBefore(":")
+        if (cleanTrackId.isBlank()) return
+        activeDownloadJobs.remove(cleanTrackId)?.cancel()
+        activeDownloadJobs.remove(trackId)?.cancel()
+        activeDataSources.remove(cleanTrackId)?.close()
+        activeDataSources.remove(trackId)?.close()
+    }
+
     actual suspend fun preloadTrack(trackId: String, quality: String): String {
         val repo = repository ?: return ""
         return try {
@@ -172,7 +181,7 @@ actual object LocalStreamProxy {
                         while (pos < totalSize && isActive) {
                             val end = minOf(pos + chunkSize - 1L, totalSize - 1L)
                             val enc = repo.fetchEncryptedRange(meta.directUrl, pos, end)
-                            val dec = decryptAesCtrChunk(enc, meta.aesKey, pos)
+                            val dec = if (meta.aesKey.isEmpty()) enc else decryptAesCtrChunk(enc, meta.aesKey, pos)
                             fos.write(dec)
                             pos = end + 1L
                         }

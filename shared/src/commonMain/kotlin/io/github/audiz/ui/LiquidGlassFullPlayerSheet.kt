@@ -834,6 +834,12 @@ fun LiquidGlassFullPlayerSheet(
             // 3. ИНФОРМАЦИЯ О ТРЕКЕ: Заголовок + Артист + Лайк
             // ==========================================
             val fullPlayerAiStatus = io.github.audiz.ai.rememberTrackAiStatus(state.trackId, state.artistIds)
+            val fullPlayerSourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(
+                trackId = state.trackId,
+                title = state.trackTitle,
+                artist = state.artistName,
+                activeLocalMatch = state.activeLocalMatch
+            )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -883,6 +889,27 @@ fun LiquidGlassFullPlayerSheet(
                                 AiContentBadge(
                                     description = "Трек создан с помощью ИИ (Slopless)",
                                     onPlayerSurface = true
+                                )
+                            }
+                            if (fullPlayerSourceStatus.hasBadge) {
+                                TrackSourceBadge(
+                                    status = fullPlayerSourceStatus,
+                                    onPlayerSurface = true,
+                                    onClick = actions.onSelectTrackSource
+                                )
+                            } else if (actions.onSelectTrackSource != null &&
+                                state.hasTrackCandidate &&
+                                state.trackOrigin != TrackOrigin.LOCAL_FILE
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoFixHigh,
+                                    contentDescription = "Выбрать источник воспроизведения",
+                                    tint = subtitleColor.copy(alpha = 0.72f),
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = actions.onSelectTrackSource)
+                                        .pointerHoverIcon(PointerIcon.Hand)
                                 )
                             }
                         }
@@ -1165,6 +1192,8 @@ fun LiquidGlassFullPlayerSheet(
                                 icon = if (state.isRecordToDisk) Icons.Filled.CloudDone else Icons.Filled.CloudDownload,
                                 contentDescription = if (state.trackOrigin == TrackOrigin.LOCAL_FILE) {
                                     "Удалить файл с устройства"
+                                } else if (state.isLocalSubstituted && state.trackOrigin != TrackOrigin.YANDEX_DOWNLOADED) {
+                                    "Источник воспроизведения (ЛОК)"
                                 } else if (state.isRecordToDisk) {
                                     "Удалить с диска"
                                 } else {

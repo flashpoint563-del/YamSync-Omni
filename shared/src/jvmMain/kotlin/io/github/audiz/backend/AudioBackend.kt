@@ -57,5 +57,7 @@ interface AudioBackend {
 
     fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long) {}
 
+    fun setLeadingSilenceSkipArmed(armed: Boolean) {}
+
     fun release()
 }

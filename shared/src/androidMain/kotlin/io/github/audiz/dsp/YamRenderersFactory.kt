@@ -14,8 +14,20 @@ import java.nio.ByteBuffer
 @OptIn(UnstableApi::class)
 class YamRenderersFactory(
     context: Context,
+    initialLeadingSilenceSkipArmed: Boolean = false,
     private val onAudioFormatConfigured: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
 ) : DefaultRenderersFactory(context) {
+
+    private val audioProcessor = YamAudioProcessor(onAudioFormatConfigured = onAudioFormatConfigured).apply {
+        if (initialLeadingSilenceSkipArmed) {
+            setLeadingSilenceSkipArmed(true)
+        }
+    }
+
+    fun setLeadingSilenceSkipArmed(armed: Boolean) {
+        audioProcessor.setLeadingSilenceSkipArmed(armed)
+    }
+
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
@@ -28,7 +40,7 @@ class YamRenderersFactory(
             .build()
 
         val delegate = DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(YamAudioProcessor(onAudioFormatConfigured = onAudioFormatConfigured)))
+            .setAudioProcessors(arrayOf(audioProcessor))
             .setAudioTrackBufferSizeProvider(bufferSizeProvider)
             .setEnableFloatOutput(false)
             .build()

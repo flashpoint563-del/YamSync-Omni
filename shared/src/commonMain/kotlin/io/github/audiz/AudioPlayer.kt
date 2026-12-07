@@ -31,6 +31,7 @@ expect class AudioPlayer() {
     fun setOnPlaybackStartedListener(listener: (() -> Unit)?)
     fun setOnStreamFormatListener(listener: ((sampleRateHz: Int, channelCount: Int) -> Unit)?)
     fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long)
+    fun setLeadingSilenceSkipArmed(armed: Boolean)
     fun release()
 }
 

@@ -12,7 +12,8 @@ import kotlinx.serialization.json.*
  * 🔍 Клиент поиска, артистов и пакетного получения информации о треках
  */
 class SearchClient(
-    private val context: ApiSessionContext
+    private val context: ApiSessionContext,
+    private val fckCensorRegistry: FckCensorRegistry = FckCensorRegistry()
 ) {
     private val client get() = context.client
     private val json get() = context.json
@@ -120,7 +121,7 @@ class SearchClient(
             parsed.result.results
         }
         val finalResult = parsed.result.copy(results = allResults)
-        return parsed.copy(result = finalResult)
+        return fckCensorRegistry.spoofSearchResponse(parsed.copy(result = finalResult))
     }
 
     private fun parseBestResultItem(element: JsonElement): TypedResult? {
@@ -264,7 +265,23 @@ class SearchClient(
     suspend fun getArtistBriefInfo(artistId: String): ArtistBriefInfo {
         val response = getArtistEndpointWithFallback(listOf("artists", artistId, "brief-info"))
         val rawText = response.bodyAsText()
-        return parseArtistBriefInfo(rawText, artistId, json)
+        val parsed = parseArtistBriefInfo(rawText, artistId, json)
+        if (!fckCensorRegistry.isActive()) return parsed
+
+        val existingTrackIds = parsed.popularTracks.mapTo(HashSet()) {
+            FckCensorDatabase.cleanTrackId(it.id) ?: it.id
+        }
+        val missingTrackIds = fckCensorRegistry.collectMissingArtistTrackIds(artistId, existingTrackIds)
+        val extraTracks = if (missingTrackIds.isNotEmpty()) {
+            runCatching {
+                getTracksDetails(missingTrackIds).result.associateBy {
+                    FckCensorDatabase.cleanTrackId(it.id) ?: it.id
+                }
+            }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+        return fckCensorRegistry.spoofArtistBriefInfo(parsed, extraTracks = extraTracks)
     }
 
     suspend fun getArtistPopularTracks(
@@ -280,7 +297,27 @@ class SearchClient(
             )
         )
         val rawText = response.bodyAsText()
-        return parseArtistTracksPage(rawText, page, pageSize, json)
+        val parsed = parseArtistTracksPage(rawText, page, pageSize, json)
+        if (!fckCensorRegistry.isActive()) return parsed
+
+        val extraTracks = if (parsed.page == 0) {
+            val existingTrackIds = parsed.tracks.mapTo(HashSet()) {
+                FckCensorDatabase.cleanTrackId(it.id) ?: it.id
+            }
+            val missingTrackIds = fckCensorRegistry.collectMissingArtistTrackIds(artistId, existingTrackIds)
+            if (missingTrackIds.isNotEmpty()) {
+                runCatching {
+                    getTracksDetails(missingTrackIds).result.associateBy {
+                        FckCensorDatabase.cleanTrackId(it.id) ?: it.id
+                    }
+                }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+        } else {
+            emptyMap()
+        }
+        return fckCensorRegistry.spoofArtistTracksPage(artistId, parsed, extraTracks = extraTracks)
     }
 
     suspend fun getArtistAlbums(
@@ -298,16 +335,37 @@ class SearchClient(
             )
         )
         val rawText = response.bodyAsText()
-        return parseArtistAlbums(rawText, json)
+        val parsed = parseArtistAlbums(rawText, json)
+        if (!fckCensorRegistry.isActive()) return parsed
+        return if (page == 0) {
+            fckCensorRegistry.spoofArtistAlbums(artistId, parsed)
+        } else {
+            parsed.map { fckCensorRegistry.database.spoofArtistAlbumItem(it) }
+        }
     }
 
     suspend fun getTracksDetails(trackIds: List<String>): YandexTracksDetailsResponse {
+        val activeCensor = fckCensorRegistry.isActive()
+        val realTrackIds = if (activeCensor) {
+            trackIds.filter { !FckCensorDatabase.isSyntheticTrackId(it) }
+        } else {
+            trackIds
+        }
+
+        if (activeCensor && realTrackIds.isEmpty()) {
+            val synthesized = trackIds.mapNotNull { requestedRaw ->
+                val cleanReq = FckCensorDatabase.cleanTrackId(requestedRaw) ?: return@mapNotNull null
+                fckCensorRegistry.synthesizeFullTrackInfo(cleanReq)
+            }
+            return YandexTracksDetailsResponse(result = synthesized)
+        }
+
         val response = client.post(ApiUrls.TRACKS_URL) {
             applyAuthHeaders()
 
             setBody(MultiPartFormDataContent(
                 formData {
-                    trackIds.forEach { id ->
+                    realTrackIds.forEach { id ->
                         append("trackIds", id)
                     }
                     append("removeDuplicates", "false")
@@ -323,14 +381,37 @@ class SearchClient(
         }
         val rawResponse: YandexTracksDetailsResponse = response.body()
         val mappedResults = rawResponse.result.map { track ->
-            if (track.coverUri.isNullOrBlank()) {
+            val normalized = if (track.coverUri.isNullOrBlank()) {
                 val resolvedCover = track.effectiveCoverUri
                 if (!resolvedCover.isNullOrBlank()) track.copy(coverUri = resolvedCover) else track
             } else {
                 track
             }
+            fckCensorRegistry.spoofFullTrackInfo(normalized)
         }
-        return rawResponse.copy(result = mappedResults)
+        val finalResults = if (activeCensor) {
+            val byId = LinkedHashMap<String, FullTrackInfo>()
+            for (track in mappedResults) {
+                val cid = FckCensorDatabase.cleanTrackId(track.id) ?: track.id
+                if (!byId.containsKey(cid)) byId[cid] = track
+            }
+            val ordered = mutableListOf<FullTrackInfo>()
+            val emitted = HashSet<String>()
+            for (requestedRaw in trackIds) {
+                val cleanReq = FckCensorDatabase.cleanTrackId(requestedRaw) ?: continue
+                if (!emitted.add(cleanReq)) continue
+                val resolved = byId[cleanReq] ?: fckCensorRegistry.synthesizeFullTrackInfo(cleanReq)
+                if (resolved != null) ordered.add(resolved)
+            }
+            for (track in mappedResults) {
+                val cid = FckCensorDatabase.cleanTrackId(track.id) ?: track.id
+                if (emitted.add(cid)) ordered.add(track)
+            }
+            ordered
+        } else {
+            mappedResults
+        }
+        return rawResponse.copy(result = finalResults)
     }
 }
 

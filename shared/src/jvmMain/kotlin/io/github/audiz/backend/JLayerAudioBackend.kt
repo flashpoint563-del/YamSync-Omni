@@ -2,6 +2,7 @@ package io.github.audiz.backend
 
 import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.dsp.EqualizerEngine
+import io.github.audiz.dsp.LeadingSilenceFilter
 import io.github.audiz.dsp.PcmGainProcessor
 import io.github.audiz.util.AudioHeaderParser
 import io.github.audiz.volumeToGain
@@ -39,6 +40,11 @@ class JLayerAudioBackend(
     @Volatile private var currentPositionMs: Long = 0L
     @Volatile private var startTimeNano: Long = 0L
     @Volatile private var pauseOffsetMs: Long = 0L
+    @Volatile private var leadingSilenceSkipArmed: Boolean = false
+
+    override fun setLeadingSilenceSkipArmed(armed: Boolean) {
+        leadingSilenceSkipArmed = armed
+    }
 
     override fun play(
         source: PlaybackSource,
@@ -99,10 +105,17 @@ class JLayerAudioBackend(
                 if (sessionId != currentSessionId) return@Thread
 
                 audioDevice.open(decoder)
-                val mp3SampleRate = firstHeader.frequency()
+                val mp3SampleRate = firstHeader.frequency().takeIf { it > 0 } ?: 44100
                 val mp3Channels = if (firstHeader.mode() == Header.SINGLE_CHANNEL) 1 else 2
-                if (mp3SampleRate > 0) {
+                if (firstHeader.frequency() > 0) {
                     callback.onStreamFormat(sessionId, mp3SampleRate, mp3Channels)
+                }
+                val silenceFilter = LeadingSilenceFilter().apply {
+                    reset(
+                        armed = leadingSilenceSkipArmed && seekPosMs == 0L,
+                        sampleRateHz = mp3SampleRate,
+                        channelCount = mp3Channels
+                    )
                 }
                 isPlayingState = true
                 isPausedState = false
@@ -113,19 +126,43 @@ class JLayerAudioBackend(
 
                 while (header != null && !isPausedState && !Thread.currentThread().isInterrupted && sessionId == currentSessionId) {
                     val sampleBuffer = decoder.decodeFrame(header, bitstream) as SampleBuffer
+                    val sBuf = sampleBuffer.buffer
+                    val sLen = sampleBuffer.bufferLength
+                    val startIdx = if (silenceFilter.isActive) {
+                        val idx = silenceFilter.processPcm16Shorts(sBuf, sLen)
+                        if (idx >= sLen) {
+                            bitstream.closeFrame()
+                            header = bitstream.readFrame()
+                            continue
+                        }
+                        if (!silenceFilter.isActive && silenceFilter.skippedMs > 0L) {
+                            pauseOffsetMs = seekPosMs + silenceFilter.skippedMs
+                            currentPositionMs = pauseOffsetMs
+                            startTimeNano = System.nanoTime()
+                        }
+                        idx
+                    } else {
+                        0
+                    }
+
+                    var maxAbs = 0
+                    for (idx in startIdx until sLen) {
+                        val a = kotlin.math.abs(sBuf[idx].toInt())
+                        if (a > maxAbs) maxAbs = a
+                    }
+                    AudioVisualizer.reportAudibleSampleLevel(maxAbs / 32768f)
+
                     val gain = volumeToGain(currentVolume)
                     if (gain < 0.999f) {
-                        val sBuf = sampleBuffer.buffer
-                        val sLen = sampleBuffer.bufferLength
                         if (gain <= 0.0001f) {
-                            Arrays.fill(sBuf, 0, sLen, 0.toShort())
+                            Arrays.fill(sBuf, startIdx, sLen, 0.toShort())
                         } else {
-                            for (idx in 0 until sLen) {
+                            for (idx in startIdx until sLen) {
                                 sBuf[idx] = (sBuf[idx] * gain).toInt().coerceIn(-32768, 32767).toShort()
                             }
                         }
                     }
-                    audioDevice.write(sampleBuffer.buffer, 0, sampleBuffer.bufferLength)
+                    audioDevice.write(sBuf, startIdx, sLen - startIdx)
                     bitstream.closeFrame()
                     header = bitstream.readFrame()
                 }
@@ -257,6 +294,13 @@ class JLayerAudioBackend(
                 val buffer = ByteArray(4096)
                 var readBytes = 0
                 val is16BitLe = decodedFormat.sampleSizeInBits == 16 && !decodedFormat.isBigEndian
+                val silenceFilter = LeadingSilenceFilter().apply {
+                    reset(
+                        armed = is16BitLe && leadingSilenceSkipArmed && seekPosMs == 0L,
+                        sampleRateHz = pcmSr.coerceAtLeast(8000),
+                        channelCount = pcmCh.coerceIn(1, 2)
+                    )
+                }
                 while (!Thread.currentThread().isInterrupted && sessionId == currentSessionId) {
                     if (isPausedState) {
                         Thread.sleep(50)
@@ -266,13 +310,28 @@ class JLayerAudioBackend(
                     if (readBytes == -1) break
                     if (readBytes > 0) {
                         if (is16BitLe) {
-                            if (EqualizerEngine.isEnabled) {
-                                EqualizerEngine.processPcm(buffer, readBytes, pcmCh)
+                            var effectiveBytes = readBytes
+                            if (silenceFilter.isActive) {
+                                val startOffset = silenceFilter.processPcm16Le(buffer, readBytes)
+                                if (startOffset >= readBytes) continue
+                                if (!silenceFilter.isActive && silenceFilter.skippedMs > 0L) {
+                                    pauseOffsetMs = seekPosMs + silenceFilter.skippedMs - (line.microsecondPosition / 1000L)
+                                    currentPositionMs = seekPosMs + silenceFilter.skippedMs
+                                }
+                                if (startOffset > 0) {
+                                    effectiveBytes = readBytes - startOffset
+                                    buffer.copyInto(buffer, destinationOffset = 0, startIndex = startOffset, endIndex = readBytes)
+                                }
                             }
-                            line.analyzePcmChunk(buffer, readBytes, pcmCh)
-                            PcmGainProcessor.applyGain(buffer, readBytes, currentVolume)
+                            if (EqualizerEngine.isEnabled) {
+                                EqualizerEngine.processPcm(buffer, effectiveBytes, pcmCh)
+                            }
+                            line.analyzePcmChunk(buffer, effectiveBytes, pcmCh)
+                            PcmGainProcessor.applyGain(buffer, effectiveBytes, currentVolume)
+                            line.write(buffer, 0, effectiveBytes)
+                        } else {
+                            line.write(buffer, 0, readBytes)
                         }
-                        line.write(buffer, 0, readBytes)
                     }
                 }
 
@@ -346,6 +405,7 @@ class JLayerAudioBackend(
     }
 
     override fun seekTo(positionMs: Long) {
+        leadingSilenceSkipArmed = false
         currentPositionMs = positionMs
         pauseOffsetMs = positionMs
         startTimeNano = System.nanoTime()

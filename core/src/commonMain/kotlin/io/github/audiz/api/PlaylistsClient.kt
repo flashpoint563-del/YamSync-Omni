@@ -14,7 +14,8 @@ import kotlinx.serialization.json.*
  */
 class PlaylistsClient(
     private val context: ApiSessionContext,
-    private val searchClient: SearchClient? = null
+    private val searchClient: SearchClient? = null,
+    private val fckCensorRegistry: FckCensorRegistry = FckCensorRegistry()
 ) {
     private val client get() = context.client
     private val playlistJson get() = context.json
@@ -284,7 +285,7 @@ class PlaylistsClient(
                         fullTrack.copy(id = effectiveId)
                     } else fullTrack
                     if (effectiveId.isNotBlank()) {
-                        richTracks.add(resolvedTrack)
+                        richTracks.add(fckCensorRegistry.spoofFullTrackInfo(resolvedTrack))
                     }
                 } catch (e: Exception) {
                     println("PlaylistsClient: Не удалось распарсить rich-трек: ${e.message}")
@@ -365,7 +366,7 @@ class PlaylistsClient(
                         fullTrack.copy(id = effectiveId)
                     } else fullTrack
                     if (effectiveId.isNotBlank()) {
-                        richTracks.add(resolvedTrack)
+                        richTracks.add(fckCensorRegistry.spoofFullTrackInfo(resolvedTrack))
                     }
                 } catch (e: Exception) {
                     println("PlaylistsClient: Не удалось распарсить rich-трек: ${e.message}")
@@ -390,15 +391,36 @@ class PlaylistsClient(
      */
     suspend fun getAlbumDetailsWithTracks(albumId: Long): AlbumDetailsWithTracks {
         val response = getWithHostFallback("/albums/$albumId/with-tracks")
-            ?: throw IllegalStateException("Не удалось загрузить альбом (ошибка сети)")
+        if (response == null) {
+            fckCensorRegistry.synthesizeAlbumDetailsWithTracks(albumId)?.let { return it }
+            throw IllegalStateException("Не удалось загрузить альбом (ошибка сети)")
+        }
         if (response.status == HttpStatusCode.Unauthorized) {
             throw IllegalStateException("Требуется авторизация. Пожалуйста, укажите OAuth токен в настройках приложения.")
         }
         if (response.status.value !in 200..299) {
+            fckCensorRegistry.synthesizeAlbumDetailsWithTracks(albumId)?.let { return it }
             throw IllegalStateException("Ошибка загрузки альбома (HTTP ${response.status.value})")
         }
         val rawText = response.bodyAsText()
-        return parseAlbumDetailsWithTracks(rawText, albumId, playlistJson)
+        val parsed = parseAlbumDetailsWithTracks(rawText, albumId, playlistJson)
+        if (!fckCensorRegistry.isActive()) return parsed
+
+        val existingIds = parsed.volumes.flatten().mapTo(HashSet()) {
+            FckCensorDatabase.cleanTrackId(it.id) ?: it.id
+        }
+        val missingIds = fckCensorRegistry.collectMissingAlbumTrackIds(albumId, existingIds)
+        val sc = searchClient
+        val extraFetched = if (missingIds.isNotEmpty() && sc != null) {
+            runCatching {
+                sc.getTracksDetails(missingIds).result.associateBy {
+                    FckCensorDatabase.cleanTrackId(it.id) ?: it.id
+                }
+            }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+        return fckCensorRegistry.spoofAlbumDetailsWithTracks(parsed, extraFetchedTracks = extraFetched)
     }
 
     /**

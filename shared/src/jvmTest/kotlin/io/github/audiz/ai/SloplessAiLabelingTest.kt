@@ -193,9 +193,27 @@ class SloplessAiLabelingTest {
             val callsAfter = artistCalls.get() + trackCalls.get()
             assertEquals(callsBefore, callsAfter)
 
-            // Отключение маркировки мгновенно скрывает статусы без очистки кэша
+            // Отключение маркировки мгновенно скрывает статусы без очистки кэша,
+            // но фильтрация для Моей волны продолжает возвращать корректные решения
             manager.updateEnabled(false)
             assertFalse(manager.getTrackAiStatus("999", listOf(777L)).hasAny)
+            assertEquals(true, manager.getCachedTrackAiDecision(tracks[0]))
+            assertEquals(false, manager.getCachedTrackAiDecision(tracks[2]))
+            assertTrue(manager.isTrackOrArtistAi(tracks[0]))
+            assertFalse(manager.isTrackOrArtistAi(tracks[2]))
+
+            // Фоновая проверка нового трека работает и при отключённых UI-бейджах
+            val callsBeforeDisabledFilter = artistCalls.get() + trackCalls.get()
+            val track555 = FullTrackInfo(
+                id = "555",
+                title = "Yandex Marked",
+                artists = listOf(FullArtistInfo(id = 404404L, name = "Human"))
+            )
+            assertNull(manager.getCachedTrackAiDecision(track555))
+            assertTrue(manager.isTrackOrArtistAi(track555))
+            assertEquals(true, manager.getCachedTrackAiDecision(track555))
+            assertTrue(artistCalls.get() + trackCalls.get() > callsBeforeDisabledFilter)
+
             manager.updateEnabled(true)
             assertTrue(manager.getTrackAiStatus("999", listOf(777L)).hasAny)
         } finally {

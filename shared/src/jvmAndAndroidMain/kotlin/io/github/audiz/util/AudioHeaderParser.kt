@@ -42,6 +42,24 @@ object AudioHeaderParser {
                     durationMs = if (id3.durationMs > 0L) id3.durationMs else duration
                 )
             }
+            ext == "flac" || isFlacFile(file) -> {
+                val flacMeta = readFlacVorbisMetadata(file)
+                AudioMetadata(
+                    title = flacMeta.title,
+                    artist = flacMeta.artist,
+                    album = flacMeta.album,
+                    durationMs = duration
+                )
+            }
+            ext in listOf("m4a", "mp4", "aac") || isMp4Container(file) -> {
+                val mp4Meta = readM4aMetadata(file)
+                AudioMetadata(
+                    title = mp4Meta.title,
+                    artist = mp4Meta.artist,
+                    album = mp4Meta.album,
+                    durationMs = duration
+                )
+            }
             else -> AudioMetadata(durationMs = duration)
         }
     }
@@ -1334,6 +1352,221 @@ object AudioHeaderParser {
                     val imgData = ByteArray(payloadSize)
                     raf.readFully(imgData)
                     return imgData
+                }
+            }
+            pos += boxSize
+        }
+        return null
+    }
+
+    /**
+     * Считывает метаданные TITLE, ARTIST, ALBUM из блока Vorbis Comment (тип 4) в FLAC.
+     */
+    fun readFlacVorbisMetadata(file: File): AudioMetadata {
+        if (!file.exists() || file.length() < 42) return AudioMetadata()
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val magic = ByteArray(4)
+                if (raf.read(magic) < 4 || magic[0] != 'f'.code.toByte() || magic[1] != 'L'.code.toByte() ||
+                    magic[2] != 'a'.code.toByte() || magic[3] != 'C'.code.toByte()) {
+                    return AudioMetadata()
+                }
+                var isLast = false
+                while (!isLast && raf.filePointer + 4 <= raf.length()) {
+                    val header = ByteArray(4)
+                    if (raf.read(header) < 4) break
+                    isLast = (header[0].toInt() and 0x80) != 0
+                    val blockType = header[0].toInt() and 0x7F
+                    val blockLen = ((header[1].toInt() and 0xFF) shl 16) or
+                            ((header[2].toInt() and 0xFF) shl 8) or
+                            (header[3].toInt() and 0xFF)
+
+                    if (blockLen <= 0 || raf.filePointer + blockLen > raf.length()) break
+
+                    if (blockType == 4 && blockLen <= 512 * 1024) {
+                        val payload = ByteArray(blockLen)
+                        raf.readFully(payload)
+                        return parseFlacVorbisComments(payload)
+                    } else {
+                        raf.skipBytes(blockLen)
+                    }
+                }
+                AudioMetadata()
+            }
+        } catch (_: Exception) {
+            AudioMetadata()
+        }
+    }
+
+    private fun parseFlacVorbisComments(payload: ByteArray): AudioMetadata {
+        if (payload.size < 8) return AudioMetadata()
+        var pos = 0
+        val vendorLen = readInt32Le(payload, pos); pos += 4
+        if (vendorLen < 0 || pos + vendorLen + 4 > payload.size) return AudioMetadata()
+        pos += vendorLen
+        val count = readInt32Le(payload, pos).coerceIn(0, 512); pos += 4
+
+        var title: String? = null
+        val artists = mutableListOf<String>()
+        var albumArtist: String? = null
+        var album: String? = null
+
+        for (i in 0 until count) {
+            if (pos + 4 > payload.size) break
+            val commentLen = readInt32Le(payload, pos); pos += 4
+            if (commentLen <= 0 || pos + commentLen > payload.size) break
+            val entry = String(payload, pos, commentLen, Charsets.UTF_8)
+            pos += commentLen
+
+            val eqIdx = entry.indexOf('=')
+            if (eqIdx <= 0) continue
+            val key = entry.substring(0, eqIdx).trim().uppercase()
+            val value = entry.substring(eqIdx + 1).trim { it <= ' ' || it == '\u0000' }
+            if (value.isBlank()) continue
+
+            when (key) {
+                "TITLE" -> if (title == null) title = value
+                "ARTIST" -> if (!artists.contains(value)) artists.add(value)
+                "ALBUMARTIST", "ALBUM ARTIST" -> if (albumArtist == null) albumArtist = value
+                "ALBUM" -> if (album == null) album = value
+            }
+        }
+
+        val resolvedArtist = if (artists.isNotEmpty()) artists.joinToString(", ") else albumArtist
+        return AudioMetadata(title = title, artist = resolvedArtist, album = album)
+    }
+
+    private fun readInt32Le(bytes: ByteArray, offset: Int): Int {
+        return (bytes[offset].toInt() and 0xFF) or
+                ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+                ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+    }
+
+    /**
+     * Считывает текстовые теги (©nam, ©ART, aART, ©alb) из MP4 / M4A контейнера.
+     */
+    fun readM4aMetadata(file: File): AudioMetadata {
+        if (!file.exists() || file.length() < 16) return AudioMetadata()
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val fileLen = raf.length()
+                var pos = 0L
+                while (pos + 8 <= fileLen) {
+                    raf.seek(pos)
+                    val sizeRaw = raf.readInt().toLong() and 0xFFFFFFFFL
+                    val type = ByteArray(4)
+                    raf.readFully(type)
+                    val typeStr = String(type, Charsets.ISO_8859_1)
+
+                    val (boxSize, headerSize) = when (sizeRaw) {
+                        1L -> {
+                            if (pos + 16 > fileLen) break
+                            val extSize = raf.readLong()
+                            extSize to 16L
+                        }
+                        0L -> (fileLen - pos) to 8L
+                        else -> sizeRaw to 8L
+                    }
+                    if (boxSize < headerSize) break
+
+                    if (typeStr == "moov") {
+                        return scanMoovForMetadata(raf, pos + headerSize, pos + boxSize)
+                    }
+                    pos += boxSize
+                }
+                AudioMetadata()
+            }
+        } catch (_: Exception) {
+            AudioMetadata()
+        }
+    }
+
+    private fun scanMoovForMetadata(raf: RandomAccessFile, start: Long, end: Long): AudioMetadata {
+        var pos = start
+        while (pos + 8 <= end) {
+            raf.seek(pos)
+            val size = raf.readInt().toLong() and 0xFFFFFFFFL
+            val type = ByteArray(4)
+            raf.readFully(type)
+            val typeStr = String(type, Charsets.ISO_8859_1)
+            val boxSize = if (size == 1L) raf.readLong() else if (size == 0L) (end - pos) else size
+            val headerSize = if (size == 1L) 16L else 8L
+            if (boxSize < headerSize) break
+
+            when (typeStr) {
+                "udta" -> {
+                    val res = scanMoovForMetadata(raf, pos + headerSize, pos + boxSize)
+                    if (res.title != null || res.artist != null || res.album != null) return res
+                }
+                "meta" -> {
+                    val metaHeader = headerSize + 4L
+                    if (boxSize >= metaHeader) {
+                        val res = scanMoovForMetadata(raf, pos + metaHeader, pos + boxSize)
+                        if (res.title != null || res.artist != null || res.album != null) return res
+                    }
+                }
+                "ilst" -> return parseM4aIlstMetadata(raf, pos + headerSize, pos + boxSize)
+            }
+            pos += boxSize
+        }
+        return AudioMetadata()
+    }
+
+    private fun parseM4aIlstMetadata(raf: RandomAccessFile, start: Long, end: Long): AudioMetadata {
+        var title: String? = null
+        var artist: String? = null
+        var albumArtist: String? = null
+        var album: String? = null
+
+        var pos = start
+        while (pos + 8 <= end) {
+            raf.seek(pos)
+            val size = raf.readInt().toLong() and 0xFFFFFFFFL
+            val type = ByteArray(4)
+            raf.readFully(type)
+            val typeStr = String(type, Charsets.ISO_8859_1)
+            val boxSize = if (size == 1L) raf.readLong() else if (size == 0L) (end - pos) else size
+            val headerSize = if (size == 1L) 16L else 8L
+            if (boxSize < headerSize) break
+
+            when (typeStr) {
+                "\u00A9nam" -> if (title == null) title = readM4aTextDataBox(raf, pos + headerSize, pos + boxSize)
+                "\u00A9ART" -> if (artist == null) artist = readM4aTextDataBox(raf, pos + headerSize, pos + boxSize)
+                "aART" -> if (albumArtist == null) albumArtist = readM4aTextDataBox(raf, pos + headerSize, pos + boxSize)
+                "\u00A9alb" -> if (album == null) album = readM4aTextDataBox(raf, pos + headerSize, pos + boxSize)
+            }
+            pos += boxSize
+        }
+        return AudioMetadata(
+            title = title,
+            artist = artist ?: albumArtist,
+            album = album
+        )
+    }
+
+    private fun readM4aTextDataBox(raf: RandomAccessFile, start: Long, end: Long): String? {
+        var pos = start
+        while (pos + 8 <= end) {
+            raf.seek(pos)
+            val size = raf.readInt().toLong() and 0xFFFFFFFFL
+            val type = ByteArray(4)
+            raf.readFully(type)
+            val typeStr = String(type, Charsets.ISO_8859_1)
+            val boxSize = if (size == 1L) raf.readLong() else if (size == 0L) (end - pos) else size
+            val headerSize = if (size == 1L) 16L else 8L
+            if (boxSize < headerSize) break
+
+            if (typeStr == "data") {
+                val payloadSize = (boxSize - headerSize - 8L).toInt()
+                if (payloadSize in 1..65536) {
+                    raf.seek(pos + headerSize)
+                    val typeIndicator = raf.readInt()
+                    raf.readInt() // locale
+                    val textBytes = ByteArray(payloadSize)
+                    raf.readFully(textBytes)
+                    val charset = if (typeIndicator == 2) Charsets.UTF_16BE else Charsets.UTF_8
+                    return String(textBytes, charset).trim { it <= ' ' || it == '\u0000' }.ifBlank { null }
                 }
             }
             pos += boxSize

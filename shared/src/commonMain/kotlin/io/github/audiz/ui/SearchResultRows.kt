@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.audiz.models.FullTrackInfo
+import io.github.audiz.models.TrackOrigin
 import io.github.audiz.models.effectiveCoverUri
 import io.github.audiz.ui.dejavu.DejaVuEntityRow
 import io.github.audiz.ui.dejavu.DejaVuSearchTrackRow
@@ -709,6 +711,11 @@ private fun LiquidGlassSearchTrackRow(
                 }
 
                 val aiStatus = io.github.audiz.ai.rememberTrackAiStatus(track)
+                val sourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(track)
+                val localSubStatus = io.github.audiz.censor.rememberTrackLocalSubstitution(track)
+                val isLocalSubstituted = state.trackOrigin != TrackOrigin.LOCAL_FILE && localSubStatus.isLocalSubstituted
+                val effectiveSelectSource: (() -> Unit)? = actions.onSelectAudioSource
+                    ?: io.github.audiz.censor.LocalOnSelectTrackSource.current?.let { cb -> { cb(track) } }
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -733,6 +740,13 @@ private fun LiquidGlassSearchTrackRow(
                                 AiContentBadge(
                                     description = "Трек создан с помощью ИИ (Slopless)",
                                     compact = true
+                                )
+                            }
+                            if (sourceStatus.hasBadge) {
+                                TrackSourceBadge(
+                                    status = sourceStatus,
+                                    compact = true,
+                                    onClick = effectiveSelectSource
                                 )
                             }
                         }
@@ -779,7 +793,13 @@ private fun LiquidGlassSearchTrackRow(
                                 )
                             }
                         }
-                        CompactTrackActionButtons(state = state, actions = actions)
+                        CompactTrackActionButtons(
+                            state = state,
+                            actions = actions,
+                            onSelectAudioSource = effectiveSelectSource,
+                            isSourceOverridden = sourceStatus.isOverridden || sourceStatus.hasBadge,
+                            isLocalSubstituted = isLocalSubstituted
+                        )
                     }
                 }
             }
@@ -802,7 +822,10 @@ private fun LiquidGlassSearchTrackRow(
 @Composable
 private fun CompactTrackActionButtons(
     state: TrackItemState,
-    actions: TrackItemActions
+    actions: TrackItemActions,
+    onSelectAudioSource: (() -> Unit)? = null,
+    isSourceOverridden: Boolean = false,
+    isLocalSubstituted: Boolean = false
 ) {
     val accentPalette = LocalLiquidAccentPalette.current
     val activeAccent = accentPalette.primary
@@ -837,6 +860,16 @@ private fun CompactTrackActionButtons(
                 onClick = add
             )
         }
+        if (state.trackOrigin != TrackOrigin.LOCAL_FILE && onSelectAudioSource != null) {
+            OutlineIconButton(
+                icon = Icons.Filled.AutoFixHigh,
+                contentDescription = "Источник воспроизведения",
+                size = CompactButtonSize,
+                contentColor = if (isSourceOverridden) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                borderColor = if (isSourceOverridden) activeAccent.copy(alpha = 0.5f) else subtleBorder,
+                onClick = onSelectAudioSource
+            )
+        }
         if (state.isDownloading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(CompactButtonSize).padding(5.dp),
@@ -846,9 +879,15 @@ private fun CompactTrackActionButtons(
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DownloadStateButton(
-                    isDownloaded = state.isDownloaded,
+                    isDownloaded = state.isDownloaded || isLocalSubstituted,
                     size = CompactButtonSize,
-                    onClick = actions.onDownload
+                    onClick = {
+                        if (isLocalSubstituted && !state.isDownloaded && onSelectAudioSource != null) {
+                            onSelectAudioSource()
+                        } else {
+                            actions.onDownload()
+                        }
+                    }
                 )
                 AnimatedRowPill(
                     visible = state.isDownloaded && actions.onDelete != null,

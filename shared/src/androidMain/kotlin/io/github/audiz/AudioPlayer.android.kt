@@ -62,6 +62,8 @@ actual class AudioPlayer actual constructor() {
     private var onStreamFormatListener: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
     
     private var currentVolume: Float = 1f
+    @Volatile private var leadingSilenceSkipArmed: Boolean = false
+    @Volatile private var currentRenderersFactory: YamRenderersFactory? = null
     
     private var audioFocusRequest: AudioFocusRequest? = null
     private var isNoisyReceiverRegistered = false
@@ -157,12 +159,16 @@ actual class AudioPlayer actual constructor() {
 
     private fun createExoPlayer(sessionId: Long): ExoPlayer {
         val context = AppContextHolder.appContext
-        val renderersFactory = YamRenderersFactory(context) { sampleRateHz, channelCount ->
+        val renderersFactory = YamRenderersFactory(
+            context = context,
+            initialLeadingSilenceSkipArmed = leadingSilenceSkipArmed
+        ) { sampleRateHz, channelCount ->
             if (sessionId == currentSessionId) {
                 AudioVisualizer.pcmAnalyzer.setSampleRate(sampleRateHz.toFloat())
                 onStreamFormatListener?.invoke(sampleRateHz, channelCount)
             }
         }
+        currentRenderersFactory = renderersFactory
         val player = ExoPlayer.Builder(context, renderersFactory).build()
         
         val audioAttributes = AudioAttributes.Builder()
@@ -587,6 +593,8 @@ actual class AudioPlayer actual constructor() {
     }
 
     actual fun seekTo(positionMs: Long) {
+        leadingSilenceSkipArmed = false
+        currentRenderersFactory?.setLeadingSilenceSkipArmed(false)
         AudioVisualizer.clearDelayQueue()
         try {
             exoPlayer?.seekTo(positionMs.coerceAtLeast(0L))
@@ -629,6 +637,13 @@ actual class AudioPlayer actual constructor() {
 
     actual fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long) {
         // Handled via polling in PlaybackManager if needed
+    }
+
+    actual fun setLeadingSilenceSkipArmed(armed: Boolean) {
+        leadingSilenceSkipArmed = armed
+        if (!armed) {
+            currentRenderersFactory?.setLeadingSilenceSkipArmed(false)
+        }
     }
 
     actual fun release() {

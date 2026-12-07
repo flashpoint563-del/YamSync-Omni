@@ -161,14 +161,23 @@ object AudioVisualizer {
         hasHeardAudioInCurrentTrack = false
     }
 
+    /**
+     * Зафиксировать уровень сигнала из бэкенда без полного FFT (например, JLayer MP3).
+     */
+    fun reportAudibleSampleLevel(maxSampleAbs: Float) {
+        if (maxSampleAbs > 0.015f) {
+            markAudible()
+        }
+    }
+
     fun isSilenceDetectedInTail(positionMs: Long, durationMs: Long): Boolean {
         if (!hasHeardAudioInCurrentTrack) return false
         if (durationMs <= 0L) return false
-        val tailThresholdMs = (durationMs - 5000L).coerceAtLeast((durationMs * 0.96f).toLong())
+        val tailThresholdMs = (durationMs - 15000L).coerceAtLeast((durationMs * 0.88f).toLong())
         if (positionMs < tailThresholdMs) return false
 
         val silenceDuration = currentTime() - lastAudiblePcmTimeMs
-        return lastAudiblePcmTimeMs > 0L && silenceDuration >= 2000L
+        return lastAudiblePcmTimeMs > 0L && silenceDuration >= 900L
     }
 
     /**

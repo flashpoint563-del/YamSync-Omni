@@ -335,6 +335,132 @@ class SearchViewModel(
         saveShowAiLabels(enabled)
     }
 
+    val skipAiTracksInWave: Boolean get() = settingsManager.skipAiTracksInWave
+    fun saveSkipAiTracksInWave(enabled: Boolean) {
+        settingsManager.saveSkipAiTracksInWave(enabled)
+        waveManager.onSkipAiTracksSettingChanged(enabled)
+        playbackManager.refreshUpNextPreload()
+    }
+
+    val skipTrackSilence: Boolean get() = settingsManager.skipTrackSilence
+    fun saveSkipTrackSilence(enabled: Boolean) {
+        settingsManager.saveSkipTrackSilence(enabled)
+        playbackManager.changeSkipTrackSilence(enabled)
+    }
+
+    // 📂 Приоритет пользовательских папок и нечёткий поиск локальных совпадений
+    val prioritizeCustomLocalSources: Boolean get() = settingsManager.prioritizeCustomLocalSources
+    fun savePrioritizeCustomLocalSources(enabled: Boolean) {
+        settingsManager.savePrioritizeCustomLocalSources(enabled)
+        trackSourceOverrideManager.notifySourcesUpdated()
+        playbackManager.refreshUpNextPreload()
+    }
+
+    val fuzzyLocalMatching: Boolean get() = settingsManager.fuzzyLocalMatching
+    fun saveFuzzyLocalMatching(enabled: Boolean) {
+        settingsManager.saveFuzzyLocalMatching(enabled)
+        trackSourceOverrideManager.notifySourcesUpdated()
+        playbackManager.refreshUpNextPreload()
+    }
+
+    // 🛡️ Разблокировка треков и обход цензуры (FckCensor)
+    val fckCensorRegistry: io.github.audiz.api.FckCensorRegistry get() = repository.fckCensorRegistry
+    val enableCensorBypass: Boolean get() = settingsManager.enableCensorBypass
+    val isCensorBypassRefreshing: Boolean get() = censorBypassManager.isRefreshing
+    val censorBypassStatus: String get() = censorBypassManager.formatStatusSummary()
+    val showSourceBadges: Boolean get() = settingsManager.showSourceBadges
+
+    fun saveEnableCensorBypass(enabled: Boolean) {
+        settingsManager.saveEnableCensorBypass(enabled)
+        censorBypassManager.updateEnabled(enabled)
+        trackSourceOverrideManager.notifySourcesUpdated()
+        playbackManager.refreshUpNextPreload()
+    }
+
+    fun saveShowSourceBadges(enabled: Boolean) {
+        settingsManager.saveShowSourceBadges(enabled)
+        trackSourceOverrideManager.updateShowBadges(enabled)
+    }
+
+    fun refreshCensorBypass() {
+        censorBypassManager.refreshNow(force = true)
+    }
+
+    fun setTrackSourceMode(trackId: String, mode: io.github.audiz.censor.TrackSourceMode) {
+        if (mode == io.github.audiz.censor.TrackSourceMode.AUTO) {
+            trackSourceOverrideManager.clearOverride(trackId)
+        } else {
+            val prev = trackSourceOverrideManager.getOverride(trackId)
+            trackSourceOverrideManager.setOverride(
+                trackId,
+                io.github.audiz.censor.TrackSourceOverride(
+                    mode = mode,
+                    customLocalPath = prev?.customLocalPath,
+                    customLocalLabel = prev?.customLocalLabel
+                )
+            )
+        }
+    }
+
+    fun setTrackCustomLocalFile(trackId: String, rawFilePath: String) {
+        val cleanPath = rawFilePath.trim().removePrefix("local:")
+        if (cleanPath.isBlank()) return
+        val fileName = cleanPath.replace('\\', '/').substringAfterLast('/')
+        trackSourceOverrideManager.setOverride(
+            trackId,
+            io.github.audiz.censor.TrackSourceOverride(
+                mode = io.github.audiz.censor.TrackSourceMode.LOCAL_FILE,
+                customLocalPath = cleanPath,
+                customLocalLabel = fileName.ifBlank { null }
+            )
+        )
+    }
+
+    fun clearTrackSourceOverride(trackId: String) {
+        trackSourceOverrideManager.clearOverride(trackId)
+    }
+
+    private fun reapplyFckCensorToActiveLists() {
+        val registry = repository.fckCensorRegistry
+        if (!registry.isActive()) return
+        trackListNavigation.allLists().forEach { coordinator ->
+            val list = coordinator.loadedTracks
+            for (i in list.indices) {
+                val orig = list[i]
+                val spoofed = registry.spoofFullTrackInfo(orig)
+                if (spoofed != orig) {
+                    list[i] = spoofed
+                }
+            }
+        }
+        val waveList = waveManager.waveTracks
+        for (i in waveList.indices) {
+            val orig = waveList[i]
+            val spoofed = registry.spoofFullTrackInfo(orig)
+            if (spoofed != orig) {
+                waveList[i] = spoofed
+            }
+        }
+        searchResult?.let { sr ->
+            val spoofedSearch = registry.spoofSearchResponse(sr)
+            if (spoofedSearch != sr) {
+                searchResult = spoofedSearch
+            }
+        }
+        val activeTrackId = playbackManager.trackId
+        if (!activeTrackId.isNullOrBlank()) {
+            val activeInfo = playbackManager.findTrackInfo(activeTrackId)
+            val spoofed = activeInfo?.let { registry.spoofFullTrackInfo(it) }
+                ?: registry.synthesizeFullTrackInfo(activeTrackId)
+            if (spoofed != null &&
+                (spoofed.title != playbackManager.trackTitle ||
+                    spoofed.effectiveCoverUri != playbackManager.coverUri)
+            ) {
+                playbackManager.refreshRestoredTrackMetadata(spoofed)
+            }
+        }
+    }
+
     /** Проверяет, сохранен ли текущий воспроизводимый трек в библиотеке на диске */
     val isCurrentTrackSavedToDisk: Boolean get() = downloadManager.isCurrentTrackSavedToDisk
 
@@ -390,6 +516,24 @@ class SearchViewModel(
     val isCurrentTrackLocal: Boolean
         get() = currentTrackOrigin == TrackOrigin.LOCAL_FILE
 
+    /** Проверяет, активна ли для текущего трека локальная подмена («ЛОК») из «Моих папок» или вручную */
+    val isCurrentTrackLocalSubstituted: Boolean
+        get() {
+            if (currentTrackOrigin == TrackOrigin.LOCAL_FILE) return false
+            val info = getCurrentPlayingTrackInfo() ?: currentWaveTrack
+            val tid = info?.resolvedYandexTrackId() ?: playerTrackId ?: currentWaveTrack?.id
+            val title = playerTrackTitle.ifBlank { info?.title ?: "" }
+            val artist = playerArtistName.ifBlank { info?.artists?.joinToString(", ") { it.name } ?: "" }
+            val albumId = playerAlbumId ?: info?.albums?.firstOrNull()?.id
+            return trackSourceOverrideManager.resolveTrackStatus(
+                trackId = tid,
+                title = title,
+                artist = artist,
+                albumId = albumId,
+                activeLocalMatch = playbackManager.currentLocalMatch
+            ).isLocalSubstituted
+        }
+
     /** Скачать текущий онлайн-трек на диск или удалить скачанный файл (без диалога подтверждения) */
     fun toggleCurrentTrackSaveOrDelete() {
         val info = getCurrentPlayingTrackInfo()
@@ -399,7 +543,11 @@ class SearchViewModel(
         val title = playerTrackTitle.ifBlank { info?.title ?: "" }
         val artist = playerArtistName.ifBlank { info?.artists?.joinToString { it.name } ?: "" }
         if (isCurrentTrackSavedToDisk) {
-            val targetIdForDelete = currentPlayingFilePath?.takeIf { localFileExists(it) }
+            val safePlayingPath = currentPlayingFilePath?.takeIf {
+                playbackManager.currentLocalMatch?.source != io.github.audiz.player.LocalMatchSource.CUSTOM_SOURCE &&
+                    localFileExists(it)
+            }
+            val targetIdForDelete = safePlayingPath
                 ?: info?.realId?.takeIf { isLocalTrackId(it) && localFileExists(it.removePrefix("local:")) }
                 ?: yandexId
             downloadManager.deleteTrack(targetIdForDelete, title, artist)
@@ -735,6 +883,19 @@ class SearchViewModel(
         initialEnabled = settingsManager.showAiLabels
     )
 
+    // 🛡️ МЕНЕДЖЕР ОБХОДА ЦЕНЗУРЫ (FckCensor):
+    val censorBypassManager: io.github.audiz.censor.CensorBypassManager = io.github.audiz.censor.CensorBypassManager(
+        scope = scope,
+        repository = repository,
+        getStoragePath = { settingsManager.musicStoragePath },
+        initialEnabled = settingsManager.enableCensorBypass
+    ).apply {
+        onDatabaseUpdated = {
+            reapplyFckCensorToActiveLists()
+            trackSourceOverrideManager.notifySourcesUpdated()
+        }
+    }
+
     // 🌊 МЕНЕДЖЕР МОЕЙ ВОЛНЫ:
     val waveManager = WaveManager(
         scope = scope,
@@ -742,7 +903,11 @@ class SearchViewModel(
         getAccessToken = { settingsManager.currentAccessToken },
         onTrackLiked = { trackId -> playlistManager.likedTrackIds.add(trackId.removePrefix("local:").substringBefore(":")) },
         onError = { errorMessage = it },
-        isTrackDisliked = { trackId -> playlistManager.isTrackDisliked(trackId) }
+        isTrackDisliked = { trackId -> playlistManager.isTrackDisliked(trackId) },
+        isSkipAiTracksEnabled = { settingsManager.skipAiTracksInWave },
+        isTrackKnownAi = { track -> aiLabelingManager.getCachedTrackAiDecision(track) },
+        checkTrackAi = { track -> aiLabelingManager.isTrackOrArtistAi(track) },
+        prefetchWaveTracksAi = { tracks -> aiLabelingManager.prefetchTracksForFilter(tracks) }
     )
 
     // 📂 МЕНЕДЖЕР ПОЛЬЗОВАТЕЛЬСКИХ МЕДИА (Папки, файлы, M3U):
@@ -755,7 +920,52 @@ class SearchViewModel(
         get() = localMediaManager.statusMessage
 
     // 🔍 Резолвер локальных файлов:
-    val localTrackResolver = LocalTrackResolver { settingsManager.musicStoragePath }
+    val localTrackResolver = LocalTrackResolver(
+        getMusicStoragePath = { settingsManager.musicStoragePath },
+        getCustomSourceEntries = {
+            val cacheBase = settingsManager.musicStoragePath.trim()
+            val sourcesSnapshot = localMediaManager.customSources.toList()
+            val entries = mutableListOf<io.github.audiz.player.CustomSourceTrackEntry>()
+            val seenPaths = HashSet<String>()
+            sourcesSnapshot.forEachIndexed { order, src ->
+                try {
+                    val tracks = localMediaManager.getCachedTracksForSource(src, cacheBase)
+                    for (t in tracks) {
+                        val normPath = (t.realId ?: t.id.removePrefix("local:")).replace('\\', '/')
+                        if (normPath.isNotBlank() && seenPaths.add(normPath)) {
+                            entries.add(
+                                io.github.audiz.player.CustomSourceTrackEntry(
+                                    track = t,
+                                    sourceName = src.name,
+                                    sourceOrder = order
+                                )
+                            )
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            entries
+        },
+        isCustomSourcesPriorityEnabled = { settingsManager.prioritizeCustomLocalSources },
+        isFuzzyMatchingEnabled = { settingsManager.fuzzyLocalMatching }
+    )
+
+    // 🔀 Менеджер ручных переопределений источника треков и статусов подмен:
+    val trackSourceOverrideManager = io.github.audiz.censor.TrackSourceOverrideManager(
+        repository = repository,
+        localTrackResolver = localTrackResolver,
+        initialShowBadges = settingsManager.showSourceBadges
+    ).apply {
+        onOverridesChanged = { changedTrackId ->
+            playbackManager.restartCurrentTrackForSourceChange(changedTrackId)
+        }
+    }
+
+    init {
+        localTrackResolver.onIndexWarmed = {
+            trackSourceOverrideManager.notifySourcesUpdated()
+        }
+    }
 
     // 💾 МЕНЕДЖЕР СКАЧИВАНИЯ И ФАЙЛОВ:
     val downloadManager = DownloadManager(
@@ -898,6 +1108,9 @@ class SearchViewModel(
                     playingInfo.resolvedYandexTrackId() ?: playingInfo.id,
                     playingInfo.artists.map { it.id }
                 )
+                if (isWave && settingsManager.skipAiTracksInWave) {
+                    aiLabelingManager.prefetchTracksForFilter(listOf(playingInfo))
+                }
             } else {
                 aiLabelingManager.ensureTrackChecked(trackId)
             }
@@ -920,7 +1133,8 @@ class SearchViewModel(
             if (playbackManager.upNextQueue.state.current?.inserted != true) {
                 playbackSessionManager.updateTrackMetadata(track)
             }
-        }
+        },
+        trackSourceOverrideManager = trackSourceOverrideManager
     )
 
     // 📂 МЕНЕДЖЕР ПЛЕЙЛИСТОВ:
@@ -931,7 +1145,8 @@ class SearchViewModel(
         getAccessToken = { settingsManager.currentAccessToken },
         downloadManager = downloadManager,
         onStatusMessage = ::showMessage,
-        onError = { errorMessage = it }
+        onError = { errorMessage = it },
+        trackSourceOverrideManager = trackSourceOverrideManager
     )
 
     // 📋 КООРДИНАТОР СПИСКА ТРЕКОВ, ОЧЕРЕДЕЙ И ПАГИНАЦИИ:
@@ -1094,6 +1309,7 @@ class SearchViewModel(
     val playerSampleRateHz: Int? get() = playbackManager.sampleRateHz
     val playerChannelCount: Int? get() = playbackManager.channelCount
     val currentPlayingFilePath: String? get() = playbackManager.currentPlayingFilePath
+    val currentLocalMatch: io.github.audiz.player.LocalTrackResolution? get() = playbackManager.currentLocalMatch
     val isCurrentTrackHQ: Boolean get() = playbackManager.isCurrentTrackHQ
     val playerCoverUri: String?
         get() {
@@ -1284,6 +1500,8 @@ class SearchViewModel(
 
     init {
         playbackManager.onSleepTimerStatusMessage = ::showMessage
+        playbackManager.changeSkipTrackSilence(settingsManager.skipTrackSilence)
+        aiLabelingManager.onAiStateChanged = { waveManager.checkActiveWaveTrackAi() }
         io.github.audiz.ui.CoverImageLoader.repository = repository
         waveManager.attachPlayback(playbackManager)
         playbackManager.isTrackLiked = { id ->
@@ -1338,6 +1556,7 @@ class SearchViewModel(
         )
 
         // 🌊 При старте запрашиваем сессию Моей волны, персональные плейлисты и список лайков
+        censorBypassManager.startupLoad()
         loadLocalPlaylistsFromDisk()
         playlistManager.loadLocalLikedPathsFromDisk()
         playlistManager.loadDislikedTrackIdsFromCache()
@@ -1356,6 +1575,9 @@ class SearchViewModel(
                 val storagePath = settingsManager.musicStoragePath.trim()
                 if (storagePath.isNotBlank()) {
                     loadYandexTrackIndex(storagePath)
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    trackSourceOverrideManager.notifySourcesUpdated()
                 }
             }
             playbackManager.restoreUpNextQueue()
@@ -2364,7 +2586,10 @@ class SearchViewModel(
      * ➕ Добавить пользовательский источник (директорию, отдельный файл или M3U)
      */
     fun addCustomSource(path: String, customName: String? = null): CustomMediaSource? {
-        return localMediaManager.addSource(path, customName)
+        return localMediaManager.addSource(path, customName)?.also {
+            trackSourceOverrideManager.notifySourcesUpdated()
+            playbackManager.refreshUpNextPreload()
+        }
     }
 
     /**
@@ -2372,6 +2597,8 @@ class SearchViewModel(
      */
     fun removeCustomSource(id: String) {
         localMediaManager.removeSource(id)
+        trackSourceOverrideManager.notifySourcesUpdated()
+        playbackManager.refreshUpNextPreload()
     }
 
     /**
@@ -2495,7 +2722,8 @@ class SearchViewModel(
         }
         val playingPath = currentPlayingFilePath?.removePrefix("local:")
         val isCurrentlyPlayingThis = (playerTrackId == trackId || playerTrackId?.removePrefix("local:") == cleanId || playingPath == cleanId)
-        val finalTrackId = if (isCurrentlyPlayingThis && playingPath != null && !isLocalTrackId(effectiveTrackId)) {
+        val isPlayingCustomSubstitution = playbackManager.currentLocalMatch?.source == io.github.audiz.player.LocalMatchSource.CUSTOM_SOURCE
+        val finalTrackId = if (isCurrentlyPlayingThis && playingPath != null && !isLocalTrackId(effectiveTrackId) && !isPlayingCustomSubstitution) {
             playingPath
         } else {
             effectiveTrackId

@@ -12,7 +12,8 @@ import kotlinx.serialization.json.*
  */
 class WaveClient(
     private val context: ApiSessionContext,
-    val ynisonService: YnisonService = YnisonService(context.client)
+    val ynisonService: YnisonService = YnisonService(context.client),
+    private val fckCensorRegistry: FckCensorRegistry = FckCensorRegistry()
 ) {
     private val client get() = context.client
     private val rotorHosts = listOf("api.music.yandex.ru", "api.music.yandex.net")
@@ -92,7 +93,8 @@ class WaveClient(
         } else {
             element
         }
-        return json.decodeFromJsonElement(RotorSessionResponse.serializer(), targetObj)
+        val decoded = json.decodeFromJsonElement(RotorSessionResponse.serializer(), targetObj)
+        return fckCensorRegistry.spoofRotorResponse(decoded)
     }
 
     /**

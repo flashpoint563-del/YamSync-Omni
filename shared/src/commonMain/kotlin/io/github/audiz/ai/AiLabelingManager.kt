@@ -14,10 +14,13 @@ import io.github.audiz.api.SloplessClient
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.SloplessLookupResult
 import io.github.audiz.models.SloplessPolicy
+import io.github.audiz.models.resolvedYandexTrackId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -58,11 +61,16 @@ class AiLabelingManager(
     private val artistAiStates = mutableStateMapOf<String, Boolean>()
     private val trackAiStates = mutableStateMapOf<String, Boolean>()
 
+    // Потокобезопасные снапшоты последних результатов (для синхронных проверок фильтрации Волны без зависимости от UI-флага)
+    private val stateLock = Any()
+    private val resolvedArtistAi = HashMap<String, Boolean>()
+    private val resolvedTrackAi = HashMap<String, Boolean>()
+
     private val cacheMutex = Mutex()
     private val artistCache = LinkedHashMap<String, CachedEntry>(256, 0.75f)
     private val trackCache = LinkedHashMap<String, CachedEntry>(512, 0.75f)
-    private val inflightArtists = mutableMapOf<String, Job>()
-    private val inflightTracks = mutableMapOf<String, Job>()
+    private val inflightArtists = mutableMapOf<String, Deferred<Boolean>>()
+    private val inflightTracks = mutableMapOf<String, Deferred<Boolean>>()
 
     private val requestSemaphore = Semaphore(MAX_CONCURRENT_REQUESTS)
     @kotlin.concurrent.Volatile
@@ -94,11 +102,54 @@ class AiLabelingManager(
         return TrackAiStatus(isAiTrack = trackAi, isAiArtist = artistAi)
     }
 
+    /**
+     * Быстрая неблокирующая проверка кэшированного ИИ-статуса трека/исполнителя для фильтрации Моей волны.
+     * Работает независимо от UI-переключателя отображения бейджей [enabled].
+     * Возвращает `null`, если для однозначного ответа ещё не все идентификаторы проверены.
+     */
+    fun getCachedTrackAiDecision(track: FullTrackInfo): Boolean? {
+        val cleanTrackId = SloplessPolicy.normalizeYandexNumericId(track.resolvedYandexTrackId() ?: track.id)
+        val artistIds = track.artists.mapNotNull { it.id.takeIf { id -> id > 0L }?.toString() }
+        if (cleanTrackId == null && artistIds.isEmpty()) return false
+
+        return io.github.audiz.synchronized(stateLock) {
+            if (cleanTrackId != null && resolvedTrackAi[cleanTrackId] == true) return@synchronized true
+            if (artistIds.any { resolvedArtistAi[it] == true }) return@synchronized true
+
+            val trackKnown = cleanTrackId == null || resolvedTrackAi.containsKey(cleanTrackId)
+            val artistsKnown = artistIds.all { resolvedArtistAi.containsKey(it) }
+            if (trackKnown && artistsKnown) false else null
+        }
+    }
+
+    /**
+     * Асинхронно проверяет (с использованием TTL-кэша и дедупликации) ИИ-статус трека и его исполнителей.
+     * Работает независимо от UI-переключателя отображения бейджей [enabled].
+     */
+    suspend fun isTrackOrArtistAi(track: FullTrackInfo): Boolean {
+        getCachedTrackAiDecision(track)?.let { return it }
+
+        val cleanTrackId = SloplessPolicy.normalizeYandexNumericId(track.resolvedYandexTrackId() ?: track.id)
+        val artistIds = track.artists.mapNotNull { it.id.takeIf { id -> id > 0L }?.toString() }.distinct()
+        if (cleanTrackId == null && artistIds.isEmpty()) return false
+
+        return coroutineScope {
+            val trackDeferred = cleanTrackId?.let { id ->
+                async { ensureArtistOrTrackDeferred(isTrack = true, cleanId = id).await() }
+            }
+            val artistDeferreds = artistIds.map { id ->
+                async { ensureArtistOrTrackDeferred(isTrack = false, cleanId = id).await() }
+            }
+            if (trackDeferred?.await() == true) return@coroutineScope true
+            artistDeferreds.any { it.await() }
+        }
+    }
+
     fun ensureArtistChecked(artistId: String?) {
         if (!enabled) return
         val cleanId = SloplessPolicy.normalizeYandexNumericId(artistId) ?: return
         scope.launch {
-            launchArtistCheck(cleanId)
+            ensureArtistOrTrackDeferred(isTrack = false, cleanId = cleanId).start()
         }
     }
 
@@ -106,7 +157,7 @@ class AiLabelingManager(
         if (!enabled) return
         val cleanId = SloplessPolicy.normalizeYandexNumericId(trackId) ?: return
         scope.launch {
-            launchTrackCheck(cleanId)
+            ensureArtistOrTrackDeferred(isTrack = true, cleanId = cleanId).start()
         }
     }
 
@@ -122,10 +173,23 @@ class AiLabelingManager(
 
     fun prefetchTracks(tracks: List<FullTrackInfo>, limit: Int = 40) {
         if (!enabled || tracks.isEmpty()) return
+        prefetchTracksInternal(tracks, limit)
+    }
+
+    /**
+     * Предзагружает ИИ-статусы для фильтрации треков (например, в Моей волне),
+     * даже если отображение ИИ-бейджей в UI отключено.
+     */
+    fun prefetchTracksForFilter(tracks: List<FullTrackInfo>, limit: Int = 40) {
+        if (tracks.isEmpty()) return
+        prefetchTracksInternal(tracks, limit)
+    }
+
+    private fun prefetchTracksInternal(tracks: List<FullTrackInfo>, limit: Int) {
         val uniqueTrackIds = LinkedHashSet<String>()
         val uniqueArtistIds = LinkedHashSet<String>()
         for (track in tracks.take(limit)) {
-            SloplessPolicy.normalizeYandexNumericId(track.id)
+            SloplessPolicy.normalizeYandexNumericId(track.resolvedYandexTrackId() ?: track.id)
                 ?.let { uniqueTrackIds.add(it) }
             for (artist in track.artists) {
                 if (artist.id > 0L) {
@@ -135,111 +199,82 @@ class AiLabelingManager(
         }
         scope.launch {
             for (artistId in uniqueArtistIds) {
-                launchArtistCheck(artistId)
+                ensureArtistOrTrackDeferred(isTrack = false, cleanId = artistId).start()
             }
             for (trackId in uniqueTrackIds) {
-                launchTrackCheck(trackId)
+                ensureArtistOrTrackDeferred(isTrack = true, cleanId = trackId).start()
             }
         }
     }
 
-    private suspend fun launchArtistCheck(cleanId: String) {
-        cacheMutex.withLock {
-            val cached = artistCache[cleanId]
+    private suspend fun ensureArtistOrTrackDeferred(isTrack: Boolean, cleanId: String): Deferred<Boolean> {
+        return cacheMutex.withLock {
+            val cache = if (isTrack) trackCache else artistCache
+            val cached = cache[cleanId]
             if (cached != null && !cached.expiresAt.hasPassedNow()) {
-                return
+                return@withLock kotlinx.coroutines.CompletableDeferred(cached.isAi)
             }
-            if (inflightArtists.containsKey(cleanId)) {
-                return
-            }
-            val job = scope.launch(DispatcherIO) {
-                try {
-                    val (isAi, ttlMinutes) = requestSemaphore.withPermit {
-                        when (val res = sloplessClient.getArtist(cleanId)) {
-                            is SloplessLookupResult.Found -> {
-                                SloplessPolicy.decideArtist(res.data).isAi to RESULT_TTL_MINUTES
-                            }
-                            SloplessLookupResult.NotFound -> false to NOT_FOUND_TTL_MINUTES
-                            SloplessLookupResult.NetworkError -> false to ERROR_TTL_MINUTES
-                        }
-                    }
-                    cacheMutex.withLock {
-                        putBounded(
-                            artistCache,
-                            cleanId,
-                            CachedEntry(isAi, TimeSource.Monotonic.markNow() + ttlMinutes.minutes),
-                            MAX_ARTIST_CACHE
-                        )
-                    }
-                    withContext(Dispatchers.Main.immediate) {
-                        val prev = artistAiStates[cleanId]
-                        if (prev != isAi) {
-                            artistAiStates[cleanId] = isAi
-                            if (prev == true || isAi) {
-                                onAiStateChanged?.invoke()
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                } finally {
-                    cacheMutex.withLock {
-                        inflightArtists.remove(cleanId)
-                    }
-                }
-            }
-            inflightArtists[cleanId] = job
-        }
-    }
+            val inflight = if (isTrack) inflightTracks else inflightArtists
+            inflight[cleanId]?.let { return@withLock it }
 
-    private suspend fun launchTrackCheck(cleanId: String) {
-        cacheMutex.withLock {
-            val cached = trackCache[cleanId]
-            if (cached != null && !cached.expiresAt.hasPassedNow()) {
-                return
-            }
-            if (inflightTracks.containsKey(cleanId)) {
-                return
-            }
-            val job = scope.launch(DispatcherIO) {
+            val deferred = scope.async(DispatcherIO) {
                 try {
                     val (isAi, ttlMinutes) = requestSemaphore.withPermit {
-                        when (val res = sloplessClient.getTrack(cleanId)) {
-                            is SloplessLookupResult.Found -> {
-                                SloplessPolicy.decideTrack(res.data).isAi to RESULT_TTL_MINUTES
+                        if (isTrack) {
+                            when (val res = sloplessClient.getTrack(cleanId)) {
+                                is SloplessLookupResult.Found -> SloplessPolicy.decideTrack(res.data).isAi to RESULT_TTL_MINUTES
+                                SloplessLookupResult.NotFound -> false to NOT_FOUND_TTL_MINUTES
+                                SloplessLookupResult.NetworkError -> false to ERROR_TTL_MINUTES
                             }
-                            SloplessLookupResult.NotFound -> false to NOT_FOUND_TTL_MINUTES
-                            SloplessLookupResult.NetworkError -> false to ERROR_TTL_MINUTES
+                        } else {
+                            when (val res = sloplessClient.getArtist(cleanId)) {
+                                is SloplessLookupResult.Found -> SloplessPolicy.decideArtist(res.data).isAi to RESULT_TTL_MINUTES
+                                SloplessLookupResult.NotFound -> false to NOT_FOUND_TTL_MINUTES
+                                SloplessLookupResult.NetworkError -> false to ERROR_TTL_MINUTES
+                            }
                         }
                     }
                     cacheMutex.withLock {
                         putBounded(
-                            trackCache,
+                            cache,
                             cleanId,
                             CachedEntry(isAi, TimeSource.Monotonic.markNow() + ttlMinutes.minutes),
-                            MAX_TRACK_CACHE
+                            if (isTrack) MAX_TRACK_CACHE else MAX_ARTIST_CACHE
                         )
                     }
+                    io.github.audiz.synchronized(stateLock) {
+                        if (isTrack) {
+                            resolvedTrackAi[cleanId] = isAi
+                        } else {
+                            resolvedArtistAi[cleanId] = isAi
+                        }
+                    }
                     withContext(Dispatchers.Main.immediate) {
-                        val prev = trackAiStates[cleanId]
+                        val states = if (isTrack) trackAiStates else artistAiStates
+                        val prev = states[cleanId]
                         if (prev != isAi) {
-                            trackAiStates[cleanId] = isAi
+                            states[cleanId] = isAi
                             if (prev == true || isAi) {
                                 onAiStateChanged?.invoke()
                             }
+                        } else if (isAi) {
+                            // Even if UI state already matched, notify listeners (e.g., Wave filter when showAiLabels=false)
+                            onAiStateChanged?.invoke()
                         }
                     }
+                    isAi
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
+                    false
                 } finally {
                     cacheMutex.withLock {
-                        inflightTracks.remove(cleanId)
+                        inflight.remove(cleanId)
                     }
                 }
             }
-            inflightTracks[cleanId] = job
+            inflight[cleanId] = deferred
+            deferred
         }
     }
 

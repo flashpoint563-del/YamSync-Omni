@@ -98,6 +98,8 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                                 ) {
                                     itemsIndexed(state.pending, key = { _, entry -> entry.key }) { index, entry ->
                                         val aiStatus = io.github.audiz.ai.rememberTrackAiStatus(entry.track)
+                                        val sourceStatus = io.github.audiz.censor.rememberTrackSourceStatus(entry.track)
+                                        val localOnSelectSource = io.github.audiz.censor.LocalOnSelectTrackSource.current
                                         val itemModifier = Modifier
                                             .fillMaxWidth()
                                             .animatedListItem(this, allowPlacement = !listState.isScrollInProgress)
@@ -125,6 +127,13 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                                                         )
                                                         if (aiStatus.isAiTrack) {
                                                             AiContentBadge(compact = true)
+                                                        }
+                                                        if (sourceStatus.hasBadge) {
+                                                            TrackSourceBadge(
+                                                                status = sourceStatus,
+                                                                compact = true,
+                                                                onClick = localOnSelectSource?.let { cb -> { cb(entry.track) } }
+                                                            )
                                                         }
                                                     }
                                                     Row(

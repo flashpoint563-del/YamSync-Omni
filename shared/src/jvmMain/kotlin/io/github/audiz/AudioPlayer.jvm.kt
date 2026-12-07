@@ -91,6 +91,7 @@ actual class AudioPlayer actual constructor() {
     @Volatile private var isFallbackMode: Boolean = false
 
     @Volatile private var currentVolume: Float = 1f
+    @Volatile private var leadingSilenceSkipArmed: Boolean = false
     private var currentFile: File? = null
     @Volatile private var currentStreamUrl: String? = null
     @Volatile private var cachedWavFile: File? = null
@@ -372,6 +373,9 @@ actual class AudioPlayer actual constructor() {
 
     actual fun seekTo(positionMs: Long) {
         val targetMs = positionMs.coerceAtLeast(0L)
+        leadingSilenceSkipArmed = false
+        ffmpegPumpBackend.setLeadingSilenceSkipArmed(false)
+        jlayerBackend.setLeadingSilenceSkipArmed(false)
         currentPositionMs = targetMs
         AudioVisualizer.clearDelayQueue()
 
@@ -464,6 +468,12 @@ actual class AudioPlayer actual constructor() {
     actual fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long) {
         ffmpegPumpBackend.updateNearEndThreshold(thresholdMs, expectedDurationMs)
         javaFxBackend.updateNearEndThreshold(thresholdMs, expectedDurationMs)
+    }
+
+    actual fun setLeadingSilenceSkipArmed(armed: Boolean) {
+        leadingSilenceSkipArmed = armed
+        ffmpegPumpBackend.setLeadingSilenceSkipArmed(armed)
+        jlayerBackend.setLeadingSilenceSkipArmed(armed)
     }
 
     actual fun release() {

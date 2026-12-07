@@ -105,7 +105,8 @@ private data class LyricsOvhResponse(
  * 6. Фолбэк на обычный текст: Яндекс /lyrics?format=TEXT -> Яндекс /supplement -> LrcMux -> LRCLIB -> Lyrics.ovh
  */
 class LyricsClient(
-    private val context: ApiSessionContext
+    private val context: ApiSessionContext,
+    private val fckCensorRegistry: FckCensorRegistry = FckCensorRegistry()
 ) {
     private val client get() = context.client
     private val json get() = context.json
@@ -146,8 +147,20 @@ class LyricsClient(
         if (cleanTitle.isBlank()) return null
 
         val cleanTrackId = trackId?.takeIf { !isLocalTrackId(it) }?.substringBefore(":")?.trim()
-        val yandexTrackId = cleanTrackId?.takeIf { it.isNotBlank() && context.getAuthHeader() != null }
+        val isSyntheticTrack = io.github.audiz.models.FckCensorDatabase.isSyntheticTrackId(cleanTrackId)
+        val yandexTrackId = cleanTrackId?.takeIf { it.isNotBlank() && !isSyntheticTrack && context.getAuthHeader() != null }
         val durationSec = if (durationMs > 0L) (durationMs / 1000.0) else null
+
+        // 1.5. Тексты песен из базы FkCensorData (__fckCensor.lyrics)
+        var fckPlainFallback: TrackLyrics? = null
+        val fckLyricsUrl = cleanTrackId?.let { fckCensorRegistry.getTrackLyricsUrl(it) }
+        if (!fckLyricsUrl.isNullOrBlank()) {
+            val fckLyrics = fetchFckCensorLyrics(trackKey, fckLyricsUrl)
+            if (fckLyrics != null) {
+                if (fckLyrics.isSynced) return fckLyrics
+                fckPlainFallback = fckLyrics
+            }
+        }
 
         // 2. Официальный синхронизированный текст Яндекс Музыки (/tracks/{id}/lyrics?format=LRC)
         if (yandexTrackId != null) {
@@ -227,7 +240,12 @@ class LyricsClient(
             durationMs = durationMs
         )?.let { return it }
 
-        // 6a. Яндекс Музыка — официальный обычный текст (/tracks/{id}/lyrics?format=TEXT)
+        // 6a. Обычный текст из базы FkCensorData (.txt), если нигде не нашлась синхронизация
+        if (fckPlainFallback != null) {
+            return fckPlainFallback
+        }
+
+        // 6b. Яндекс Музыка — официальный обычный текст (/tracks/{id}/lyrics?format=TEXT)
         if (yandexTrackId != null) {
             fetchYandexOfficialLyrics(
                 trackKey = trackKey,
@@ -346,6 +364,50 @@ class LyricsClient(
             throw e
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    private suspend fun fetchFckCensorLyrics(
+        trackKey: String,
+        lyricsUrl: String
+    ): TrackLyrics? {
+        return try {
+            val response: HttpResponse = client.get(lyricsUrl) {
+                headers.remove(HttpHeaders.Authorization)
+                timeout {
+                    requestTimeoutMillis = 6_000
+                    connectTimeoutMillis = 4_000
+                    socketTimeoutMillis = 6_000
+                }
+            }
+            if (response.status.value !in 200..299) return null
+            val rawText = response.bodyAsText().trim()
+            if (rawText.isBlank()) return null
+
+            val pathWithoutQuery = lyricsUrl.substringBefore('?').lowercase()
+            if (pathWithoutQuery.endsWith(".lrc") || LrcParser.looksLikeLrc(rawText)) {
+                val synced = LrcParser.parseLrc(rawText)
+                if (synced.isNotEmpty()) {
+                    return TrackLyrics(
+                        trackKey = trackKey,
+                        lines = synced,
+                        isSynced = true,
+                        source = LyricsSource.FCK_CENSOR_SYNC
+                    )
+                }
+            }
+            val plain = LrcParser.parsePlainLyrics(rawText)
+            if (plain.isEmpty()) return null
+            TrackLyrics(
+                trackKey = trackKey,
+                lines = plain,
+                isSynced = false,
+                source = LyricsSource.FCK_CENSOR_PLAIN
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
     }
 
