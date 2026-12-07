@@ -17,10 +17,10 @@ object SpectrumBands {
 
     private const val MIN_AMPLITUDE = 1e-4f
 
-    /** Наклон АЧХ для полосы `k` из 25: компенсирует естественный спад энергии к верхам. */
+    /** Наклон АЧХ для полосы `k` из 25: компенсирует естественный спад энергии к верхам без раздувания шума кодека. */
     fun tiltDb(bandIndex: Int): Float {
         val progress = bandIndex.toFloat() / (TwentyFiveBandVisualizer.SPECTRUM_BAND_COUNT - 1).toFloat()
-        return -7.0f + progress * 23.0f
+        return -6.5f + progress * 20.0f
     }
 
     /**

@@ -1561,7 +1561,8 @@ fun GlassSelectionRow(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    subtitle: String? = null
+    subtitle: String? = null,
+    leadingContent: (@Composable () -> Unit)? = null
 ) {
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
         Row(
@@ -1580,6 +1581,10 @@ fun GlassSelectionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            if (leadingContent != null) {
+                leadingContent()
+                Spacer(modifier = Modifier.width(10.dp))
+            }
             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                 Text(
                     text = title,
@@ -1628,6 +1633,10 @@ fun GlassSelectionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
+        if (leadingContent != null) {
+            leadingContent()
+            Spacer(modifier = Modifier.width(10.dp))
+        }
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
             Text(
                 text = title,

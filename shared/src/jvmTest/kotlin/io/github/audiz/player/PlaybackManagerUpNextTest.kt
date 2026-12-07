@@ -235,4 +235,65 @@ class PlaybackManagerUpNextTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun sequentialPrevAfterManualJumpGoesToPreviousTrackInListInsteadOfHistory() {
+        val d = FullTrackInfo(id = "d", title = "D", coverUri = "cover-d")
+        val e = FullTrackInfo(id = "e", title = "E", coverUri = "cover-e")
+        val aWithCover = a.copy(coverUri = "cover-a")
+        val tracks = listOf(aWithCover, b.copy(coverUri = "cover-b"), c.copy(coverUri = "cover-c"), d, e)
+
+        fixture(tracks) { manager ->
+            manager.setInitialTrack(aWithCover)
+            manager.playTrack(e.id, e.title, "", isManualSelection = true)
+            manager.setInitialTrack(e)
+            assertEquals(listOf(aWithCover.id), manager.queueManager.playbackHistory)
+
+            // В последовательном режиме шаг назад с 5-го трека должен вести на 4-й (d), а не на 1-й (a)
+            manager.playPrevTrack(allowRestartCurrent = false)
+            assertEquals(d.coverUri, manager.coverUri)
+            assertEquals(listOf(aWithCover.id), manager.queueManager.playbackHistory)
+            assertEquals(listOf(e.id), manager.queueManager.forwardHistory)
+        }
+    }
+
+    @Test
+    fun shufflePrevAfterManualJumpUsesPlaybackHistory() {
+        val d = FullTrackInfo(id = "d", title = "D", coverUri = "cover-d")
+        val e = FullTrackInfo(id = "e", title = "E", coverUri = "cover-e")
+        val aWithCover = a.copy(coverUri = "cover-a")
+        val tracks = listOf(aWithCover, b.copy(coverUri = "cover-b"), c.copy(coverUri = "cover-c"), d, e)
+
+        fixture(tracks) { manager ->
+            manager.queueManager.isShuffleEnabled = true
+            manager.setInitialTrack(aWithCover)
+            manager.playTrack(e.id, e.title, "", isManualSelection = true)
+            manager.setInitialTrack(e)
+
+            // В режиме Shuffle шаг назад с 5-го трека возвращается к реально игравшему 1-му треку (a)
+            manager.playPrevTrack(allowRestartCurrent = false)
+            assertEquals(aWithCover.coverUri, manager.coverUri)
+            assertTrue(manager.queueManager.playbackHistory.isEmpty())
+            assertEquals(listOf(e.id), manager.queueManager.forwardHistory)
+        }
+    }
+
+    @Test
+    fun sequentialUpNextPreviousWalksPlaylistOrderInsteadOfJumpHistory() {
+        val d = FullTrackInfo(id = "d", title = "D")
+        val e = FullTrackInfo(id = "e", title = "E")
+        val tracks = listOf(a, b, c, d, e)
+
+        fixture(tracks) { manager ->
+            manager.setInitialTrack(a)
+            manager.playTrack(e.id, e.title, "", isManualSelection = true)
+            manager.setInitialTrack(e)
+
+            manager.addToUpNext(x)
+            manager.playNextTrack()
+            assertEquals(x, manager.upNextQueue.state.current?.track)
+            assertEquals(e, manager.upNextQueue.previous())
+            assertEquals(d, manager.upNextQueue.previous())
+        }
+    }
 }

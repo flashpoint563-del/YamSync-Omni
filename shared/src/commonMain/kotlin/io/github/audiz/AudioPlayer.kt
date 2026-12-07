@@ -29,6 +29,7 @@ expect class AudioPlayer() {
     fun setOnNearEndListener(listener: (() -> Unit)?)
     fun setOnErrorListener(listener: ((error: String) -> Unit)?)
     fun setOnPlaybackStartedListener(listener: (() -> Unit)?)
+    fun setOnStreamFormatListener(listener: ((sampleRateHz: Int, channelCount: Int) -> Unit)?)
     fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long)
     fun release()
 }

@@ -52,10 +52,12 @@ import io.github.audiz.player.SleepTimerMath
 import io.github.audiz.ui.BouncingMarqueeText
 import io.github.audiz.ui.DecorFrameTicker
 import io.github.audiz.ui.LocalBackdropObscured
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Форматирование времени в стиле Winamp (всегда двузначные минуты, например `00:04` или `-02:15`).
@@ -805,6 +807,19 @@ fun WinampLcdTimer(
         }
     }
 
+    var pauseBlinkVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(isPaused) {
+        if (isPaused) {
+            pauseBlinkVisible = true
+            while (isActive) {
+                delay(500.milliseconds)
+                pauseBlinkVisible = !pauseBlinkVisible
+            }
+        } else {
+            pauseBlinkVisible = true
+        }
+    }
+
     val statusType = when {
         isPlaying && !isPaused -> WinampGlyphType.PLAY
         isPaused -> WinampGlyphType.PAUSE
@@ -812,8 +827,13 @@ fun WinampLcdTimer(
     }
     val statusColor = when {
         isPlaying && !isPaused -> DejaVuColors.LcdGreenBright
-        isPaused -> DejaVuColors.LcdAmber
+        isPaused -> if (pauseBlinkVisible) DejaVuColors.LcdAmber else DejaVuColors.LcdAmberDim
         else -> DejaVuColors.LcdGreenMuted
+    }
+    val activeDigitColor = if (isPaused && !pauseBlinkVisible) {
+        DejaVuColors.LcdUnlitSegment
+    } else {
+        DejaVuColors.LcdGreenBright
     }
 
     Box(
@@ -897,7 +917,7 @@ fun WinampLcdTimer(
                     y = topY + digitH / 2f - t / 2f,
                     length = minusW,
                     thickness = t,
-                    color = DejaVuColors.LcdGreenBright
+                    color = activeDigitColor
                 )
             }
             cursorX += minusW + charGap
@@ -909,12 +929,12 @@ fun WinampLcdTimer(
                         val dotSize = (digitH * 0.095f).coerceAtLeast(1.4.dp.toPx())
                         val dotX = cursorX + (colonW - dotSize) / 2f
                         drawRect(
-                            color = DejaVuColors.LcdGreenBright,
+                            color = activeDigitColor,
                             topLeft = Offset(dotX, topY + digitH * 0.28f - dotSize / 2f),
                             size = Size(dotSize, dotSize)
                         )
                         drawRect(
-                            color = DejaVuColors.LcdGreenBright,
+                            color = activeDigitColor,
                             topLeft = Offset(dotX, topY + digitH * 0.72f - dotSize / 2f),
                             size = Size(dotSize, dotSize)
                         )
@@ -927,7 +947,7 @@ fun WinampLcdTimer(
                             y = topY,
                             w = digitW,
                             h = digitH,
-                            litColor = DejaVuColors.LcdGreenBright,
+                            litColor = activeDigitColor,
                             unlitColor = DejaVuColors.LcdUnlitSegment
                         )
                         cursorX += digitW
@@ -1092,29 +1112,52 @@ fun WinampMarqueeLcd(
     }
 }
 
+enum class WinampVisualizerMode {
+    SPECTRUM,
+    OSCILLOSCOPE,
+    OFF
+}
+
 /**
- * Канвас 25-полосного сегментированного спектра Winamp Pro с матрицей погасших пикселей и затуханием на паузе.
+ * Канвас 25-полосного сегментированного спектра / осциллографа Winamp Pro с матрицей погасших пикселей и затуханием на паузе.
  */
 @Composable
 fun WinampSpectrumCanvas(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
-    showPeakCaps: Boolean = true
+    showPeakCaps: Boolean = true,
+    mode: WinampVisualizerMode = WinampVisualizerMode.SPECTRUM
 ) {
     val isObscured = LocalBackdropObscured.current
-    val effectivePlaying = isPlaying && !isObscured
+    val effectivePlaying = isPlaying && !isObscured && mode != WinampVisualizerMode.OFF
     val frameState = remember {
-        mutableStateOf(AudioVisualizer.advanceSpectrumFrame(0.016f, effectivePlaying))
+        mutableStateOf(AudioVisualizer.advanceSpectrumFrame(0.016f, effectivePlaying && mode == WinampVisualizerMode.SPECTRUM))
     }
     var pauseDecayFactor by remember { mutableFloatStateOf(if (effectivePlaying) 1f else 0f) }
+    val waveformBuffer = remember { FloatArray(AudioVisualizer.WAVEFORM_POINTS) }
+    val scopePath = remember { Path() }
+    var scopeTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(effectivePlaying) {
+    LaunchedEffect(effectivePlaying, mode) {
+        if (mode == WinampVisualizerMode.OFF) {
+            pauseDecayFactor = 0f
+            return@LaunchedEffect
+        }
         if (effectivePlaying) {
             pauseDecayFactor = 1f
             val ticker = DecorFrameTicker()
-            while (isActive) {
-                ticker.awaitFrame { _, dt ->
-                    frameState.value = AudioVisualizer.advanceSpectrumFrame(dt.coerceIn(0.005f, 0.05f), true)
+            if (mode == WinampVisualizerMode.SPECTRUM) {
+                while (isActive) {
+                    ticker.awaitFrame { _, dt ->
+                        frameState.value = AudioVisualizer.advanceSpectrumFrame(dt.coerceIn(0.005f, 0.05f), true)
+                    }
+                }
+            } else {
+                while (isActive) {
+                    ticker.awaitFrame { _, _ ->
+                        AudioVisualizer.readWaveform(waveformBuffer, true)
+                        scopeTick++
+                    }
                 }
             }
         } else {
@@ -1122,24 +1165,77 @@ fun WinampSpectrumCanvas(
             while (isActive && pauseDecayFactor > 0.001f) {
                 ticker.awaitFrame { _, dt ->
                     val safeDt = dt.coerceIn(0.005f, 0.05f)
-                    frameState.value = AudioVisualizer.advanceSpectrumFrame(safeDt, false)
+                    if (mode == WinampVisualizerMode.SPECTRUM) {
+                        frameState.value = AudioVisualizer.advanceSpectrumFrame(safeDt, false)
+                    } else {
+                        scopeTick++
+                    }
                     pauseDecayFactor = (pauseDecayFactor - safeDt * 2.4f).coerceAtLeast(0f)
                 }
             }
             pauseDecayFactor = 0f
-            frameState.value = AudioVisualizer.advanceSpectrumFrame(0.016f, false)
+            if (mode == WinampVisualizerMode.SPECTRUM) {
+                frameState.value = AudioVisualizer.advanceSpectrumFrame(0.016f, false)
+            } else {
+                waveformBuffer.fill(0f)
+                scopeTick++
+            }
         }
     }
 
     val numBars = AudioVisualizer.SPECTRUM_BAND_COUNT
 
+    if (mode == WinampVisualizerMode.OFF) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Text(
+                text = "VIS OFF",
+                style = DejaVuTypography.LcdBadge.copy(fontSize = 9.sp),
+                color = DejaVuColors.LcdGreenDim
+            )
+        }
+        return
+    }
+
     Canvas(modifier = modifier) {
-        val frame = frameState.value
-        val levels = frame.levels
-        val caps = frame.peakCaps
         val totalW = size.width
         val maxH = size.height
         if (totalW <= 0f || maxH <= 0f) return@Canvas
+
+        if (mode == WinampVisualizerMode.OSCILLOSCOPE) {
+            if (scopeTick < 0L) return@Canvas
+            val midY = maxH / 2f
+            drawLine(
+                color = DejaVuColors.LcdUnlitSegment,
+                start = Offset(0f, midY),
+                end = Offset(totalW, midY),
+                strokeWidth = 1.dp.toPx()
+            )
+            val n = waveformBuffer.size
+            if (n >= 2) {
+                scopePath.reset()
+                val ampScale = (maxH * 0.44f) * pauseDecayFactor
+                val dx = totalW / (n - 1).toFloat()
+                for (i in 0 until n) {
+                    val x = i * dx
+                    val y = (midY - waveformBuffer[i].coerceIn(-1f, 1f) * ampScale).coerceIn(1f, maxH - 1f)
+                    if (i == 0) scopePath.moveTo(x, y) else scopePath.lineTo(x, y)
+                }
+                drawPath(
+                    path = scopePath,
+                    color = if (pauseDecayFactor > 0.05f) DejaVuColors.LcdGreenBright else DejaVuColors.LcdGreenDim,
+                    style = Stroke(
+                        width = 1.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+            }
+            return@Canvas
+        }
+
+        val frame = frameState.value
+        val levels = frame.levels
+        val caps = frame.peakCaps
 
         val spacing = 1.5.dp.toPx()
         val barW = ((totalW - (numBars - 1) * spacing) / numBars).coerceAtLeast(1.5.dp.toPx())
@@ -1158,19 +1254,8 @@ fun WinampSpectrumCanvas(
             val activeH = maxH * scaledLevel
             val x = startX + i * (barW + spacing)
 
-            // Едва заметная матрица погасших пиксельных ячеек на фоне
-            var bgBottom = maxH
-            while (bgBottom - segmentH >= -0.5f) {
-                val bgTop = (bgBottom - segmentH).coerceAtLeast(0f)
-                drawRect(
-                    color = DejaVuColors.LcdUnlitSegment,
-                    topLeft = Offset(x, bgTop),
-                    size = Size(barW, (bgBottom - bgTop).coerceAtLeast(1f))
-                )
-                bgBottom -= stepY
-            }
-
-            // Активные LED-сегменты снизу вверх (затухают до нуля при паузе)
+            // Активные LED-сегменты снизу вверх; запоминаем верхний край, чтобы не рисовать фон под ними
+            var highestLitBottom = maxH + stepY
             if (activeH >= segmentH * 0.45f) {
                 var segBottom = maxH
                 while (segBottom > maxH - activeH && segBottom - segmentH >= -0.5f) {
@@ -1187,8 +1272,21 @@ fun WinampSpectrumCanvas(
                         topLeft = Offset(x, segTop),
                         size = Size(barW, (segBottom - segTop).coerceAtLeast(1f))
                     )
+                    highestLitBottom = segBottom
                     segBottom -= stepY
                 }
+            }
+
+            // Погасшие пиксельные ячейки рисуем только выше активных сегментов (экономия GPU)
+            var bgBottom = if (highestLitBottom <= maxH) highestLitBottom - stepY else maxH
+            while (bgBottom - segmentH >= -0.5f) {
+                val bgTop = (bgBottom - segmentH).coerceAtLeast(0f)
+                drawRect(
+                    color = DejaVuColors.LcdUnlitSegment,
+                    topLeft = Offset(x, bgTop),
+                    size = Size(barW, (bgBottom - bgTop).coerceAtLeast(1f))
+                )
+                bgBottom -= stepY
             }
 
             if (showPeakCaps && decay > 0.05f) {
@@ -1322,17 +1420,7 @@ fun WinampMiniSpectrum(
                 val activeH = maxH * scaledLevel
                 val x = i * (barW + spacing)
 
-                var bgBottom = maxH
-                while (bgBottom - segmentH >= -0.5f) {
-                    val bgTop = (bgBottom - segmentH).coerceAtLeast(0f)
-                    drawRect(
-                        color = DejaVuColors.LcdUnlitSegment,
-                        topLeft = Offset(x, bgTop),
-                        size = Size(barW, (bgBottom - bgTop).coerceAtLeast(1f))
-                    )
-                    bgBottom -= stepY
-                }
-
+                var highestLitBottom = maxH + stepY
                 if (activeH >= segmentH * 0.45f) {
                     var segBottom = maxH
                     while (segBottom > maxH - activeH && segBottom - segmentH >= -0.5f) {
@@ -1348,8 +1436,20 @@ fun WinampMiniSpectrum(
                             topLeft = Offset(x, segTop),
                             size = Size(barW, (segBottom - segTop).coerceAtLeast(1f))
                         )
+                        highestLitBottom = segBottom
                         segBottom -= stepY
                     }
+                }
+
+                var bgBottom = if (highestLitBottom <= maxH) highestLitBottom - stepY else maxH
+                while (bgBottom - segmentH >= -0.5f) {
+                    val bgTop = (bgBottom - segmentH).coerceAtLeast(0f)
+                    drawRect(
+                        color = DejaVuColors.LcdUnlitSegment,
+                        topLeft = Offset(x, bgTop),
+                        size = Size(barW, (bgBottom - bgTop).coerceAtLeast(1f))
+                    )
+                    bgBottom -= stepY
                 }
 
                 if (decay > 0.05f) {
@@ -1795,6 +1895,10 @@ fun WinampEqCurveDisplay(
     enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val curvePath = remember { Path() }
+    val ysBuffer = remember(gains.size) { FloatArray(gains.size.coerceAtLeast(1)) }
+    val tangentsBuffer = remember(gains.size) { FloatArray(gains.size.coerceAtLeast(1)) }
+
     WinampLcdBox(
         modifier = modifier,
         showDotGrid = true
@@ -1824,21 +1928,50 @@ fun WinampEqCurveDisplay(
             }
 
             if (gains.isEmpty()) return@Canvas
-            val path = Path()
             val count = gains.size
-            for (i in 0 until count) {
-                val norm = ((gains[i] + 12f) / 24f).coerceIn(0f, 1f)
-                val px = if (count == 1) w / 2f else (i.toFloat() / (count - 1).toFloat()) * w
+            curvePath.reset()
+            if (count == 1) {
+                val norm = ((gains[0] + 12f) / 24f).coerceIn(0f, 1f)
                 val py = h - norm * h
-                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                curvePath.moveTo(0f, py)
+                curvePath.lineTo(w, py)
+            } else {
+                val segDx = w / (count - 1).toFloat()
+                for (i in 0 until count) {
+                    val norm = ((gains[i] + 12f) / 24f).coerceIn(0f, 1f)
+                    ysBuffer[i] = h - norm * h
+                }
+                // Монотонная кусочно-кубическая интерполяция: плавная кривая через все точки без выбросов
+                tangentsBuffer[0] = (ysBuffer[1] - ysBuffer[0]) * 0.75f
+                tangentsBuffer[count - 1] = (ysBuffer[count - 1] - ysBuffer[count - 2]) * 0.75f
+                for (i in 1 until count - 1) {
+                    val dPrev = ysBuffer[i] - ysBuffer[i - 1]
+                    val dNext = ysBuffer[i + 1] - ysBuffer[i]
+                    tangentsBuffer[i] = if (dPrev * dNext <= 0f) {
+                        0f
+                    } else {
+                        (2f * dPrev * dNext) / (dPrev + dNext)
+                    }
+                }
+
+                curvePath.moveTo(0f, ysBuffer[0])
+                for (i in 0 until count - 1) {
+                    val x0 = i * segDx
+                    val x1 = (i + 1) * segDx
+                    val cp1x = x0 + segDx / 3f
+                    val cp1y = (ysBuffer[i] + tangentsBuffer[i] / 3f).coerceIn(0f, h)
+                    val cp2x = x1 - segDx / 3f
+                    val cp2y = (ysBuffer[i + 1] - tangentsBuffer[i + 1] / 3f).coerceIn(0f, h)
+                    curvePath.cubicTo(cp1x, cp1y, cp2x, cp2y, x1, ysBuffer[i + 1])
+                }
             }
 
             drawPath(
-                path = path,
+                path = curvePath,
                 color = if (enabled) DejaVuColors.EqCurveYellow else DejaVuColors.LcdAmberDim,
                 style = Stroke(
                     width = 2.dp.toPx(),
-                    cap = StrokeCap.Square,
+                    cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
             )

@@ -312,4 +312,52 @@ class AudioVisualizerTest {
         val peakBand = spectrum.indices.maxByOrNull { spectrum[it] }
         assertEquals(14, peakBand, "1 кГц при 48 кГц должен попасть в полосу 14: ${spectrum.toList()}")
     }
+
+    @Test
+    fun testMonoPcmChunkDoesNotDoubleFrequency() {
+        val analyzer = PcmSpectrumAnalyzer()
+        analyzer.setSampleRate(44100f)
+        var spectrum = FloatArray(0)
+        var waveform = FloatArray(0)
+        analyzer.onSpectrumReady = { spectrum = it.copyOf() }
+        analyzer.onWaveformReady = { waveform = it.copyOf() }
+
+        // 1 кГц моно 16-бит PCM (если бы каналы читались как стерео, частота удвоилась бы до 2 кГц)
+        val numFrames = 4096
+        val monoPcm = ByteArray(numFrames * 2)
+        for (i in 0 until numFrames) {
+            val v = (sin(2.0 * PI * 1000.0 * i / 44100.0) * 28000.0).toInt()
+            monoPcm[i * 2] = (v and 0xFF).toByte()
+            monoPcm[i * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+        analyzer.processPcmChunk(monoPcm, monoPcm.size, channels = 1)
+
+        val peakBand = spectrum.indices.maxByOrNull { spectrum[it] }
+        assertEquals(14, peakBand, "1 кГц моно PCM при 44.1 кГц должен попасть в полосу 14: ${spectrum.toList()}")
+        assertEquals(PcmSpectrumAnalyzer.SCOPE_POINTS, waveform.size)
+        assertTrue(waveform.any { kotlin.math.abs(it) > 0.2f }, "Осциллограф должен получать ненулевые отсчёты")
+    }
+
+    @Test
+    fun testWaveformReadAndReset() {
+        AudioVisualizer.reset()
+        val dst = FloatArray(AudioVisualizer.WAVEFORM_POINTS)
+        AudioVisualizer.readWaveform(dst, isPlaying = true)
+        assertTrue(dst.all { it == 0f }, "До поступления аудио осциллограф должен быть нулевым")
+
+        val sample = FloatArray(AudioVisualizer.WAVEFORM_POINTS) { idx ->
+            sin(2.0 * PI * idx / AudioVisualizer.WAVEFORM_POINTS).toFloat()
+        }
+        AudioVisualizer.updateWaveform(sample)
+
+        AudioVisualizer.readWaveform(dst, isPlaying = true)
+        assertTrue(dst.any { kotlin.math.abs(it) > 0.5f }, "При воспроизведении осциллограф отдаёт форму волны")
+
+        AudioVisualizer.readWaveform(dst, isPlaying = false)
+        assertTrue(dst.all { it == 0f }, "На паузе readWaveform обнуляет буфер")
+
+        AudioVisualizer.reset()
+        AudioVisualizer.readWaveform(dst, isPlaying = true)
+        assertTrue(dst.all { it == 0f }, "После reset осциллограф очищен")
+    }
 }

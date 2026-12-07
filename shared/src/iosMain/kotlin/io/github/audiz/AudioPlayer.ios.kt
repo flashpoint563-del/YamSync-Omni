@@ -55,6 +55,7 @@ actual class AudioPlayer actual constructor() {
     private var onInterruptionListener: ((shouldPause: Boolean, canResume: Boolean) -> Unit)? = null
     private var onErrorListener: ((String) -> Unit)? = null
     private var onPlaybackStartedListener: (() -> Unit)? = null
+    private var onStreamFormatListener: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
 
     private var itemEndObserver: NSObjectProtocol? = null
     private var interruptionObserver: NSObjectProtocol? = null
@@ -490,9 +491,16 @@ actual class AudioPlayer actual constructor() {
         onPlaybackStartedListener = listener
     }
 
+    actual fun setOnStreamFormatListener(listener: ((sampleRateHz: Int, channelCount: Int) -> Unit)?) {
+        onStreamFormatListener = listener
+        IosSpectrumFeed.onStreamFormat = listener
+    }
+
     actual fun release() {
         stop()
         playerScope.cancel()
+        IosSpectrumFeed.onStreamFormat = null
+        onStreamFormatListener = null
         interruptionObserver?.let {
             NSNotificationCenter.defaultCenter.removeObserver(it)
         }

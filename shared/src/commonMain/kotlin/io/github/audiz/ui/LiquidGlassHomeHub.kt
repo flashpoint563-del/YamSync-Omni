@@ -88,6 +88,8 @@ fun LiquidGlassHomeHub(
         ?: accentPalette.ambientPrimary
     val targetSecondaryGlow = ambientPalette?.right?.takeIf { it != Color.Transparent }
         ?: accentPalette.ambientSecondary
+    val targetTertiaryGlow = ambientPalette?.center?.takeIf { it != Color.Transparent }
+        ?: accentPalette.ambientTertiary
 
     val primaryGlow by animateColorAsState(
         targetValue = targetPrimaryGlow,
@@ -99,6 +101,11 @@ fun LiquidGlassHomeHub(
         animationSpec = tween(durationMillis = 700),
         label = "homeAmbientSecondary"
     )
+    val tertiaryGlow by animateColorAsState(
+        targetValue = targetTertiaryGlow,
+        animationSpec = tween(durationMillis = 700),
+        label = "homeAmbientTertiary"
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         // ==================================================
@@ -107,6 +114,7 @@ fun LiquidGlassHomeHub(
         LiquidHomeAmbientBackdrop(
             primaryGlow = primaryGlow,
             secondaryGlow = secondaryGlow,
+            tertiaryGlow = tertiaryGlow,
             isDarkTheme = isDarkTheme,
             modifier = Modifier
                 .matchParentSize()
@@ -217,6 +225,7 @@ fun LiquidGlassHomeHub(
 private fun LiquidHomeAmbientBackdrop(
     primaryGlow: Color,
     secondaryGlow: Color,
+    tertiaryGlow: Color,
     isDarkTheme: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -263,7 +272,7 @@ private fun LiquidHomeAmbientBackdrop(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFF38BDF8).copy(alpha = accentAlpha),
+                    tertiaryGlow.copy(alpha = accentAlpha),
                     Color.Transparent
                 ),
                 center = Offset(w * 0.50f, h * 0.44f),
@@ -405,7 +414,7 @@ private fun BentoHeroAndQuickSection(
                         title = "Скачанное",
                         subtitle = "Офлайн-треки",
                         icon = Icons.Filled.Download,
-                        accentColor = Color(0xFF10B981),
+                        accentColor = accentPalette.offlineAccent,
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
                         onClick = { viewModel.loadDownloadedTracksPlaylist() },
@@ -417,7 +426,7 @@ private fun BentoHeroAndQuickSection(
                         title = "Мне нравится",
                         subtitle = likesSubtitle,
                         icon = Icons.Filled.Favorite,
-                        accentColor = accentPalette.primary,
+                        accentColor = accentPalette.favoriteAccent,
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
                         onClick = { viewModel.loadLikesPlaylist() },
@@ -433,6 +442,7 @@ private fun BentoHeroAndQuickSection(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val accentPalette = LocalLiquidAccentPalette.current
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -442,7 +452,7 @@ private fun BentoHeroAndQuickSection(
                         BentoCompactTile(
                             title = "Медиатека",
                             icon = Icons.Filled.LibraryMusic,
-                            accentColor = Color(0xFF38BDF8),
+                            accentColor = accentPalette.libraryAccent,
                             backdropHazeState = backdropHazeState,
                             isDarkTheme = isDarkTheme,
                             onClick = onOpenMediaLibrary,
@@ -453,7 +463,7 @@ private fun BentoHeroAndQuickSection(
                         BentoCompactTile(
                             title = "История",
                             icon = Icons.Filled.History,
-                            accentColor = Color(0xFFF59E0B),
+                            accentColor = accentPalette.historyAccent,
                             backdropHazeState = backdropHazeState,
                             isDarkTheme = isDarkTheme,
                             onClick = { viewModel.loadHistory() },
@@ -467,7 +477,7 @@ private fun BentoHeroAndQuickSection(
                         title = "Устройства YamSync",
                         subtitle = devicesSubtitle,
                         icon = Icons.Filled.Devices,
-                        accentColor = Color(0xFF2DD4BF),
+                        accentColor = accentPalette.syncAccent,
                         statusDotColor = devicesStatusColor,
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
@@ -480,6 +490,7 @@ private fun BentoHeroAndQuickSection(
             }
         } else {
             // 📱 Мобильный экран: асимметричный верх (Волна + 2 плитки) и сбалансированный нижний док из 3 плиток
+            val accentPalette = LocalLiquidAccentPalette.current
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -508,12 +519,11 @@ private fun BentoHeroAndQuickSection(
                             .fillMaxHeight(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        val accentPalette = LocalLiquidAccentPalette.current
                         BentoPrimaryActionTile(
                             title = "Скачанное",
                             subtitle = "Офлайн-треки",
                             icon = Icons.Filled.Download,
-                            accentColor = Color(0xFF10B981),
+                            accentColor = accentPalette.offlineAccent,
                             backdropHazeState = backdropHazeState,
                             isDarkTheme = isDarkTheme,
                             onClick = { viewModel.loadDownloadedTracksPlaylist() },
@@ -525,7 +535,7 @@ private fun BentoHeroAndQuickSection(
                             title = "Мне нравится",
                             subtitle = likesSubtitle,
                             icon = Icons.Filled.Favorite,
-                            accentColor = accentPalette.primary,
+                            accentColor = accentPalette.favoriteAccent,
                             backdropHazeState = backdropHazeState,
                             isDarkTheme = isDarkTheme,
                             onClick = { viewModel.loadLikesPlaylist() },
@@ -546,7 +556,7 @@ private fun BentoHeroAndQuickSection(
                     BentoCompactTile(
                         title = "Медиатека",
                         icon = Icons.Filled.LibraryMusic,
-                        accentColor = Color(0xFF38BDF8),
+                        accentColor = accentPalette.libraryAccent,
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
                         onClick = onOpenMediaLibrary,
@@ -557,7 +567,7 @@ private fun BentoHeroAndQuickSection(
                     BentoCompactTile(
                         title = "История",
                         icon = Icons.Filled.History,
-                        accentColor = Color(0xFFF59E0B),
+                        accentColor = accentPalette.historyAccent,
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
                         onClick = { viewModel.loadHistory() },
@@ -569,7 +579,7 @@ private fun BentoHeroAndQuickSection(
                         title = "YamSync",
                         subtitle = if (syncState !is YamSyncConnectionState.Disconnected) devicesSubtitle else null,
                         icon = Icons.Filled.Devices,
-                        accentColor = Color(0xFF2DD4BF),
+                        accentColor = accentPalette.syncAccent,
                         statusDotColor = devicesStatusColor,
                         backdropHazeState = backdropHazeState,
                         isDarkTheme = isDarkTheme,
@@ -640,6 +650,7 @@ private fun BentoWaveHeroCard(
         "Персональный микс под ваш вкус"
     }
 
+    val accentPalette = LocalLiquidAccentPalette.current
     val heroShape = RoundedCornerShape(22.dp)
     val meshGradient = if (isWaveActive) {
         Brush.linearGradient(
@@ -648,13 +659,20 @@ private fun BentoWaveHeroCard(
                 secondaryGlow.copy(alpha = 0.85f)
             )
         )
+    } else if (accentPalette.isMulticolor) {
+        Brush.linearGradient(
+            colors = listOf(
+                accentPalette.waveStart.copy(alpha = 0.92f),
+                Color(0xFFE11D48).copy(alpha = 0.86f),
+                accentPalette.waveEnd.copy(alpha = 0.86f),
+                accentPalette.ambientTertiary.copy(alpha = 0.78f)
+            )
+        )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFFFA2D48).copy(alpha = 0.92f),
-                Color(0xFFE11D48).copy(alpha = 0.86f),
-                Color(0xFF7C3AED).copy(alpha = 0.86f),
-                Color(0xFF2563EB).copy(alpha = 0.78f)
+                accentPalette.waveStart.copy(alpha = 0.90f),
+                accentPalette.waveEnd.copy(alpha = 0.82f)
             )
         )
     }
@@ -1071,7 +1089,7 @@ private fun LiquidResumeSessionCard(
         isDarkTheme = isDarkTheme,
         onClick = onResume,
         cornerRadius = 18.dp,
-        tintColor = if (accentPalette.isAccentEnabled) accentPalette.primary else null,
+        tintColor = accentPalette.primary,
         tintAlpha = if (isDarkTheme) 0.13f else 0.08f,
         modifier = modifier.fillMaxWidth()
     ) {

@@ -18,6 +18,7 @@ interface AudioBackendCallback {
     fun onCompletion(sessionId: Long)
     fun onError(sessionId: Long, error: String, canFallback: Boolean)
     fun onNearEnd(sessionId: Long)
+    fun onStreamFormat(sessionId: Long, sampleRateHz: Int, channelCount: Int) {}
 }
 
 /**

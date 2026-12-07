@@ -77,8 +77,8 @@ class SettingsManager(
     )
         private set
 
-    // 🎨 Акцентный цвет интерфейса (по умолчанию выключен — нейтральное стекло)
-    var accentColor by mutableStateOf(loadAppConfig(AppConfigKeys.ACCENT_COLOR) ?: "none")
+    // 🎨 Акцентный цвет интерфейса (по умолчанию разноцветная палитра)
+    var accentColor by mutableStateOf(loadAppConfig(AppConfigKeys.ACCENT_COLOR) ?: "multicolor")
         private set
 
     // 📱 Режим интерфейса (mobile, desktop - по умолчанию mobile)

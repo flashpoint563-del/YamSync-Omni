@@ -12,6 +12,17 @@ class GenreLocalizationTest {
         assertEquals("Поп-рок", localizeGenre("pop-rock"))
         assertEquals("R&B", localizeGenre("rnb"))
         assertEquals("Lo-Fi", localizeGenre("lofi"))
+        assertEquals("Фонк", localizeGenre("phonkgenre"))
+        assertEquals("Фонк", localizeGenre("phongenre"))
+        assertEquals("Фонк", localizeGenre("genre:phonk"))
+        assertEquals("Гиперпоп", localizeGenre("hyperpopgenre"))
+        assertEquals("Металкор", localizeGenre("metalcoregenre"))
+        assertEquals("Трип-хоп", localizeGenre("triphopgenre"))
+        assertEquals("Эмбиент", localizeGenre("ambientgenre"))
+        assertEquals("Украинский рок", localizeGenre("ukrrock"))
+        assertEquals("Q-Pop", localizeGenre("qazaqpop"))
+        assertEquals("Аниме", localizeGenre("animemusic"))
+        assertEquals("Синти-поп", localizeGenre("synthpopgenre"))
     }
 
     @Test

@@ -16,7 +16,7 @@ internal fun SourceDataLine.bufferedMs(): Float {
 /**
  * Передать чанк в спектроанализатор вместе с текущей задержкой вывода линии.
  */
-internal fun SourceDataLine.analyzePcmChunk(chunk: ByteArray, size: Int) {
+internal fun SourceDataLine.analyzePcmChunk(chunk: ByteArray, size: Int, channels: Int = 2) {
     AudioVisualizer.reportOutputBufferedMs(bufferedMs())
-    AudioVisualizer.processPcmChunk(chunk, size)
+    AudioVisualizer.processPcmChunk(chunk, size, channels)
 }

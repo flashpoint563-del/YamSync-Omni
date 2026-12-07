@@ -9,12 +9,14 @@ import java.nio.ByteOrder
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class YamAudioProcessor(
     private val equalizerEngine: EqualizerEngine = EqualizerEngine,
-    private val audioVisualizer: AudioVisualizer = AudioVisualizer
+    private val audioVisualizer: AudioVisualizer = AudioVisualizer,
+    private val onAudioFormatConfigured: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
 ) : BaseAudioProcessor() {
 
     // Собственный независимый процессор фильтров для этого плеера
     private val dspProcessor = AudioDspProcessor()
     private var sampleRateHz: Int = -1
+    private var channelCount: Int = 2
     private var tempByteArray = ByteArray(0)
 
     override fun isActive(): Boolean {
@@ -27,13 +29,22 @@ class YamAudioProcessor(
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
 
-        if (inputAudioFormat.channelCount != 2) {
+        val ch = inputAudioFormat.channelCount
+        if (ch != 1 && ch != 2) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
 
-        if (sampleRateHz != inputAudioFormat.sampleRate) {
+        val srChanged = sampleRateHz != inputAudioFormat.sampleRate
+        val chChanged = channelCount != ch
+        if (srChanged) {
             sampleRateHz = inputAudioFormat.sampleRate
             dspProcessor.setSampleRate(sampleRateHz.toFloat())
+        }
+        if (chChanged) {
+            channelCount = ch
+        }
+        if (srChanged || chChanged || onAudioFormatConfigured != null) {
+            onAudioFormatConfigured?.invoke(inputAudioFormat.sampleRate, ch)
         }
 
         return inputAudioFormat
@@ -53,10 +64,10 @@ class YamAudioProcessor(
 
         // Используем собственный изолированный dspProcessor с актуальным состоянием настроек
         val currentState = equalizerEngine.state.value
-        dspProcessor.processPcm(tempByteArray, remaining, currentState)
+        dspProcessor.processPcm(tempByteArray, remaining, currentState, channelCount)
 
         // Отправляем на визуализацию
-        audioVisualizer.processPcmChunk(tempByteArray, remaining)
+        audioVisualizer.processPcmChunk(tempByteArray, remaining, channelCount)
 
         buffer.put(tempByteArray, 0, remaining)
         buffer.flip()

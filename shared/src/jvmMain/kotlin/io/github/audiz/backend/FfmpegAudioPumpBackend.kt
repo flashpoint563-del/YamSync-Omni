@@ -198,6 +198,7 @@ class FfmpegAudioPumpBackend(
 
     @Synchronized
     private fun ensureSharedLine(): SourceDataLine? {
+        AudioVisualizer.pcmAnalyzer.setSampleRate(44100f)
         val existing = javaSoundLine
         if (existing != null && existing.isOpen) {
             try {

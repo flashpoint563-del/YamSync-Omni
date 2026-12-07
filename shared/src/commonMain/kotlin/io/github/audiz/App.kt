@@ -416,6 +416,8 @@ fun App() {
                 durationMs = searchViewModel.playerDurationMs,
                 bitrate = searchViewModel.playerBitrate,
                 audioFormat = searchViewModel.playerAudioFormat,
+                sampleRateHz = searchViewModel.playerSampleRateHz,
+                channelCount = searchViewModel.playerChannelCount,
                 volume = searchViewModel.playerVolume,
                 isShuffle = searchViewModel.isShuffleEnabled,
                 repeatMode = searchViewModel.playerRepeatMode,

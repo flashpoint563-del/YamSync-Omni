@@ -360,13 +360,15 @@ fun LiquidGlassFullPlayerSheet(
             val meshColor3 = ambilightPalette?.bottomLeft ?: ambilightPalette?.dominant3 ?: ambilightPalette?.left
             val meshColor4 = ambilightPalette?.bottomRight ?: ambilightPalette?.center ?: ambilightPalette?.right
 
-            // 🎨 Живой Liquid Mesh фон (Apple Music Silk): стартует как продолжение 9 зон обложки, затем плавно течёт
+            // 🎨 Живой Liquid Mesh фон: стартует как продолжение 9 зон обложки и движется вместе с шторкой
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = readProgress()
-                        alpha = if (p < 0.999f) smoothStep01(0.04f, 0.48f, p) else 1f
+                        val morphing = p < 0.999f
+                        alpha = if (morphing) smoothStep01(0.04f, 0.48f, p) else 1f
+                        translationY = if (morphing) dropletTopYProvider() else 0f
                     }
                     .hazeSource(state = sheetBgHazeState)
             ) {
@@ -393,6 +395,7 @@ fun LiquidGlassFullPlayerSheet(
                             val s = 1.06f - bf * 0.14f
                             scaleX = s
                             scaleY = s
+                            translationY = bf * 64.dp.toPx()
                         }
                 )
 
@@ -401,6 +404,12 @@ fun LiquidGlassFullPlayerSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .graphicsLayer {
+                                val bf = if (readProgress() < 0.999f) 0f else readBounce()
+                                if (bf != 0f) {
+                                    translationY = bf * 64.dp.toPx()
+                                }
+                            }
                             .drawBehind {
                                 val w = size.width.coerceAtLeast(1f)
                                 val h = size.height.coerceAtLeast(1f)

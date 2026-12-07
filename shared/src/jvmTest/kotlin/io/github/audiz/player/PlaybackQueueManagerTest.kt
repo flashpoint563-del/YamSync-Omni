@@ -301,4 +301,37 @@ class PlaybackQueueManagerTest {
         )
         assertEquals(listOf(tracks[2].id), candidates.map { it.id })
     }
+
+    @Test
+    fun testPeekPrevCandidateSequentialVsShuffle() {
+        val queueManager = PlaybackQueueManager()
+        val tracks = (1..5).map { createDummyTrack(it.toString()) }
+        queueManager.recordPlayed("1")
+
+        // В обычном режиме после скачка 1 -> 5 предыдущий кандидат по списку — 4
+        queueManager.isShuffleEnabled = false
+        assertEquals("4", queueManager.peekPrevCandidate("5", tracks, emptyList())?.id)
+        assertEquals(listOf("1"), queueManager.playbackHistory)
+
+        // В режиме Shuffle предыдущий кандидат — 1 из истории прослушивания (без удаления из истории)
+        queueManager.isShuffleEnabled = true
+        assertEquals("1", queueManager.peekPrevCandidate("5", tracks, emptyList())?.id)
+        assertEquals(listOf("1"), queueManager.playbackHistory)
+    }
+
+    @Test
+    fun testToggleShuffleClearsForwardHistory() {
+        val queueManager = PlaybackQueueManager()
+        queueManager.isShuffleEnabled = true
+        queueManager.recordForward("5")
+        assertEquals(listOf("5"), queueManager.forwardHistory)
+
+        queueManager.toggleShuffle()
+        assertFalse(queueManager.isShuffleEnabled)
+        assertTrue(queueManager.forwardHistory.isEmpty())
+
+        queueManager.recordForward("3")
+        queueManager.setShuffle(true)
+        assertTrue(queueManager.forwardHistory.isEmpty())
+    }
 }

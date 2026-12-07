@@ -25,10 +25,16 @@ object IosSpectrumFeed {
     private val analyzer = PcmSpectrumAnalyzer()
     private val hop = FloatArray(HOP_FRAMES)
     private var lastSampleRate = 0f
+    private var lastChannelCount = 0
     private var latestSpectrum: FloatArray? = null
+    private var latestWaveform: FloatArray? = null
+
+    @Volatile
+    var onStreamFormat: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
 
     init {
         analyzer.onSpectrumReady = { latestSpectrum = it.copyOf() }
+        analyzer.onWaveformReady = { latestWaveform = it.copyOf() }
     }
 
     // Поколение потока: кадры, запланированные до сброса (перемотка, смена трека), отбрасываются
@@ -37,15 +43,30 @@ object IosSpectrumFeed {
     @Volatile
     private var pendingReset = false
 
-    /** Вызывается только с последовательной очереди анализа. */
     fun submit(samples: FloatArray, count: Int, sampleRate: Float) {
+        submit(samples, count, sampleRate, 2)
+    }
+
+    /** Вызывается только с последовательной очереди анализа. */
+    fun submit(samples: FloatArray, count: Int, sampleRate: Float, channelCount: Int) {
         if (pendingReset) {
             pendingReset = false
             analyzer.reset()
+            lastSampleRate = 0f
+            lastChannelCount = 0
         }
-        if (sampleRate > 0f && sampleRate != lastSampleRate) {
+        val safeChannels = if (channelCount in 1..8) channelCount else 2
+        if (sampleRate > 0f && (sampleRate != lastSampleRate || safeChannels != lastChannelCount)) {
             lastSampleRate = sampleRate
+            lastChannelCount = safeChannels
             analyzer.setSampleRate(sampleRate)
+            val srInt = sampleRate.toInt()
+            val gen = generation.value
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0L), dispatch_get_main_queue()) {
+                if (generation.value == gen) {
+                    onStreamFormat?.invoke(srInt, safeChannels)
+                }
+            }
         }
         val n = minOf(count, samples.size)
         if (n <= 0) return
@@ -59,8 +80,13 @@ object IosSpectrumFeed {
             val len = minOf(HOP_FRAMES, n - offset)
             samples.copyInto(hop, 0, offset, offset + len)
             latestSpectrum = null
+            latestWaveform = null
             analyzer.processMonoFloat(hop, len)
-            latestSpectrum?.let { scheduleOnMain(it, hopIndex * hopNs, gen) }
+            val spec = latestSpectrum
+            val wave = latestWaveform
+            if (spec != null) {
+                scheduleOnMain(spec, wave, hopIndex * hopNs, gen)
+            }
             offset += len
             hopIndex++
         }
@@ -72,11 +98,14 @@ object IosSpectrumFeed {
         pendingReset = true
     }
 
-    private fun scheduleOnMain(spectrum: FloatArray, delayNs: Long, gen: Int) {
+    private fun scheduleOnMain(spectrum: FloatArray, waveform: FloatArray?, delayNs: Long, gen: Int) {
         if (spectrum.size != TwentyFiveBandVisualizer.SPECTRUM_BAND_COUNT) return
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayNs), dispatch_get_main_queue()) {
             if (generation.value == gen) {
                 AudioVisualizer.updateSpectrum(spectrum)
+                if (waveform != null) {
+                    AudioVisualizer.updateWaveform(waveform)
+                }
             }
         }
     }

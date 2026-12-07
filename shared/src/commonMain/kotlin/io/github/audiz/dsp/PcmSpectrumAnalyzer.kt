@@ -27,6 +27,8 @@ class PcmSpectrumAnalyzer(
     companion object {
         const val FFT_SIZE = 2048
         const val LOW_RES_CROSSOVER_HZ = 250f
+        const val SCOPE_POINTS = 64
+        private const val WAVEFORM_SPAN = 512
         private const val MAX_TEMP_SAMPLES = 8192
     }
 
@@ -141,6 +143,7 @@ class PcmSpectrumAnalyzer(
     private val tempExtracted = FloatArray(MAX_TEMP_SAMPLES)
 
     private val outputSpectrum25 = FloatArray(TwentyFiveBandVisualizer.SPECTRUM_BAND_COUNT)
+    private val outputWaveform = FloatArray(SCOPE_POINTS)
 
     private var highResBinHz = sampleRate / highResPlan.size.toFloat()
     private var lowResBinHz = sampleRate / lowResPlan.size.toFloat()
@@ -157,6 +160,7 @@ class PcmSpectrumAnalyzer(
     }
 
     var onSpectrumReady: ((spectrum: FloatArray) -> Unit)? = null
+    var onWaveformReady: ((waveform: FloatArray) -> Unit)? = null
     var onAudibleEnergyDetected: (() -> Unit)? = null
 
     /**
@@ -165,14 +169,15 @@ class PcmSpectrumAnalyzer(
     fun reset() {
         synchronized(lock) {
             sampleBuffer.fill(0f)
+            outputWaveform.fill(0f)
         }
     }
 
     /**
      * 📊 Обработать 16-битный PCM-буфер (LE Stereo или Mono) и рассчитать 25-полосный спектр
      */
-    fun processPcmChunk(buffer: ByteArray, readBytes: Int) {
-        if (readBytes < 4) return
+    fun processPcmChunk(buffer: ByteArray, readBytes: Int, channels: Int = 2) {
+        if (readBytes < 2 || (channels > 1 && readBytes < 4)) return
 
         var maxSampleAbs = 0f
         var energySum = 0f
@@ -180,25 +185,39 @@ class PcmSpectrumAnalyzer(
 
         synchronized(lock) {
             var i = 0
-            while (i + 1 < readBytes && extractedCount < MAX_TEMP_SAMPLES) {
-                val s1 = ((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)).toShort()
-                val left = s1 / 32768.0f
-                i += 2
-
-                val mono = if (i + 1 < readBytes) {
-                    val s2 = ((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)).toShort()
-                    val right = s2 / 32768.0f
+            if (channels <= 1) {
+                while (i + 1 < readBytes && extractedCount < MAX_TEMP_SAMPLES) {
+                    val s = ((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)).toShort()
+                    val mono = s / 32768.0f
                     i += 2
-                    (left + right) * 0.5f
-                } else {
-                    left
+
+                    val absVal = abs(mono)
+                    if (absVal > maxSampleAbs) maxSampleAbs = absVal
+                    energySum += absVal
+
+                    tempExtracted[extractedCount++] = mono
                 }
+            } else {
+                while (i + 1 < readBytes && extractedCount < MAX_TEMP_SAMPLES) {
+                    val s1 = ((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)).toShort()
+                    val left = s1 / 32768.0f
+                    i += 2
 
-                val absVal = abs(mono)
-                if (absVal > maxSampleAbs) maxSampleAbs = absVal
-                energySum += absVal
+                    val mono = if (i + 1 < readBytes) {
+                        val s2 = ((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)).toShort()
+                        val right = s2 / 32768.0f
+                        i += 2
+                        (left + right) * 0.5f
+                    } else {
+                        left
+                    }
 
-                tempExtracted[extractedCount++] = mono
+                    val absVal = abs(mono)
+                    if (absVal > maxSampleAbs) maxSampleAbs = absVal
+                    energySum += absVal
+
+                    tempExtracted[extractedCount++] = mono
+                }
             }
 
             if (extractedCount == 0) return
@@ -237,8 +256,9 @@ class PcmSpectrumAnalyzer(
             onAudibleEnergyDetected?.invoke()
         }
 
-        // Оповещаем подписчиков о новом 25-полосном спектре
+        // Оповещаем подписчиков о новом 25-полосном спектре и осциллограмме
         onSpectrumReady?.invoke(outputSpectrum25)
+        onWaveformReady?.invoke(outputWaveform)
     }
 
     // Вызывается под lock: сдвигает окно на extractedCount сэмплов из tempExtracted и пересчитывает полосы
@@ -268,6 +288,14 @@ class PcmSpectrumAnalyzer(
                 startIndex = 0,
                 endIndex = extractedCount
             )
+        }
+
+        if (onWaveformReady != null) {
+            val scopeStart = windowSize - WAVEFORM_SPAN
+            val step = WAVEFORM_SPAN / SCOPE_POINTS
+            for (s in 0 until SCOPE_POINTS) {
+                outputWaveform[s] = sampleBuffer[scopeStart + s * step]
+            }
         }
 
         lowResPlan.transform(sampleBuffer, 0)

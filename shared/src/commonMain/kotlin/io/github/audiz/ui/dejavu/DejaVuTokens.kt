@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -65,8 +66,8 @@ object DejaVuColors {
 
     // 5. LCD-экраны (чёрный фон + фосфорные сегменты)
     val LcdBackground = Color(0xFF050708)
-    val LcdSubGrid = Color(0xFF111C17)
-    val LcdUnlitSegment = Color(0xFF0D1E13)
+    val LcdSubGrid = Color(0xFF13241B)
+    val LcdUnlitSegment = Color(0xFF0D1E14)
     val LcdPlaylistBackground = Color(0xFF030405)
 
     val LcdGreenBright = Color(0xFF00FF44)
@@ -271,39 +272,49 @@ fun Modifier.winampInsetLcd(
     topLeftShadow: Color = DejaVuColors.BevelDeepShadow,
     bottomRightHighlight: Color = DejaVuColors.BevelSoftLight,
     showDotGrid: Boolean = false
-): Modifier = this.drawBehind {
+): Modifier = this.drawWithCache {
     val w = size.width
     val h = size.height
-    if (w <= 0f || h <= 0f) return@drawBehind
-    val bw = bevelWidth.toPx().coerceAtMost(minOf(w, h) / 3f)
+    val bw = if (w > 0f && h > 0f) bevelWidth.toPx().coerceAtMost(minOf(w, h) / 3f) else 0f
+    val step = 3.dp.toPx().coerceAtLeast(3f)
+    val dot = 1.dp.toPx().coerceIn(1f, step * 0.42f)
+    val gap = (step - dot).coerceAtLeast(1f)
+    val dotEffectEven = if (showDotGrid && w > 0f && h > 0f) {
+        PathEffect.dashPathEffect(floatArrayOf(dot, gap), 0f)
+    } else null
+    val dotEffectOdd = if (showDotGrid && w > 0f && h > 0f) {
+        PathEffect.dashPathEffect(floatArrayOf(dot, gap), step * 0.5f)
+    } else null
 
-    drawRect(color = backgroundColor)
+    onDrawBehind {
+        if (w <= 0f || h <= 0f) return@onDrawBehind
 
-    if (showDotGrid) {
-        val step = 3.dp.toPx().coerceAtLeast(3f)
-        val dot = 1.dp.toPx().coerceIn(1f, step * 0.45f)
-        val gap = (step - dot).coerceAtLeast(1f)
-        val dotEffect = PathEffect.dashPathEffect(floatArrayOf(dot, gap), 0f)
-        var y = bw + step * 0.5f
-        while (y < h - bw) {
-            drawLine(
-                color = DejaVuColors.LcdSubGrid,
-                start = Offset(bw + dot, y),
-                end = Offset(w - bw, y),
-                strokeWidth = dot,
-                pathEffect = dotEffect
-            )
-            y += step
+        drawRect(color = backgroundColor)
+
+        if (dotEffectEven != null && dotEffectOdd != null) {
+            var y = bw + step * 0.5f
+            var rowIdx = 0
+            while (y < h - bw) {
+                drawLine(
+                    color = DejaVuColors.LcdSubGrid,
+                    start = Offset(bw + dot * 0.5f, y),
+                    end = Offset(w - bw, y),
+                    strokeWidth = dot,
+                    pathEffect = if ((rowIdx and 1) == 0) dotEffectEven else dotEffectOdd
+                )
+                y += step
+                rowIdx++
+            }
         }
+
+        // Внутренняя тень сверху и слева
+        drawRect(color = topLeftShadow, topLeft = Offset.Zero, size = Size(w, bw))
+        drawRect(color = topLeftShadow, topLeft = Offset.Zero, size = Size(bw, h))
+
+        // Внутренний блик снизу и справа
+        drawRect(color = bottomRightHighlight, topLeft = Offset(0f, h - bw), size = Size(w, bw))
+        drawRect(color = bottomRightHighlight, topLeft = Offset(w - bw, 0f), size = Size(bw, h))
     }
-
-    // Внутренняя тень сверху и слева
-    drawRect(color = topLeftShadow, topLeft = Offset.Zero, size = Size(w, bw))
-    drawRect(color = topLeftShadow, topLeft = Offset.Zero, size = Size(bw, h))
-
-    // Внутренний блик снизу и справа
-    drawRect(color = bottomRightHighlight, topLeft = Offset(0f, h - bw), size = Size(w, bw))
-    drawRect(color = bottomRightHighlight, topLeft = Offset(w - bw, 0f), size = Size(bw, h))
 }
 
 /**

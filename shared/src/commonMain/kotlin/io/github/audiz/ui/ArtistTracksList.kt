@@ -1345,13 +1345,13 @@ private fun AlbumContextHeaderCard(
 
                         if (onDownloadAlbum != null) {
                             val downloadBg = if (allAlbumDownloaded) {
-                                Color(0xFF1D9E75).copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
+                                accentPalette.offlineAccent.copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
                             } else {
                                 accentPalette.tintContainer
                             }
-                            val downloadFg = if (allAlbumDownloaded) Color(0xFF1D9E75) else accentPalette.primary
+                            val downloadFg = if (allAlbumDownloaded) accentPalette.offlineAccent else accentPalette.primary
                             val downloadBorder = if (allAlbumDownloaded) {
-                                Color(0xFF1D9E75).copy(alpha = 0.36f)
+                                accentPalette.offlineAccent.copy(alpha = 0.36f)
                             } else {
                                 accentPalette.tintBorder
                             }
@@ -1442,13 +1442,13 @@ private fun LikesDownloadBannerCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(accentPalette.tintContainer),
+                        .background(accentPalette.favoriteAccent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Favorite,
                         contentDescription = null,
-                        tint = accentPalette.primary,
+                        tint = accentPalette.favoriteAccent,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1475,10 +1475,10 @@ private fun LikesDownloadBannerCard(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
-                            .background(accentPalette.tintContainer)
+                            .background(accentPalette.favoriteAccent.copy(alpha = 0.15f))
                             .border(
                                 0.75.dp,
-                                accentPalette.tintBorder,
+                                accentPalette.favoriteAccent.copy(alpha = 0.38f),
                                 RoundedCornerShape(12.dp)
                             )
                             .clickable(
@@ -1493,14 +1493,14 @@ private fun LikesDownloadBannerCard(
                         Icon(
                             imageVector = Icons.Filled.CloudDownload,
                             contentDescription = null,
-                            tint = accentPalette.primary,
+                            tint = accentPalette.favoriteAccent,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = if (isOtherDownloadActive) "Занят..." else "Скачать всё",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = accentPalette.primary,
+                            color = accentPalette.favoriteAccent,
                             maxLines = 1
                         )
                     }

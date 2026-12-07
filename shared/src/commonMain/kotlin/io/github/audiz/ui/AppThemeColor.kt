@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.luminance
 
 /**
  * 🎨 Предустановленные варианты акцентного цвета приложения.
- * По умолчанию используется [NONE] — нейтральное оптическое стекло без цветового акцента.
+ * По умолчанию используется [MULTICOLOR] — разноцветная палитра с отдельными акцентами для разделов.
  */
 enum class AppAccentColor(
     val key: String,
@@ -26,19 +26,19 @@ enum class AppAccentColor(
     val primaryContainerLight: Color,
     val onPrimaryContainerLight: Color
 ) {
-    NONE(
-        key = "none",
-        title = "Выключен",
-        previewColor = Color(0xFFE2E8F0),
-        secondaryColor = Color(0xFF94A3B8),
-        primaryDark = Color(0xFFF8FAFC),
-        onPrimaryDark = Color(0xFF0F172A),
-        primaryContainerDark = Color(0x2EFFFFFF),
-        onPrimaryContainerDark = Color.White,
-        primaryLight = Color(0xFF0F172A),
-        onPrimaryLight = Color.White,
-        primaryContainerLight = Color(0xFFE2E8F0),
-        onPrimaryContainerLight = Color(0xFF0F172A)
+    MULTICOLOR(
+        key = "multicolor",
+        title = "Разноцветный",
+        previewColor = Color(0xFFFA2D48),
+        secondaryColor = Color(0xFF9D4EDD),
+        primaryDark = Color(0xFFFF375F),
+        onPrimaryDark = Color(0xFFFFFFFF),
+        primaryContainerDark = Color(0xFF6B1020),
+        onPrimaryContainerDark = Color(0xFFFFD9DF),
+        primaryLight = Color(0xFFE11D48),
+        onPrimaryLight = Color(0xFFFFFFFF),
+        primaryContainerLight = Color(0xFFFFE4E6),
+        onPrimaryContainerLight = Color(0xFF3B0011)
     ),
     CRIMSON(
         key = "crimson",
@@ -223,31 +223,35 @@ enum class AppAccentColor(
         onPrimaryContainerLight = Color(0xFF0F172A)
     );
 
-    val isAccentEnabled: Boolean
-        get() = this != NONE
+    val isMulticolor: Boolean
+        get() = this == MULTICOLOR
 
     companion object {
         val selectableSwatches: List<AppAccentColor>
-            get() = entries.filter { it != NONE }
+            get() = entries.filter { it != MULTICOLOR }
 
         fun fromKey(key: String): AppAccentColor {
             val trimmed = key.trim()
             if (trimmed.isEmpty() ||
+                trimmed.equals("multicolor", ignoreCase = true) ||
+                trimmed.equals("multi", ignoreCase = true) ||
+                trimmed.equals("default", ignoreCase = true) ||
                 trimmed.equals("none", ignoreCase = true) ||
                 trimmed.equals("off", ignoreCase = true) ||
                 trimmed.equals("disabled", ignoreCase = true)
             ) {
-                return NONE
+                return MULTICOLOR
             }
             val normalized = if (trimmed.equals("ruby", ignoreCase = true)) "coral" else trimmed
-            return entries.firstOrNull { it.key.equals(normalized, ignoreCase = true) } ?: NONE
+            return entries.firstOrNull { it.key.equals(normalized, ignoreCase = true) } ?: MULTICOLOR
         }
     }
 }
 
 /**
- * Единая палитра акцента для Liquid Glass:
- * при [AppAccentColor.NONE] формирует нейтральные монохромные блики и высококонтрастные контролы.
+ * Единая палитра акцентов для Liquid Glass:
+ * в режиме [AppAccentColor.MULTICOLOR] задаёт отдельные фирменные цвета по смысловым ролям разделов,
+ * а при выборе однотонного свотча синхронизирует все роли в единую гамму.
  */
 @Immutable
 data class LiquidAccentPalette(
@@ -261,33 +265,54 @@ data class LiquidAccentPalette(
     val badgeGradientStart: Color,
     val badgeGradientEnd: Color,
     val ambientPrimary: Color,
-    val ambientSecondary: Color
+    val ambientSecondary: Color,
+    val isMulticolor: Boolean = false,
+    val ambientTertiary: Color = secondary,
+    val favoriteAccent: Color = primary,
+    val offlineAccent: Color = primary,
+    val libraryAccent: Color = primary,
+    val historyAccent: Color = primary,
+    val syncAccent: Color = primary,
+    val popularStart: Color = primary,
+    val popularEnd: Color = secondary,
+    val waveStart: Color = badgeGradientStart,
+    val waveEnd: Color = badgeGradientEnd
 )
 
 fun buildLiquidAccentPalette(
     isDark: Boolean,
     accent: AppAccentColor
 ): LiquidAccentPalette {
-    if (!accent.isAccentEnabled) {
-        val primary = if (isDark) Color.White else Color(0xFF0F172A)
-        val secondary = if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
+    val primary = if (isDark) accent.primaryDark else accent.primaryLight
+    val onSolid = if (primary.luminance() > 0.52f) Color(0xFF0F172A) else Color.White
+
+    if (accent.isMulticolor) {
         return LiquidAccentPalette(
             accent = accent,
-            isAccentEnabled = false,
+            isAccentEnabled = true,
             primary = primary,
-            secondary = secondary,
-            onSolid = if (isDark) Color(0xFF0F172A) else Color.White,
-            tintContainer = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f),
-            tintBorder = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF0F172A).copy(alpha = 0.20f),
-            badgeGradientStart = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF334155).copy(alpha = 0.18f),
-            badgeGradientEnd = if (isDark) Color(0xFF94A3B8).copy(alpha = 0.24f) else Color(0xFF64748B).copy(alpha = 0.22f),
-            ambientPrimary = if (isDark) Color(0xFF64748B) else Color(0xFF94A3B8),
-            ambientSecondary = if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1)
+            secondary = accent.secondaryColor,
+            onSolid = Color.White,
+            tintContainer = primary.copy(alpha = if (isDark) 0.18f else 0.12f),
+            tintBorder = primary.copy(alpha = if (isDark) 0.42f else 0.34f),
+            badgeGradientStart = Color(0xFFFA2D48).copy(alpha = if (isDark) 0.84f else 0.90f),
+            badgeGradientEnd = Color(0xFF9D4EDD).copy(alpha = if (isDark) 0.80f else 0.84f),
+            ambientPrimary = Color(0xFFFA2D48),
+            ambientSecondary = Color(0xFF7C3AED),
+            isMulticolor = true,
+            ambientTertiary = Color(0xFF38BDF8),
+            favoriteAccent = if (isDark) Color(0xFFFF375F) else Color(0xFFE11D48),
+            offlineAccent = if (isDark) Color(0xFF2DD881) else Color(0xFF059669),
+            libraryAccent = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
+            historyAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706),
+            syncAccent = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488),
+            popularStart = Color(0xFFFF6B35),
+            popularEnd = Color(0xFFFA2D48),
+            waveStart = Color(0xFFFA2D48),
+            waveEnd = Color(0xFF7C3AED)
         )
     }
 
-    val primary = if (isDark) accent.primaryDark else accent.primaryLight
-    val onSolid = if (primary.luminance() > 0.52f) Color(0xFF0F172A) else Color.White
     return LiquidAccentPalette(
         accent = accent,
         isAccentEnabled = true,
@@ -299,12 +324,23 @@ fun buildLiquidAccentPalette(
         badgeGradientStart = primary.copy(alpha = if (isDark) 0.78f else 0.85f),
         badgeGradientEnd = accent.secondaryColor.copy(alpha = if (isDark) 0.72f else 0.78f),
         ambientPrimary = accent.previewColor,
-        ambientSecondary = accent.secondaryColor
+        ambientSecondary = accent.secondaryColor,
+        isMulticolor = false,
+        ambientTertiary = accent.secondaryColor,
+        favoriteAccent = primary,
+        offlineAccent = primary,
+        libraryAccent = primary,
+        historyAccent = primary,
+        syncAccent = primary,
+        popularStart = primary,
+        popularEnd = accent.secondaryColor,
+        waveStart = accent.previewColor,
+        waveEnd = accent.secondaryColor
     )
 }
 
 val LocalLiquidAccentPalette = compositionLocalOf {
-    buildLiquidAccentPalette(isDark = true, accent = AppAccentColor.NONE)
+    buildLiquidAccentPalette(isDark = true, accent = AppAccentColor.MULTICOLOR)
 }
 
 /**

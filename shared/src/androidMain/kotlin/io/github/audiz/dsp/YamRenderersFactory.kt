@@ -12,7 +12,10 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import java.nio.ByteBuffer
 
 @OptIn(UnstableApi::class)
-class YamRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+class YamRenderersFactory(
+    context: Context,
+    private val onAudioFormatConfigured: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
+) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
@@ -25,7 +28,7 @@ class YamRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
             .build()
 
         val delegate = DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(YamAudioProcessor()))
+            .setAudioProcessors(arrayOf(YamAudioProcessor(onAudioFormatConfigured = onAudioFormatConfigured)))
             .setAudioTrackBufferSizeProvider(bufferSizeProvider)
             .setEnableFloatOutput(false)
             .build()

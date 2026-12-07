@@ -45,6 +45,7 @@ data class TrackItemState(
     val playbackPositionProvider: (() -> Long)? = null,
     val playbackDurationMs: Long = 0L,
     val isHighlighted: Boolean = false,
+    val isBestResult: Boolean = false,
     val trackNumber: Int? = null,
     val designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS
 )

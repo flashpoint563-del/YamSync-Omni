@@ -99,6 +99,11 @@ class JLayerAudioBackend(
                 if (sessionId != currentSessionId) return@Thread
 
                 audioDevice.open(decoder)
+                val mp3SampleRate = firstHeader.frequency()
+                val mp3Channels = if (firstHeader.mode() == Header.SINGLE_CHANNEL) 1 else 2
+                if (mp3SampleRate > 0) {
+                    callback.onStreamFormat(sessionId, mp3SampleRate, mp3Channels)
+                }
                 isPlayingState = true
                 isPausedState = false
                 startTimeNano = System.nanoTime()
@@ -235,6 +240,13 @@ class JLayerAudioBackend(
                 }
 
                 line.start()
+                val pcmSr = decodedFormat.sampleRate.toInt()
+                val pcmCh = decodedFormat.channels.coerceIn(1, 8)
+                if (pcmSr > 0) {
+                    AudioVisualizer.pcmAnalyzer.setSampleRate(pcmSr.toFloat())
+                    EqualizerEngine.setSampleRate(pcmSr.toFloat())
+                    callback.onStreamFormat(sessionId, pcmSr, pcmCh)
+                }
                 isPlayingState = true
                 isPausedState = false
                 startTimeNano = System.nanoTime()
@@ -255,9 +267,9 @@ class JLayerAudioBackend(
                     if (readBytes > 0) {
                         if (is16BitLe) {
                             if (EqualizerEngine.isEnabled) {
-                                EqualizerEngine.processPcm(buffer, readBytes)
+                                EqualizerEngine.processPcm(buffer, readBytes, pcmCh)
                             }
-                            line.analyzePcmChunk(buffer, readBytes)
+                            line.analyzePcmChunk(buffer, readBytes, pcmCh)
                             PcmGainProcessor.applyGain(buffer, readBytes, currentVolume)
                         }
                         line.write(buffer, 0, readBytes)

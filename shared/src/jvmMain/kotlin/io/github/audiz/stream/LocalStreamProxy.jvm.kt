@@ -37,6 +37,7 @@ actual object LocalStreamProxy {
     @Volatile private var isRecordToDiskFunc: (() -> Boolean)? = null
     @Volatile private var onTrackSavedCallback: ((trackId: String, filePath: String) -> Unit)? = null
     @Volatile private var onStreamMetaCallback: ((trackId: String, codec: String, bitrate: Int?, totalSizeBytes: Long) -> Unit)? = null
+    @Volatile internal var onStreamFormatCallback: ((trackId: String, sampleRateHz: Int, channelCount: Int) -> Unit)? = null
     @Volatile private var prepareTaggedAudioFunc: (suspend (trackId: String, title: String, artist: String, extension: String, rawAudioBytes: ByteArray) -> ByteArray)? = null
 
     private val threadPool = Executors.newCachedThreadPool { runnable ->
@@ -100,6 +101,12 @@ actual object LocalStreamProxy {
                 } else {
                     val decrypted = decryptAesCtrChunk(encrypted, meta.aesKey, startByte)
                     chunkCache[chunkIndex] = decrypted
+                    if (chunkIndex == 0) {
+                        val extHint = meta.codec.substringBefore('-')
+                        io.github.audiz.util.AudioHeaderParser.extractAudioStreamFormat(decrypted, extHint)?.let { fmt ->
+                            onStreamFormatCallback?.invoke(trackId, fmt.sampleRateHz, fmt.channelCount)
+                        }
+                    }
                     deferred.complete(decrypted)
 
                     // Упреждающий фоновый прогрев следующего 1 чанка (строго 1 шаг вперед)

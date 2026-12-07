@@ -21,6 +21,7 @@ object AudioVisualizer {
 
     const val BAND_COUNT = FiveBandVisualizer.BAND_COUNT
     const val SPECTRUM_BAND_COUNT = TwentyFiveBandVisualizer.SPECTRUM_BAND_COUNT
+    const val WAVEFORM_POINTS = PcmSpectrumAnalyzer.SCOPE_POINTS
     const val RESTING_LEVEL = VisualizerConstants.RESTING_LEVEL
     const val DEFAULT_LATENCY_COMPENSATION_MS = 140L
 
@@ -38,10 +39,17 @@ object AudioVisualizer {
     val twentyFiveBand: TwentyFiveBandVisualizer = TwentyFiveBandVisualizer()
     val pcmAnalyzer: PcmSpectrumAnalyzer = PcmSpectrumAnalyzer()
 
+    private val latestWaveform = FloatArray(WAVEFORM_POINTS)
+    @Volatile
+    private var lastWaveformTimeMs: Long = 0L
+
     init {
         // Подключаем честный FFT-анализатор PCM: результат сразу передается в общий пайплайн
         pcmAnalyzer.onSpectrumReady = { spectrum25 ->
             updateSpectrum(spectrum25)
+        }
+        pcmAnalyzer.onWaveformReady = { scope ->
+            updateWaveform(scope)
         }
         pcmAnalyzer.onAudibleEnergyDetected = {
             markAudible()
@@ -234,8 +242,35 @@ object AudioVisualizer {
     /**
      * 📊 Обработать сырой 16-битный PCM-буфер (LE Stereo или Mono) через прецизионный FFT-анализатор
      */
-    fun processPcmChunk(buffer: ByteArray, readBytes: Int) {
-        pcmAnalyzer.processPcmChunk(buffer, readBytes)
+    fun processPcmChunk(buffer: ByteArray, readBytes: Int, channels: Int = 2) {
+        pcmAnalyzer.processPcmChunk(buffer, readBytes, channels)
+    }
+
+    /**
+     * 🌊 Обновить буфер осциллографа (без аллокаций в горячем цикле).
+     */
+    fun updateWaveform(samples: FloatArray) {
+        val count = minOf(samples.size, latestWaveform.size)
+        if (count <= 0) return
+        io.github.audiz.synchronized(latestWaveform) {
+            samples.copyInto(latestWaveform, destinationOffset = 0, startIndex = 0, endIndex = count)
+            lastWaveformTimeMs = currentTime()
+        }
+    }
+
+    /**
+     * 🌊 Скопировать текущий снимок осциллографа в переданный буфер [dst] без аллокаций.
+     */
+    fun readWaveform(dst: FloatArray, isPlaying: Boolean) {
+        if (dst.isEmpty()) return
+        if (!isPlaying || lastWaveformTimeMs == 0L || (currentTime() - lastWaveformTimeMs) > 350L) {
+            dst.fill(0f)
+            return
+        }
+        val count = minOf(dst.size, latestWaveform.size)
+        io.github.audiz.synchronized(latestWaveform) {
+            latestWaveform.copyInto(dst, destinationOffset = 0, startIndex = 0, endIndex = count)
+        }
     }
 
     /**
@@ -263,6 +298,10 @@ object AudioVisualizer {
         pcmAnalyzer.reset()
         fiveBand.reset()
         twentyFiveBand.reset()
+        io.github.audiz.synchronized(latestWaveform) {
+            latestWaveform.fill(0f)
+            lastWaveformTimeMs = 0L
+        }
         resetTrackAudibility()
     }
 

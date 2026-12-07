@@ -1091,6 +1091,8 @@ class SearchViewModel(
     val playerPositionMs: Long get() = playbackManager.positionMs
     val playerBitrate: Int? get() = playbackManager.bitrate
     val playerAudioFormat: String? get() = playbackManager.audioFormat
+    val playerSampleRateHz: Int? get() = playbackManager.sampleRateHz
+    val playerChannelCount: Int? get() = playbackManager.channelCount
     val currentPlayingFilePath: String? get() = playbackManager.currentPlayingFilePath
     val isCurrentTrackHQ: Boolean get() = playbackManager.isCurrentTrackHQ
     val playerCoverUri: String?
@@ -1262,6 +1264,8 @@ class SearchViewModel(
             crossfadeSeconds = playerCrossfadeSeconds,
             bitrate = playerBitrate,
             audioFormat = playerAudioFormat,
+            sampleRateHz = playerSampleRateHz,
+            channelCount = playerChannelCount,
             isHQ = isCurrentTrackHQ,
             isShuffle = isShuffleEnabled,
             repeatMode = playerRepeatMode,

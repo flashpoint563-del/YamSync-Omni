@@ -2,8 +2,10 @@ package io.github.audiz.ui.dejavu
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -31,10 +33,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
@@ -493,7 +497,7 @@ fun DejaVuSearchTrackRow(
 
     WinampPanel(
         modifier = modifier.fillMaxWidth(),
-        elevated = state.isActive,
+        elevated = state.isActive || state.isBestResult,
         bevelWidth = 1.5.dp
     ) {
         Column(
@@ -597,6 +601,21 @@ fun DejaVuSearchTrackRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        if (state.isBestResult) {
+                            Text(
+                                text = "TRK",
+                                modifier = Modifier
+                                    .winampInsetLcd(
+                                        bevelWidth = 1.dp,
+                                        backgroundColor = DejaVuColors.LcdBackground,
+                                        showDotGrid = false
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
+                                color = DejaVuColors.LcdGreenBright,
+                                maxLines = 1
+                            )
+                        }
                         Text(
                             text = subtitle,
                             style = DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp),
@@ -713,7 +732,8 @@ fun DejaVuEntityRow(
     coverUri: String?,
     artistId: String?,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isBestResult: Boolean = false
 ) {
     val coverBitmap = if (!coverUri.isNullOrBlank()) rememberCoverBitmap(coverUri, 200) else null
     val icon = when (entityType) {
@@ -722,51 +742,65 @@ fun DejaVuEntityRow(
         "album" -> Icons.Filled.Album
         else -> Icons.Filled.MusicNote
     }
-    val isArtistAi = if (entityType == "artist") rememberArtistAiStatus(artistId) else false
-    val metaText = buildList {
-        if (typeLabel.isNotBlank()) add(typeLabel)
-        meta.forEach { part ->
-            if (part.isNotBlank()) add(part)
+    val entityColor = when (entityType) {
+        "artist" -> DejaVuColors.LcdAmber
+        "album" -> DejaVuColors.LcdCyan
+        "playlist" -> DejaVuColors.LcdGreenBright
+        else -> DejaVuColors.LcdAmber
+    }
+    val lcdBadgeLabel = when (entityType) {
+        "artist" -> "ART"
+        "album" -> when {
+            typeLabel.equals("Сингл", ignoreCase = true) -> "SGL"
+            typeLabel.equals("Сборник", ignoreCase = true) -> "CMP"
+            else -> "ALB"
         }
-    }.joinToString(" • ")
+        "playlist" -> "PL"
+        else -> "ITEM"
+    }
+    val isArtistAi = if (entityType == "artist") rememberArtistAiStatus(artistId) else false
+    val metaText = meta.filter { it.isNotBlank() }.joinToString(" • ")
 
-    WinampPanel(modifier = modifier.fillMaxWidth(), bevelWidth = 1.5.dp) {
+    WinampPanel(
+        modifier = modifier.fillMaxWidth(),
+        elevated = isBestResult,
+        bevelWidth = 1.5.dp
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (isBestResult) {
+                        Modifier.border(1.dp, entityColor.copy(alpha = 0.45f))
+                    } else {
+                        Modifier
+                    }
+                )
                 .clickable(role = Role.Button, onClick = onClick)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .padding(8.dp),
+                .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Левый вертикальный LCD-индикатор типа сущности
             Box(
                 modifier = Modifier
-                    .size(52.dp)
-                    .winampInsetLcd(bevelWidth = 1.dp, showDotGrid = false)
-                    .padding(1.5.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = DejaVuColors.LcdAmber,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
+                    .width(3.dp)
+                    .height(34.dp)
+                    .background(entityColor.copy(alpha = if (isBestResult) 0.95f else 0.72f))
+            )
+
+            DejaVuEntityCoverSilhouette(
+                entityType = entityType,
+                title = title,
+                coverBitmap = coverBitmap,
+                icon = icon,
+                entityColor = entityColor
+            )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -787,23 +821,205 @@ fun DejaVuEntityRow(
                         AiContentBadge(description = "ИИ-исполнитель (Slopless)", compact = true)
                     }
                 }
-                if (metaText.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = metaText,
-                        style = DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp),
-                        color = DejaVuColors.LcdGreenMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = lcdBadgeLabel,
+                        modifier = Modifier
+                            .winampInsetLcd(
+                                bevelWidth = 1.dp,
+                                backgroundColor = DejaVuColors.LcdBackground,
+                                showDotGrid = false
+                            )
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                        style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
+                        color = entityColor,
+                        maxLines = 1
                     )
+                    if (metaText.isNotEmpty()) {
+                        Text(
+                            text = metaText,
+                            style = DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp),
+                            color = DejaVuColors.LcdGreenMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
                 }
             }
 
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = DejaVuColors.LcdAmber,
+                tint = entityColor,
                 modifier = Modifier.size(20.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun DejaVuEntityCoverSilhouette(
+    entityType: String,
+    title: String,
+    coverBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    entityColor: Color
+) {
+    when (entityType) {
+        "artist" -> {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(DejaVuColors.LcdBackground, CircleShape)
+                    .border(1.5.dp, entityColor.copy(alpha = 0.78f), CircleShape)
+                    .padding(2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = entityColor,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+
+        "album" -> {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .drawBehind {
+                        val discRadius = 18.dp.toPx()
+                        val discCenter = Offset(size.width - discRadius - 1.dp.toPx(), size.height / 2f)
+                        drawCircle(
+                            color = Color(0xFF0A0D12),
+                            radius = discRadius,
+                            center = discCenter
+                        )
+                        drawCircle(
+                            color = entityColor.copy(alpha = 0.65f),
+                            radius = discRadius,
+                            center = discCenter,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                        drawCircle(
+                            color = entityColor.copy(alpha = 0.85f),
+                            radius = discRadius * 0.28f,
+                            center = discCenter
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(45.dp)
+                        .winampInsetLcd(bevelWidth = 1.dp, showDotGrid = false)
+                        .padding(1.5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = entityColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        "playlist" -> {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .drawBehind {
+                        val cardSize = 44.dp.toPx()
+                        val bottomY = size.height - cardSize
+                        drawRect(
+                            color = DejaVuColors.LcdGreenDim,
+                            topLeft = Offset(7.dp.toPx(), (bottomY - 7.dp.toPx()).coerceAtLeast(0f)),
+                            size = Size(cardSize, cardSize)
+                        )
+                        drawRect(
+                            color = DejaVuColors.LcdGreenMuted.copy(alpha = 0.45f),
+                            topLeft = Offset(3.5.dp.toPx(), (bottomY - 3.5.dp.toPx()).coerceAtLeast(0f)),
+                            size = Size(cardSize, cardSize)
+                        )
+                    },
+                contentAlignment = Alignment.BottomStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(45.dp)
+                        .winampInsetLcd(bevelWidth = 1.dp, showDotGrid = false)
+                        .padding(1.5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = entityColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        else -> {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .winampInsetLcd(bevelWidth = 1.dp, showDotGrid = false)
+                    .padding(1.5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = entityColor,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -816,12 +1032,24 @@ fun DejaVuWaveResultRow(
     title: String,
     subtitle: String?,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isBestResult: Boolean = false
 ) {
-    WinampPanel(modifier = modifier.fillMaxWidth(), bevelWidth = 1.5.dp) {
+    WinampPanel(
+        modifier = modifier.fillMaxWidth(),
+        elevated = isBestResult,
+        bevelWidth = 1.5.dp
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (isBestResult) {
+                        Modifier.border(1.dp, DejaVuColors.LcdGreenBright.copy(alpha = 0.45f))
+                    } else {
+                        Modifier
+                    }
+                )
                 .clickable(role = Role.Button, onClick = onClick)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .padding(8.dp),
@@ -844,7 +1072,7 @@ fun DejaVuWaveResultRow(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = title,
@@ -853,13 +1081,32 @@ fun DejaVuWaveResultRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = listOfNotNull("Моя волна", subtitle?.takeIf { it.isNotBlank() }).joinToString(" • "),
-                    style = DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp),
-                    color = DejaVuColors.LcdGreenMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "WAVE",
+                        modifier = Modifier
+                            .winampInsetLcd(
+                                bevelWidth = 1.dp,
+                                backgroundColor = DejaVuColors.LcdBackground,
+                                showDotGrid = false
+                            )
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                        style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
+                        color = DejaVuColors.LcdGreenBright,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = listOfNotNull("Моя волна", subtitle?.takeIf { it.isNotBlank() }).joinToString(" • "),
+                        style = DejaVuTypography.LcdBadge.copy(fontWeight = FontWeight.Normal, fontSize = 11.sp),
+                        color = DejaVuColors.LcdGreenMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
             }
 
             WinampSilverButton(

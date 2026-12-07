@@ -84,6 +84,7 @@ class PlaybackQueueManager {
     fun toggleShuffle(): Boolean {
         isShuffleEnabled = !isShuffleEnabled
         resetShuffleCycle()
+        clearForwardHistory()
         return isShuffleEnabled
     }
 
@@ -91,6 +92,7 @@ class PlaybackQueueManager {
         if (isShuffleEnabled != enabled) {
             isShuffleEnabled = enabled
             resetShuffleCycle()
+            clearForwardHistory()
         }
     }
 
@@ -205,6 +207,42 @@ class PlaybackQueueManager {
             }
             null
         }
+    }
+
+    /**
+     * Неразрушающий просмотр кандидата на предыдущий трек (например, для предзагрузки обложки).
+     * В режиме Shuffle смотрит историю прослушивания; в последовательном режиме — предыдущий трек в списке.
+     */
+    fun peekPrevCandidate(
+        activeId: String?,
+        loadedTracks: List<FullTrackInfo>,
+        searchTracks: List<FullTrackInfo>,
+        isTrackDisliked: (String) -> Boolean = { false },
+        isTrackDislikedInfo: ((FullTrackInfo) -> Boolean)? = null
+    ): FullTrackInfo? {
+        val dislikedCheck: (FullTrackInfo) -> Boolean = isTrackDislikedInfo ?: { isTrackDisliked(it.id) }
+        if (isShuffleEnabled) {
+            val prevFromHistory = synchronized(playbackHistory) {
+                for (i in playbackHistory.indices.reversed()) {
+                    val prevId = playbackHistory[i]
+                    if (!isSameTrackId(prevId, activeId)) {
+                        val foundLoaded = loadedTracks.firstOrNull { isSameTrack(it, prevId) && !dislikedCheck(it) }
+                        if (foundLoaded != null) return@synchronized foundLoaded
+                        val foundSearch = searchTracks.firstOrNull { isSameTrack(it, prevId) && !dislikedCheck(it) }
+                        if (foundSearch != null) return@synchronized foundSearch
+                    }
+                }
+                null
+            }
+            if (prevFromHistory != null) return prevFromHistory
+        }
+        if (loadedTracks.isNotEmpty()) {
+            getPrevFromList(activeId, loadedTracks, isTrackDislikedInfo = dislikedCheck)?.let { return it }
+        }
+        if (searchTracks.isNotEmpty()) {
+            getPrevFromList(activeId, searchTracks, isTrackDislikedInfo = dislikedCheck)?.let { return it }
+        }
+        return null
     }
 
     /**

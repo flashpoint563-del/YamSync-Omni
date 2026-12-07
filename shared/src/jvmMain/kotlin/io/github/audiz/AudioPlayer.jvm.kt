@@ -67,6 +67,12 @@ actual class AudioPlayer actual constructor() {
                 } catch (_: Exception) {}
             }
         }
+
+        override fun onStreamFormat(sessionId: Long, sampleRateHz: Int, channelCount: Int) {
+            if (sessionId == currentSessionId) {
+                onStreamFormatListener?.invoke(sampleRateHz, channelCount)
+            }
+        }
     }
 
     private val javaFxBackend: JavaFxAudioBackend = JavaFxAudioBackend(callback)
@@ -95,6 +101,15 @@ actual class AudioPlayer actual constructor() {
     @Volatile private var onNearEndListener: (() -> Unit)? = null
     @Volatile private var onErrorListener: ((String) -> Unit)? = null
     @Volatile private var onPlaybackStartedListener: (() -> Unit)? = null
+    @Volatile private var onStreamFormatListener: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
+
+    init {
+        io.github.audiz.stream.LocalStreamProxy.onStreamFormatCallback = { _, sampleRateHz, channelCount ->
+            if (currentStreamUrl != null) {
+                onStreamFormatListener?.invoke(sampleRateHz, channelCount)
+            }
+        }
+    }
 
     private fun createSecureTempFile(prefix: String, suffix: String): File {
         return try {
@@ -141,6 +156,9 @@ actual class AudioPlayer actual constructor() {
             tmp.deleteOnExit()
             tmp.writeBytes(bytes)
             registerTempFile(tmp)
+            AudioHeaderParser.extractAudioStreamFormat(bytes, ext)?.let { fmt ->
+                onStreamFormatListener?.invoke(fmt.sampleRateHz, fmt.channelCount)
+            }
             playFileInternal(tmp, crossfadeMs)
         } catch (e: Exception) {
             println("AudioPlayer: Ошибка сохранения потока во временный файл: ${e.message}")
@@ -209,6 +227,9 @@ actual class AudioPlayer actual constructor() {
         currentStreamUrl = null
         currentPositionMs = 0L
         durationMs = AudioHeaderParser.extractAudioDuration(file)
+        AudioHeaderParser.extractAudioStreamFormat(file)?.let { fmt ->
+            onStreamFormatListener?.invoke(fmt.sampleRateHz, fmt.channelCount)
+        }
 
         val playFile = FfmpegUtils.preparePlayableFile(file, ::createSecureTempFile)
         if (playFile != file) {
@@ -434,6 +455,10 @@ actual class AudioPlayer actual constructor() {
 
     actual fun setOnPlaybackStartedListener(listener: (() -> Unit)?) {
         onPlaybackStartedListener = listener
+    }
+
+    actual fun setOnStreamFormatListener(listener: ((sampleRateHz: Int, channelCount: Int) -> Unit)?) {
+        onStreamFormatListener = listener
     }
 
     actual fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long) {

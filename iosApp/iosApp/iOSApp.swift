@@ -303,6 +303,7 @@ final class TapDSPContext {
     // Общий предусилитель: опускает сигнал на самый большой подъём полос, чтобы эквалайзер не перегружал
     var preamp: Float = 1.0
 
+    var channelCount: Int32 = 2
     // Моно-сэмплы текущего блока для спектроанализатора; размер задаётся в tapPrepareCallback
     var monoBuffer: [Float] = []
     // Последовательная очередь анализа спектра: FFT не выполняется в потоке обработки аудио
@@ -431,6 +432,10 @@ private func tapPrepareCallback(
     let sr = Float(processingFormat.pointee.mSampleRate)
     if sr > 8000 {
         context.setSampleRate(sr)
+    }
+    let ch = Int32(processingFormat.pointee.mChannelsPerFrame)
+    if ch >= 1 {
+        context.channelCount = ch
     }
     context.monoBuffer = [Float](repeating: 0, count: max(Int(maxFrames), 1))
 }
@@ -608,6 +613,7 @@ private func tapProcessCallback(
     // Спектр (а из него и 5 полос для иконок) считается в общем Kotlin-анализаторе
     let samples = Array(context.monoBuffer[0..<frameCount])
     let sampleRate = context.sampleRate
+    let channelCount = context.channelCount
     context.analysisQueue.async {
         if context.analysisSamples?.size != Int32(frameCount) {
             context.analysisSamples = KotlinFloatArray(size: Int32(frameCount))
@@ -616,7 +622,7 @@ private func tapProcessCallback(
         for (index, value) in samples.enumerated() {
             kotlinSamples.set(index: Int32(index), value: value)
         }
-        IosSpectrumFeed.shared.submit(samples: kotlinSamples, count: Int32(frameCount), sampleRate: sampleRate)
+        IosSpectrumFeed.shared.submit(samples: kotlinSamples, count: Int32(frameCount), sampleRate: sampleRate, channelCount: channelCount)
     }
 }
 

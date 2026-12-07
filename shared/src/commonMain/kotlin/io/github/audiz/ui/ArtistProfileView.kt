@@ -392,32 +392,16 @@ fun ArtistProfileView(
                                             .size(44.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
-                                                if (accentPalette.isAccentEnabled) {
-                                                    Brush.linearGradient(
-                                                        listOf(accentPalette.primary, accentPalette.secondary)
-                                                    )
-                                                } else {
-                                                    Brush.linearGradient(
-                                                        listOf(
-                                                            accentPalette.badgeGradientStart,
-                                                            accentPalette.badgeGradientEnd
-                                                        )
-                                                    )
-                                                }
-                                            )
-                                            .then(
-                                                if (!accentPalette.isAccentEnabled) {
-                                                    Modifier.border(0.75.dp, cardBorderColor, RoundedCornerShape(12.dp))
-                                                } else {
-                                                    Modifier
-                                                }
+                                                Brush.linearGradient(
+                                                    listOf(accentPalette.popularStart, accentPalette.popularEnd)
+                                                )
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.LocalFireDepartment,
                                             contentDescription = null,
-                                            tint = if (accentPalette.isAccentEnabled) accentPalette.onSolid else primaryTextColor,
+                                            tint = Color.White,
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }

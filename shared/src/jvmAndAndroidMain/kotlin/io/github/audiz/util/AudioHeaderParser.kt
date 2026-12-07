@@ -18,6 +18,11 @@ object AudioHeaderParser {
         val durationMs: Long = 0L
     )
 
+    data class AudioStreamFormat(
+        val sampleRateHz: Int,
+        val channelCount: Int
+    )
+
     /**
      * Извлечь метаданные трека (название, артист, длительность) из локального файла
      */
@@ -66,6 +71,356 @@ object AudioHeaderParser {
             isWavFile(file) -> getExactWavDurationMs(file)
             isOggFile(file) -> getExactOggDurationMs(file)
             else -> 0L
+        }
+    }
+
+    /**
+     * Быстрое извлечение частоты дискретизации (Гц) и количества каналов из заголовка локального файла.
+     */
+    fun extractAudioStreamFormat(file: File): AudioStreamFormat? {
+        if (!file.exists() || file.length() < 16L) return null
+        val ext = file.extension.lowercase()
+        return when {
+            ext == "flac" || isFlacFile(file) -> extractFlacStreamFormat(file)
+            ext in listOf("m4a", "aac", "mp4") || isMp4Container(file) ->
+                extractMp4StreamFormat(file) ?: extractAdtsStreamFormat(file)
+            ext == "wav" || isWavFile(file) -> extractWavStreamFormat(file)
+            ext == "ogg" || ext == "opus" || isOggFile(file) -> extractOggStreamFormat(file)
+            ext == "mp3" || isMp3File(file) -> extractMp3StreamFormat(file)
+            else -> null
+        }
+    }
+
+    /**
+     * Быстрое извлечение частоты дискретизации (Гц) и количества каналов из первых байтов аудиопотока.
+     */
+    fun extractAudioStreamFormat(bytes: ByteArray, extHint: String? = null): AudioStreamFormat? {
+        if (bytes.size < 16) return null
+        val hint = extHint?.lowercase()?.removePrefix(".") ?: ""
+        return when {
+            isFlacBytes(bytes) -> parseFlacStreamInfo(bytes)
+            isMp4Bytes(bytes) -> parseMp4StreamFormatFromBytes(bytes)
+            isWavBytes(bytes) -> parseWavStreamFormatFromBytes(bytes)
+            isOggBytes(bytes) -> parseOggStreamFormatFromBytes(bytes)
+            hint == "aac" || hint == "m4a" ->
+                parseAdtsStreamFormatFromBytes(bytes) ?: parseMp3StreamFormatFromBytes(bytes)
+            else -> parseMp3StreamFormatFromBytes(bytes) ?: parseAdtsStreamFormatFromBytes(bytes)
+        }
+    }
+
+    private fun isFlacBytes(b: ByteArray): Boolean =
+        b.size >= 4 && b[0] == 'f'.code.toByte() && b[1] == 'L'.code.toByte() &&
+            b[2] == 'a'.code.toByte() && b[3] == 'C'.code.toByte()
+
+    private fun isMp4Bytes(b: ByteArray): Boolean =
+        b.size >= 8 && b[4] == 'f'.code.toByte() && b[5] == 't'.code.toByte() &&
+            b[6] == 'y'.code.toByte() && b[7] == 'p'.code.toByte()
+
+    private fun isWavBytes(b: ByteArray): Boolean =
+        b.size >= 12 && b[0] == 'R'.code.toByte() && b[1] == 'I'.code.toByte() &&
+            b[2] == 'F'.code.toByte() && b[3] == 'F'.code.toByte() &&
+            b[8] == 'W'.code.toByte() && b[9] == 'A'.code.toByte() &&
+            b[10] == 'V'.code.toByte() && b[11] == 'E'.code.toByte()
+
+    private fun isOggBytes(b: ByteArray): Boolean =
+        b.size >= 4 && b[0] == 'O'.code.toByte() && b[1] == 'g'.code.toByte() &&
+            b[2] == 'g'.code.toByte() && b[3] == 'S'.code.toByte()
+
+    private fun parseFlacStreamInfo(buf: ByteArray): AudioStreamFormat? {
+        if (buf.size < 26) return null
+        if (buf[0] != 'f'.code.toByte() || buf[1] != 'L'.code.toByte() ||
+            buf[2] != 'a'.code.toByte() || buf[3] != 'C'.code.toByte()
+        ) return null
+        val blockType = buf[4].toInt() and 0x7F
+        if (blockType != 0) return null
+        val b18 = buf[18].toInt() and 0xFF
+        val b19 = buf[19].toInt() and 0xFF
+        val b20 = buf[20].toInt() and 0xFF
+        val sampleRate = (b18 shl 12) or (b19 shl 4) or (b20 ushr 4)
+        val channels = ((b20 ushr 1) and 0x07) + 1
+        return if (sampleRate > 0) AudioStreamFormat(sampleRate, channels) else null
+    }
+
+    private fun extractFlacStreamFormat(file: File): AudioStreamFormat? = try {
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(32)
+            val read = input.read(buf)
+            if (read >= 26) parseFlacStreamInfo(buf) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun parseWavStreamFormatFromBytes(buf: ByteArray): AudioStreamFormat? {
+        if (!isWavBytes(buf)) return null
+        var pos = 12
+        while (pos + 8 <= buf.size) {
+            val id = String(buf, pos, 4, Charsets.US_ASCII)
+            val size = (buf[pos + 4].toInt() and 0xFF) or
+                ((buf[pos + 5].toInt() and 0xFF) shl 8) or
+                ((buf[pos + 6].toInt() and 0xFF) shl 16) or
+                ((buf[pos + 7].toInt() and 0xFF) shl 24)
+            pos += 8
+            if (id == "fmt " && pos + 8 <= buf.size) {
+                val channels = (buf[pos + 2].toInt() and 0xFF) or ((buf[pos + 3].toInt() and 0xFF) shl 8)
+                val sampleRate = (buf[pos + 4].toInt() and 0xFF) or
+                    ((buf[pos + 5].toInt() and 0xFF) shl 8) or
+                    ((buf[pos + 6].toInt() and 0xFF) shl 16) or
+                    ((buf[pos + 7].toInt() and 0xFF) shl 24)
+                return if (sampleRate > 0 && channels in 1..8) AudioStreamFormat(sampleRate, channels) else null
+            }
+            if (size < 0) break
+            pos += size + (size and 1)
+        }
+        return null
+    }
+
+    private fun extractWavStreamFormat(file: File): AudioStreamFormat? = try {
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(minOf(file.length(), 4096L).toInt())
+            val read = input.read(buf)
+            if (read >= 28) parseWavStreamFormatFromBytes(buf.copyOf(read)) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun parseOggStreamFormatFromBytes(buf: ByteArray): AudioStreamFormat? {
+        if (!isOggBytes(buf) || buf.size < 28) return null
+        val segCount = buf[26].toInt() and 0xFF
+        val payloadStart = 27 + segCount
+        if (payloadStart + 16 > buf.size) return null
+        if (buf[payloadStart] == 'O'.code.toByte() && buf[payloadStart + 1] == 'p'.code.toByte() &&
+            buf[payloadStart + 2] == 'u'.code.toByte() && buf[payloadStart + 3] == 's'.code.toByte() &&
+            buf[payloadStart + 4] == 'H'.code.toByte() && buf[payloadStart + 5] == 'e'.code.toByte() &&
+            buf[payloadStart + 6] == 'a'.code.toByte() && buf[payloadStart + 7] == 'd'.code.toByte()
+        ) {
+            val ch = buf[payloadStart + 9].toInt() and 0xFF
+            return if (ch in 1..8) AudioStreamFormat(48000, ch) else null
+        }
+        if (buf[payloadStart] == 1.toByte() &&
+            buf[payloadStart + 1] == 'v'.code.toByte() && buf[payloadStart + 2] == 'o'.code.toByte() &&
+            buf[payloadStart + 3] == 'r'.code.toByte() && buf[payloadStart + 4] == 'b'.code.toByte() &&
+            buf[payloadStart + 5] == 'i'.code.toByte() && buf[payloadStart + 6] == 's'.code.toByte()
+        ) {
+            val ch = buf[payloadStart + 11].toInt() and 0xFF
+            val sr = (buf[payloadStart + 12].toInt() and 0xFF) or
+                ((buf[payloadStart + 13].toInt() and 0xFF) shl 8) or
+                ((buf[payloadStart + 14].toInt() and 0xFF) shl 16) or
+                ((buf[payloadStart + 15].toInt() and 0xFF) shl 24)
+            return if (sr > 0 && ch in 1..8) AudioStreamFormat(sr, ch) else null
+        }
+        return null
+    }
+
+    private fun extractOggStreamFormat(file: File): AudioStreamFormat? = try {
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(256)
+            val read = input.read(buf)
+            if (read >= 44) parseOggStreamFormatFromBytes(buf.copyOf(read)) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun parseMp3StreamFormatFromBytes(buf: ByteArray): AudioStreamFormat? {
+        var offset = 0
+        if (buf.size >= 10 && buf[0] == 'I'.code.toByte() && buf[1] == 'D'.code.toByte() && buf[2] == '3'.code.toByte()) {
+            val flags = buf[5].toInt()
+            val tagSize = ((buf[6].toInt() and 0x7F) shl 21) or
+                ((buf[7].toInt() and 0x7F) shl 14) or
+                ((buf[8].toInt() and 0x7F) shl 7) or
+                (buf[9].toInt() and 0x7F)
+            offset = 10 + tagSize + (if ((flags and 0x10) != 0) 10 else 0)
+        }
+        if (offset >= buf.size - 4) return null
+        val limit = minOf(buf.size - 4, offset + 65536)
+        for (i in offset until limit) {
+            if (buf[i] == 0xFF.toByte() && (buf[i + 1].toInt() and 0xE0) == 0xE0) {
+                val b1 = buf[i + 1].toInt() and 0xFF
+                val b2 = buf[i + 2].toInt() and 0xFF
+                val b3 = buf[i + 3].toInt() and 0xFF
+                val ver = (b1 ushr 3) and 3
+                val layer = (b1 ushr 1) and 3
+                val brIdx = (b2 ushr 4) and 15
+                val srIdx = (b2 ushr 2) and 3
+                if (ver != 1 && layer != 0 && brIdx != 0 && brIdx != 15 && srIdx != 3) {
+                    val sampleRate = when (ver) {
+                        3 -> when (srIdx) { 0 -> 44100; 1 -> 48000; else -> 32000 }
+                        2 -> when (srIdx) { 0 -> 22050; 1 -> 24000; else -> 16000 }
+                        else -> when (srIdx) { 0 -> 11025; 1 -> 12000; else -> 8000 }
+                    }
+                    val channelMode = (b3 ushr 6) and 3
+                    val ch = if (channelMode == 3) 1 else 2
+                    return AudioStreamFormat(sampleRate, ch)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractMp3StreamFormat(file: File): AudioStreamFormat? = try {
+        RandomAccessFile(file, "r").use { raf ->
+            val fileLen = raf.length()
+            var audioStart = 0L
+            val id3Header = ByteArray(10)
+            if (raf.read(id3Header) == 10 && id3Header[0] == 'I'.code.toByte() &&
+                id3Header[1] == 'D'.code.toByte() && id3Header[2] == '3'.code.toByte()
+            ) {
+                val flags = id3Header[5].toInt()
+                val tagSize = ((id3Header[6].toInt() and 0x7F) shl 21) or
+                    ((id3Header[7].toInt() and 0x7F) shl 14) or
+                    ((id3Header[8].toInt() and 0x7F) shl 7) or
+                    (id3Header[9].toInt() and 0x7F)
+                audioStart = 10L + tagSize + (if ((flags and 0x10) != 0) 10L else 0L)
+            }
+            if (audioStart >= fileLen - 4) return null
+            raf.seek(audioStart)
+            val scanSize = minOf(65536L, fileLen - audioStart).toInt()
+            val scanBuf = ByteArray(scanSize)
+            raf.readFully(scanBuf)
+            parseMp3StreamFormatFromBytes(scanBuf)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun parseAdtsStreamFormatFromBytes(buf: ByteArray): AudioStreamFormat? {
+        val srTable = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+        val limit = minOf(buf.size - 7, 4096)
+        for (i in 0 until limit) {
+            if (buf[i] == 0xFF.toByte() && (buf[i + 1].toInt() and 0xF6) == 0xF0) {
+                val b2 = buf[i + 2].toInt() and 0xFF
+                val b3 = buf[i + 3].toInt() and 0xFF
+                val srIdx = (b2 ushr 2) and 0x0F
+                val ch = ((b2 and 0x01) shl 2) or ((b3 ushr 6) and 0x03)
+                val sr = if (srIdx < srTable.size) srTable[srIdx] else 0
+                if (sr > 0 && ch in 1..8) return AudioStreamFormat(sr, ch)
+            }
+        }
+        return null
+    }
+
+    private fun extractAdtsStreamFormat(file: File): AudioStreamFormat? = try {
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(4096)
+            val read = input.read(buf)
+            if (read >= 7) parseAdtsStreamFormatFromBytes(buf.copyOf(read)) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun readBeU16(buf: ByteArray, offset: Int): Int =
+        ((buf[offset].toInt() and 0xFF) shl 8) or (buf[offset + 1].toInt() and 0xFF)
+
+    private fun readBeU32(buf: ByteArray, offset: Int): Long =
+        ((buf[offset].toLong() and 0xFF) shl 24) or
+            ((buf[offset + 1].toLong() and 0xFF) shl 16) or
+            ((buf[offset + 2].toLong() and 0xFF) shl 8) or
+            (buf[offset + 3].toLong() and 0xFF)
+
+    private fun parseMp4AudioSampleEntry(buf: ByteArray, start: Int, end: Int, mdhdTimescale: Int): AudioStreamFormat? {
+        var pos = start
+        while (pos + 8 <= end) {
+            val boxSize = readBeU32(buf, pos).toInt()
+            if (boxSize < 8 || pos + boxSize > end) break
+            val type = String(buf, pos + 4, 4, Charsets.US_ASCII)
+            if (type == "dfLa" && pos + 38 <= pos + boxSize) {
+                // dfLa: fullbox(12) + blockHeader(4) + STREAMINFO(34), sampleRate at +26..+28
+                val siOff = pos + 16
+                if (siOff + 14 <= pos + boxSize) {
+                    val b10 = buf[siOff + 10].toInt() and 0xFF
+                    val b11 = buf[siOff + 11].toInt() and 0xFF
+                    val b12 = buf[siOff + 12].toInt() and 0xFF
+                    val sr = (b10 shl 12) or (b11 shl 4) or (b12 ushr 4)
+                    val ch = ((b12 ushr 1) and 0x07) + 1
+                    if (sr > 0) return AudioStreamFormat(sr, ch)
+                }
+            }
+            if (type in listOf("mp4a", "alac", "fLaC", "Opus", "ac-3", "ec-3") && pos + 34 <= pos + boxSize) {
+                if (type == "fLaC" && pos + 36 < pos + boxSize) {
+                    parseMp4AudioSampleEntry(buf, pos + 36, pos + boxSize, mdhdTimescale)?.let { return it }
+                }
+                val ch = readBeU16(buf, pos + 24)
+                val sr16 = readBeU16(buf, pos + 32)
+                val bestChannels = if (ch in 1..8) ch else 2
+                val bestSr = when {
+                    mdhdTimescale >= 44100 && (sr16 == (mdhdTimescale and 0xFFFF) || sr16 == 0) -> mdhdTimescale
+                    sr16 >= 8000 -> sr16
+                    mdhdTimescale >= 8000 -> mdhdTimescale
+                    else -> 0
+                }
+                if (bestSr > 0) return AudioStreamFormat(bestSr, bestChannels)
+            }
+            if (type in listOf("moov", "trak", "mdia", "minf", "stbl")) {
+                var childTimescale = mdhdTimescale
+                if (type == "mdia") {
+                    var cPos = pos + 8
+                    val cEnd = pos + boxSize
+                    while (cPos + 8 <= cEnd) {
+                        val cSize = readBeU32(buf, cPos).toInt()
+                        if (cSize < 8 || cPos + cSize > cEnd) break
+                        val cType = String(buf, cPos + 4, 4, Charsets.US_ASCII)
+                        if (cType == "mdhd" && cPos + 24 <= cPos + cSize) {
+                            val ver = buf[cPos + 8].toInt() and 0xFF
+                            val tsOff = if (ver == 1) cPos + 28 else cPos + 20
+                            if (tsOff + 4 <= cPos + cSize) {
+                                val ts = readBeU32(buf, tsOff).toInt()
+                                if (ts >= 8000) childTimescale = ts
+                            }
+                        }
+                        cPos += cSize
+                    }
+                }
+                parseMp4AudioSampleEntry(buf, pos + 8, pos + boxSize, childTimescale)?.let { return it }
+            } else if (type == "stsd" && pos + 16 < pos + boxSize) {
+                parseMp4AudioSampleEntry(buf, pos + 16, pos + boxSize, mdhdTimescale)?.let { return it }
+            }
+            pos += boxSize
+        }
+        return null
+    }
+
+    private fun parseMp4StreamFormatFromBytes(buf: ByteArray): AudioStreamFormat? =
+        parseMp4AudioSampleEntry(buf, 0, buf.size, 0)
+
+    private fun extractMp4StreamFormat(file: File): AudioStreamFormat? {
+        if (!file.exists() || file.length() < 16L) return null
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                var pos = 0L
+                val fileLen = raf.length()
+                while (pos + 8 <= fileLen) {
+                    raf.seek(pos)
+                    val sizeRaw = raf.readInt().toLong() and 0xFFFFFFFFL
+                    val typeBytes = ByteArray(4)
+                    raf.readFully(typeBytes)
+                    val typeStr = String(typeBytes, Charsets.US_ASCII)
+                    val (boxSize, headerSize) = when (sizeRaw) {
+                        1L -> {
+                            if (pos + 16 > fileLen) break
+                            raf.readLong() to 16L
+                        }
+                        0L -> (fileLen - pos) to 8L
+                        else -> sizeRaw to 8L
+                    }
+                    if (boxSize < headerSize) break
+                    if (typeStr == "moov") {
+                        val payloadLen = (boxSize - headerSize).coerceAtMost(512 * 1024L).toInt()
+                        if (payloadLen > 8) {
+                            val moovBuf = ByteArray(payloadLen)
+                            raf.readFully(moovBuf)
+                            return parseMp4AudioSampleEntry(moovBuf, 0, payloadLen, 0)
+                        }
+                        break
+                    }
+                    pos += boxSize
+                }
+                null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

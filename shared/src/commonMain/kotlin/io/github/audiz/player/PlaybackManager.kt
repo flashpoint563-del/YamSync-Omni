@@ -138,6 +138,16 @@ class PlaybackManager(
 
     private fun historyBeforeUpNext(): List<FullTrackInfo> {
         if (upNextQueue.state.started || upNextQueue.state.pending.isEmpty()) return emptyList()
+        if (!isShuffleEnabled && waveBridge?.isWaveMode != true) {
+            val loaded = queueSource.getLoadedTracks()
+            val activeId = trackId
+            if (loaded.isNotEmpty() && activeId != null) {
+                val idx = loaded.indexOfFirst { PlaybackQueueManager.isSameTrack(it, activeId) }
+                if (idx >= 0) {
+                    return loaded.subList(0, idx).filterNot(::isDislikedTrack)
+                }
+            }
+        }
         val index = buildMap<String, FullTrackInfo> {
             val tracks = queueSource.getLoadedTracks() + queueSource.getSearchTracks() + waveBridge?.waveTracks.orEmpty()
             for (track in tracks) {
@@ -329,6 +339,10 @@ class PlaybackManager(
         private set
     var audioFormat by mutableStateOf<String?>(null)
         private set
+    var sampleRateHz by mutableStateOf<Int?>(null)
+        private set
+    var channelCount by mutableStateOf<Int?>(null)
+        private set
     var coverUri by mutableStateOf<String?>(null)
         private set
     var volume by mutableStateOf(loadAppConfig(AppConfigKeys.PLAYER_VOLUME)?.toFloatOrNull() ?: 1f)
@@ -451,6 +465,13 @@ class PlaybackManager(
         audioPlayer.setOnErrorListener { errorMsg ->
             scope.launch {
                 handlePlaybackError(errorMsg)
+            }
+        }
+
+        audioPlayer.setOnStreamFormatListener { sr, ch ->
+            scope.launch {
+                if (sr > 0) sampleRateHz = sr
+                if (ch > 0) channelCount = ch
             }
         }
 
@@ -696,6 +717,8 @@ class PlaybackManager(
         artistName = ""
         bitrate = null
         audioFormat = null
+        sampleRateHz = null
+        channelCount = null
         currentPlayingFilePath = null
         currentPlayingSizeBytes = null
         isCurrentTrackHQ = false
@@ -795,6 +818,8 @@ class PlaybackManager(
         coverUri = track.coverUri
         bitrate = null
         audioFormat = formatFromFilePath(track.id)
+        sampleRateHz = null
+        channelCount = null
         isPlaying = false
         isPaused = false
     }
@@ -941,6 +966,8 @@ class PlaybackManager(
                     durationMs = knownDuration
                     bitrate = calculateBitrateKbps(resolvedSize, knownDuration)
                         ?: if (knownDuration > 0L) (if (isCurrentTrackHQ) 320 else 192) else null
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromFile(existingFilePath, effectiveCrossfade)
                     if (seekTarget > 0L) {
                         pendingStartPositionMs = 0L
@@ -1045,6 +1072,8 @@ class PlaybackManager(
                         artist = cleanArtist
                     )
                     println("⚡ [Стриминг] Мгновенный запуск потока через LocalStreamProxy: $streamUrl")
+                    sampleRateHz = null
+                    channelCount = null
                     isStreamingStarted = true
                     audioPlayer.playFromUrl(streamUrl, effectiveCrossfade)
 
@@ -1121,10 +1150,14 @@ class PlaybackManager(
                         selectedQuality = selectedQuality
                     ) ?: "$basePath/$sanitizedArtist/$fullFileName"
                     currentPlayingFilePath = resolvedFile
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromFile(resolvedFile, effectiveCrossfade)
                 } else {
                     println("💾 Record to disk выключен: воспроизводим трек без сохранения в библиотеку")
                     currentPlayingFilePath = null
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromBytes(audioData.result, effectiveCrossfade)
                 }
                 if (seekTarget > 0L) {
@@ -1243,6 +1276,8 @@ class PlaybackManager(
                     currentPlayingSizeBytes = withContext(DispatcherIO) { getFileSize(existingFilePath).takeIf { it > 0 } }
                     val calculatedBitrate = calculateBitrateKbps(currentPlayingSizeBytes, durationMs)
                     bitrate = calculatedBitrate ?: if (durationMs > 0L) 192 else null
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromFile(existingFilePath)
                     isPlaying = true
                     isPaused = false
@@ -1261,6 +1296,8 @@ class PlaybackManager(
                     durationMs = knownDuration
                     bitrate = 192
                     audioFormat = "M4A"
+                    sampleRateHz = null
+                    channelCount = null
                     isCurrentTrackHQ = false
                     currentPlayingFilePath = null
                     currentPlayingSizeBytes = null
@@ -1336,9 +1373,13 @@ class PlaybackManager(
                         selectedQuality = "1"
                     ) ?: "$basePath/$sanitizedArtist/$fullFileName"
                     currentPlayingFilePath = resolvedFile
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromFile(resolvedFile)
                 } else {
                     currentPlayingFilePath = null
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromBytes(audioData.result)
                 }
 
@@ -1569,9 +1610,13 @@ class PlaybackManager(
                     onTrackSavedToDisk?.invoke()
                     val filePath = "$basePath/$sanitizedArtist/$fullFileName"
                     currentPlayingFilePath = filePath
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromFile(filePath, 0L)
                 } else {
                     currentPlayingFilePath = null
+                    sampleRateHz = null
+                    channelCount = null
                     audioPlayer.playFromBytes(audioData.result, 0L)
                 }
 
@@ -1947,8 +1992,10 @@ class PlaybackManager(
             val loadedTracks = queueSource.getLoadedTracks()
             val searchTracks = queueSource.getSearchTracks()
 
-            // 1. Реальная история прослушивания
-            val prevFromHistory = queueManager.popPrevFromPlaybackHistory(activeId, loadedTracks, searchTracks, isTrackDislikedInfo = ::isDislikedTrack)
+            // 1. Реальная история прослушивания используется только в режиме Shuffle (в обычном режиме шаг назад идёт строго по списку)
+            val prevFromHistory = if (isShuffleEnabled) {
+                queueManager.popPrevFromPlaybackHistory(activeId, loadedTracks, searchTracks, isTrackDislikedInfo = ::isDislikedTrack)
+            } else null
             if (prevFromHistory != null) {
                 playTrack(
                     targetTrackId = prevFromHistory.id,
@@ -2069,8 +2116,9 @@ class PlaybackManager(
             CoverImageLoader.preloadCover(uri, 1000)
         }
         val loadedTracks = queueSource.getLoadedTracks()
-        if (loadedTracks.isNotEmpty()) {
-            val prevTrack = queueManager.getPrevFromList(trackId, loadedTracks, isTrackDislikedInfo = ::isDislikedTrack)
+        val searchTracks = queueSource.getSearchTracks()
+        if (loadedTracks.isNotEmpty() || searchTracks.isNotEmpty()) {
+            val prevTrack = queueManager.peekPrevCandidate(trackId, loadedTracks, searchTracks, isTrackDislikedInfo = ::isDislikedTrack)
             prevTrack?.effectiveCoverUri?.let { uri ->
                 CoverImageLoader.preloadCover(uri, 1000)
             }

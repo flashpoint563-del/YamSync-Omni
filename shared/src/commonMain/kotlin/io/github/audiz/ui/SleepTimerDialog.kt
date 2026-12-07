@@ -226,7 +226,7 @@ private fun SpiralSleepTimerPicker(
     val accentPalette = LocalLiquidAccentPalette.current
     val accentColor = accentPalette.primary
     val accentSecondary = accentPalette.secondary
-    val accentPink = if (accentPalette.isAccentEnabled) accentPalette.primary else Color(0xFF94A3B8)
+    val accentPink = accentPalette.primary
 
     Box(
         modifier = modifier

@@ -39,6 +39,8 @@ data class PlayerBarState(
     val durationMs: Long = 0L,
     val bitrate: Int? = null,
     val audioFormat: String? = null,
+    val sampleRateHz: Int? = null,
+    val channelCount: Int? = null,
     val volume: Float = 1f,
     val isShuffle: Boolean = false,
     val repeatMode: RepeatMode3 = RepeatMode3.OFF,

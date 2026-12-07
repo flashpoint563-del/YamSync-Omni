@@ -59,6 +59,7 @@ actual class AudioPlayer actual constructor() {
     private var onErrorListener: ((String) -> Unit)? = null
     private var onPlaybackStartedListener: (() -> Unit)? = null
     private var onNearEndListener: (() -> Unit)? = null
+    private var onStreamFormatListener: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
     
     private var currentVolume: Float = 1f
     
@@ -154,9 +155,14 @@ actual class AudioPlayer actual constructor() {
         }
     }
 
-    private fun createExoPlayer(): ExoPlayer {
+    private fun createExoPlayer(sessionId: Long): ExoPlayer {
         val context = AppContextHolder.appContext
-        val renderersFactory = YamRenderersFactory(context)
+        val renderersFactory = YamRenderersFactory(context) { sampleRateHz, channelCount ->
+            if (sessionId == currentSessionId) {
+                AudioVisualizer.pcmAnalyzer.setSampleRate(sampleRateHz.toFloat())
+                onStreamFormatListener?.invoke(sampleRateHz, channelCount)
+            }
+        }
         val player = ExoPlayer.Builder(context, renderersFactory).build()
         
         val audioAttributes = AudioAttributes.Builder()
@@ -404,7 +410,7 @@ actual class AudioPlayer actual constructor() {
             oldTempFile = tempFile
             tempFile = tmp
 
-            val newPlayer = createExoPlayer()
+            val newPlayer = createExoPlayer(sessionId)
             attachListenerAndPrepare(newPlayer, sessionId, null, crossfadeMs) {
                 newPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(tmp)))
             }
@@ -425,7 +431,7 @@ actual class AudioPlayer actual constructor() {
             val resolvedPath = resolveLocalPath(cleanPath)
             val file = File(resolvedPath)
 
-            val newPlayer = createExoPlayer()
+            val newPlayer = createExoPlayer(sessionId)
             attachListenerAndPrepare(newPlayer, sessionId, null, crossfadeMs) {
                 newPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             }
@@ -448,7 +454,7 @@ actual class AudioPlayer actual constructor() {
     actual fun playFromUrl(url: String, crossfadeMs: Long) {
         val sessionId = prepareForNewPlayback(crossfadeMs)
         try {
-            val newPlayer = createExoPlayer()
+            val newPlayer = createExoPlayer(sessionId)
             var mediaDataSource: AndroidStreamMediaDataSource? = null
             
             if (url.startsWith("yamusic-stream://")) {
@@ -617,6 +623,10 @@ actual class AudioPlayer actual constructor() {
         onNearEndListener = listener
     }
 
+    actual fun setOnStreamFormatListener(listener: ((sampleRateHz: Int, channelCount: Int) -> Unit)?) {
+        onStreamFormatListener = listener
+    }
+
     actual fun updateNearEndThreshold(thresholdMs: Long, expectedDurationMs: Long) {
         // Handled via polling in PlaybackManager if needed
     }
@@ -629,6 +639,7 @@ actual class AudioPlayer actual constructor() {
         onErrorListener = null
         onPlaybackStartedListener = null
         onNearEndListener = null
+        onStreamFormatListener = null
     }
 
     private fun volumeToGain(volume: Float): Float {

@@ -75,10 +75,55 @@ class AudioDspProcessor {
         }
     }
 
-    fun processPcm(buffer: ByteArray, bytesRead: Int, state: EqualizerEngine.State) {
+    fun processPcm(buffer: ByteArray, bytesRead: Int, state: EqualizerEngine.State, channelCount: Int = 2) {
         updateFromState(state)
 
         if (!state.isEnabled && !state.viperBassEnabled && !state.dynBassEnabled) return
+
+        if (channelCount <= 1) {
+            var i = 0
+            while (i < bytesRead - 1) {
+                val raw = (buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xFF)
+                var s = raw / 32768f
+
+                if (state.isEnabled) {
+                    s = hpfFilter.processLeft(s)
+                    for (k in 0..9) {
+                        s = bandFilters[k].processLeft(s)
+                    }
+                    s = lpfFilter.processLeft(s)
+                }
+
+                if (state.viperBassEnabled) {
+                    s = viperBassDsp.processSample(s, 0)
+                }
+
+                if (state.dynBassEnabled) {
+                    s = dynamicBassDsp.processStereo(s, s).first
+                }
+
+                if (state.limiterEnabled) {
+                    val attackCoef = exp(-1.0f / (0.0005f * sampleRate))
+                    val releaseCoef = exp(-1.0f / (0.080f * sampleRate))
+                    val peak = abs(s)
+                    envState = if (peak > envState) {
+                        attackCoef * envState + (1.0f - attackCoef) * peak
+                    } else {
+                        releaseCoef * envState + (1.0f - releaseCoef) * peak
+                    }
+                    if (envState > 0.92f) {
+                        s *= 0.92f / envState
+                    }
+                    s = smoothLimit(s)
+                }
+
+                val out = (s * 32767f).roundToInt().coerceIn(-32768, 32767)
+                buffer[i] = (out and 0xFF).toByte()
+                buffer[i + 1] = ((out shr 8) and 0xFF).toByte()
+                i += 2
+            }
+            return
+        }
 
         var i = 0
         while (i < bytesRead - 3) {

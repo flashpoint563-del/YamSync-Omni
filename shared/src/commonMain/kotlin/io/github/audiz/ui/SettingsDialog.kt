@@ -663,6 +663,18 @@ fun SettingsDialog(
 
                                     // 🎨 Цветовой акцент
                                     val selectedAccent = AppAccentColor.fromKey(state.accentColor)
+                                    val multicolorBrush = remember {
+                                        Brush.sweepGradient(
+                                            colors = listOf(
+                                                Color(0xFFFA2D48),
+                                                Color(0xFFFF9F0A),
+                                                Color(0xFF2DD881),
+                                                Color(0xFF38BDF8),
+                                                Color(0xFF9D4EDD),
+                                                Color(0xFFFA2D48)
+                                            )
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -676,41 +688,50 @@ fun SettingsDialog(
                                         )
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = if (selectedAccent.isAccentEnabled) {
-                                                selectedAccent.previewColor.copy(alpha = 0.22f)
-                                            } else {
-                                                Color.White.copy(alpha = 0.10f)
-                                            },
+                                            color = selectedAccent.previewColor.copy(alpha = 0.22f),
                                             border = BorderStroke(
                                                 0.75.dp,
-                                                if (selectedAccent.isAccentEnabled) {
-                                                    selectedAccent.previewColor.copy(alpha = 0.55f)
-                                                } else {
-                                                    Color.White.copy(alpha = 0.22f)
-                                                }
+                                                selectedAccent.previewColor.copy(alpha = 0.55f)
                                             )
                                         ) {
                                             Text(
-                                                text = if (selectedAccent.isAccentEnabled) selectedAccent.title else "Выключен",
+                                                text = selectedAccent.title,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (selectedAccent.isAccentEnabled) selectedAccent.previewColor else Color.White.copy(alpha = 0.85f),
+                                                color = if (selectedAccent.isMulticolor) {
+                                                    Color.White.copy(alpha = 0.94f)
+                                                } else {
+                                                    selectedAccent.previewColor
+                                                },
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "По умолчанию выключен — интерфейс остаётся нейтральным стеклом; при выборе окрашивает акценты, кнопки и индикаторы",
+                                        text = "По умолчанию разноцветный — каждый раздел использует собственный цветовой акцент; при выборе цвета интерфейс окрашивается в единый тон",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.65f)
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
                                     GlassSelectionRow(
-                                        title = "Нейтральное стекло (выключен)",
-                                        subtitle = "Чистые монохромные блики без цветового акцента",
-                                        selected = !selectedAccent.isAccentEnabled,
-                                        onClick = { actions.onSaveAccentColor(AppAccentColor.NONE.key) }
+                                        title = "Разноцветный (по умолчанию)",
+                                        subtitle = "Сбалансированные цветные акценты для каждого раздела",
+                                        selected = selectedAccent.isMulticolor,
+                                        onClick = { actions.onSaveAccentColor(AppAccentColor.MULTICOLOR.key) },
+                                        leadingContent = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .border(
+                                                        width = if (selectedAccent.isMulticolor) 1.5.dp else 0.75.dp,
+                                                        color = Color.White.copy(alpha = if (selectedAccent.isMulticolor) 0.75f else 0.24f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .padding(3.dp)
+                                                    .background(multicolorBrush, CircleShape)
+                                            )
+                                        }
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -730,7 +751,7 @@ fun SettingsDialog(
                                                                 .weight(1f)
                                                                 .clip(RoundedCornerShape(10.dp))
                                                                 .clickable {
-                                                                    val nextKey = if (isSelected) AppAccentColor.NONE.key else accent.key
+                                                                    val nextKey = if (isSelected) AppAccentColor.MULTICOLOR.key else accent.key
                                                                     actions.onSaveAccentColor(nextKey)
                                                                 }
                                                                 .pointerHoverIcon(PointerIcon.Hand)

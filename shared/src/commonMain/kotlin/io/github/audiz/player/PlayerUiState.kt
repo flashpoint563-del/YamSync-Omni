@@ -23,6 +23,8 @@ data class PlayerUiState(
     val crossfadeSeconds: Int = 0,
     val bitrate: Int? = null,
     val audioFormat: String? = null,
+    val sampleRateHz: Int? = null,
+    val channelCount: Int? = null,
     val isHQ: Boolean = false,
     val isShuffle: Boolean = false,
     val repeatMode: RepeatMode3 = RepeatMode3.OFF,
