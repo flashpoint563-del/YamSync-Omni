@@ -6,16 +6,16 @@
 
 <p align="center">
   <b>Автономный кроссплатформенный аудиоплеер, менеджер локальной медиатеки и загрузчик для Яндекс Музыки (Offline-First)</b><br>
-  Создан на базе <b>Kotlin Multiplatform (KMP)</b> и <b>Compose Multiplatform</b> для Desktop (Linux, Windows, macOS), iOS и Android (+ Android Auto).
+  Создан на базе <b>Kotlin Multiplatform (KMP)</b> и <b>Compose Multiplatform</b> для Desktop (Linux, Windows), Android (+ Android Auto).
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Kotlin-2.4.10-7F52FF.svg?logo=kotlin&logoColor=white" alt="Kotlin">
   <img src="https://img.shields.io/badge/Compose-Multiplatform-4285F4.svg?logo=jetpackcompose&logoColor=white" alt="Compose Multiplatform">
-  <img src="https://img.shields.io/badge/Platforms-Desktop_%7C_iOS_%7C_Android_%7C_Auto-2ea44f" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platforms-Desktop_%7C_Android_%7C_Auto-2ea44f" alt="Platforms">
   <img src="https://img.shields.io/badge/Storage-Offline--First_%7C_Local_Playlists-blue" alt="Offline-First">
   <img src="https://img.shields.io/badge/Sync-YamSync_P2P_%7C_Local_Wi--Fi-success" alt="P2P Sync">
-  <img src="https://img.shields.io/badge/Audio-10--Band_EQ_%7C_DSP-orange" alt="Audio Features">
+  <img src="https://img.shields.io/badge/Audio-10--Band_EQ_%7C_ViPER-DSP-orange" alt="Audio Features">
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL v3">
   </a>
@@ -110,7 +110,7 @@
 
 <p align="center">
   <img src="docs/screenshots/desktop.png?v=1.1.2" width="680" alt="YamSync Omni Desktop"><br>
-  <sub><b>🖥️ Десктоп-приложение (Windows / Linux / macOS)</b></sub>
+  <sub><b>🖥️ Десктоп-приложение (Windows / Linux)</b></sub>
 </p>
 
 ---
@@ -139,7 +139,7 @@ YamSync Omni спроектирован по принципу **Offline-First**:
 - **Вшивание полных метаданных:** автоматическое сохранение ID3v2/MP4 тегов (исполнители, названия, альбомы, года, жанры) и обложек альбомов максимального разрешения при записи на диск.
 - **Нативный выбор папок хранения (включая SD-карты):**
   - На Android: интеграция со **Storage Access Framework (SAF)** (`Intent.ACTION_OPEN_DOCUMENT_TREE`) — выбор любой папки во внутреннем накопителе или внешней SD-карте с автоматическим сохранением постоянных прав доступа (`takePersistableUriPermission`).
-  - На Desktop и iOS: нативные диалоги выбора файлов и папок.
+  - На Desktop: нативные диалоги выбора файлов и папок.
   - Кнопка **«📁 Обзор...»** прямо в диалоге настроек («Папка загрузки») и окне добавления музыки.
 
 ---
@@ -155,7 +155,7 @@ YamSync Omni спроектирован по принципу **Offline-First**:
 
 ### ⚡ 3. Локальная P2P-синхронизация фонотеки (YamSync P2P Engine)
 Встроенный протокол прямой синхронизации медиатеки между устройствами без облачных серверов, проводов и ограничений скорости:
-- **Прямой обмен по Wi-Fi / LAN:** передача аудиофайлов и локальных плейлистов напрямую между компьютером (Windows, macOS, Linux) и смартфонами (Android, iOS) внутри домашней сети.
+- **Прямой обмен по Wi-Fi / LAN:** передача аудиофайлов и локальных плейлистов напрямую между компьютером (Windows, Linux) и смартфонами внутри домашней сети.
 - **Мгновенное сопряжение:** подключение через сканирование **QR-кода** камерой смартфона или автообнаружение устройств в локальной сети (mDNS/UDP).
 - **Сравнение фонотек (Diff Engine):** наглядный двусторонний анализ медиатек двух устройств:
   - 🟢 Общие треки, уже присутствующие на обоих устройствах.
@@ -167,7 +167,7 @@ YamSync Omni спроектирован по принципу **Offline-First**:
 ---
 
 ### 🎧 4. Продвинутый аудиоплеер, тексты песен и «Моя Волна»
-- **Мгновенный потоковый запуск (Zero-Latency Chunked Streaming):** воспроизведение начинается за 100–200 мс без ожидания полной загрузки файла (на Desktop — локальный кольцевой буфер, на iOS — нативный `AVAssetResourceLoaderDelegate`).
+- **Мгновенный потоковый запуск (Zero-Latency Chunked Streaming):** воспроизведение начинается за 100–200 мс без ожидания полной загрузки файла (на Desktop — локальный кольцевой буфер).
 - **Базовая персональная волна без подписки:** прослушивание бесконечного персонализированного потока «Моя Волна» доступно даже без активной подписки Яндекс Плюс и без авторизации (гостевой режим).
 - **Синхронизированные тексты песен:** загрузка таймированных текстов (локальные `.lrc`, Яндекс Музыка, LRCLIB) с подсветкой активной строки и навигацией по тексту.
 - **Таймер сна:** 3-витковый спиральный таймер от 1 до 180 минут или остановка в конце текущего трека.
@@ -192,7 +192,6 @@ YamSync Omni спроектирован по принципу **Offline-First**:
 - **Аппаратные клавиши и медиавиджеты ОС:**
   - Linux MPRIS (управление с панели задач, клавиатуры и локскрина).
   - Windows SMTC (системный оверлей громкости и управления воспроизведением).
-  - iOS Now Playing Info Center и Remote Command Center (управление с экрана блокировки и Dynamic Island).
   - Android MediaSession / Media3 `MediaLibraryService` (полнофункциональное уведомление и экран блокировки).
 - **Deep Links (`yamsync://`):** запуск воспроизведения треков по ссылкам формата `yamsync://track/<id>` из мессенджеров, заметок и браузера.
 - **Liquid Glass & Deja Vu (Winamp 2.x):** переключаемое оформление — глянцевое «жидкое стекло» на базе Haze с живым шейдерным фоном (Светлая и Тёмная темы) и ретро-стиль **Deja Vu** в эстетике классического Winamp 2.x с пиксельной типографикой и LCD-спектроанализатором.
@@ -225,7 +224,6 @@ YamSync Omni нативно интегрирован в мультимедийн
 - **Android Auto:** управление каталогом, очередью и действиями плеера (лайк, дизлайк, офлайн-сохранение, shuffle) на экране автомобиля.
 - **Linux:** интеграция по стандарту **MPRIS2** (системный трей, апплеты панелей GNOME / KDE и экран блокировки).
 - **Windows:** системный медиаоверлей **SMTC** (System Media Transport Controls) с обложкой трека и кнопками навигации.
-- **iOS:** нативный **Now Playing Info Center** и **Remote Command Center** (управление с экрана блокировки, Dynamic Island и Apple Watch).
 - **Android:** уведомление медиасессии Media3 с кнопками управления и виджетом на экране блокировки.
 
 ---
@@ -289,18 +287,17 @@ YamSync Omni нативно интегрирован в мультимедийн
 - **Сетевой слой:** Ktor Client, OkHttp, Kotlinx Serialization, Ynison WebSocket, [Slopless API](https://slopless.art)
 - **P2P синхронизация:** встроенный легковесный HTTP/REST движок, Diff Engine, генератор QR-кодов (ZXing)
 - **Аудио-движки:**
-  - **Desktop (JVM):** JavaFX Media + программный fallback (JLayer / JFlac) + IIR DSP фильтры
-  - **iOS:** Apple AVFoundation (`AVPlayer`, `AVAssetResourceLoaderDelegate`), `MediaToolbox`
-  - **Android:** AndroidX Media3 ExoPlayer & `MediaLibraryService`, Storage Access Framework (SAF)
-- **Системные сервисы:** Android Auto, Linux MPRIS2 (D-Bus), Windows SystemMediaTransportControls, iOS MediaPlayer framework
+- **Desktop (JVM):** JavaFX Media + программный fallback (JLayer / JFlac) + IIR DSP фильтры
+- **Android:** AndroidX Media3 ExoPlayer & `MediaLibraryService`, Storage Access Framework (SAF)
+- **Системные сервисы:** Android Auto, Linux MPRIS2 (D-Bus), Windows SystemMediaTransportControls
 
 ---
 
 ## 📦 Сборка и запуск
 
-Для сборки проекта требуются **JDK 17+** и установленные средства платформы (Android SDK для Android, Xcode для iOS).
+Для сборки проекта требуются **JDK 17+** и установленные средства платформы (Android SDK для Android).
 
-### 🖥 Desktop (Windows / Linux / macOS)
+### 🖥 Desktop (Windows / Linux)
 
 > [!TIP]
 > **Требование для качественного звука на ПК (FFmpeg):**  
@@ -308,7 +305,6 @@ YamSync Omni нативно интегрирован в мультимедийн
 > - **Linux (Ubuntu / Debian / Mint):** `sudo apt install ffmpeg`
 > - **Linux (Arch / Manjaro):** `sudo pacman -S ffmpeg`
 > - **Linux (Fedora):** `sudo dnf install ffmpeg`
-> - **macOS:** `brew install ffmpeg`
 > - **Windows:** `winget install Gyan.FFmpeg` *(или `choco install ffmpeg`)*
 
 **Запуск в режиме разработки:**
@@ -320,22 +316,8 @@ YamSync Omni нативно интегрирован в мультимедийн
 ```bash
 ./gradlew :desktopApp:packageDistributionForCurrentOS
 ```
-> Готовые пакеты (`.deb` / `.rpm` для Linux, `.msi` / `.exe` для Windows, `.dmg` для macOS) будут сформированы в:  
+> Готовые пакеты (`.deb` / `.rpm` для Linux, `.msi` / `.exe` для Windows) будут сформированы в:  
 > `desktopApp/build/compose/binaries/main/`
-
----
-
-### 📱 iOS
-
-Сборка и запуск выполняются через Xcode:
-1. Откройте проект `iosApp/iosApp.xcodeproj` в Xcode.
-2. Выберите симулятор или подключенное физическое устройство iPhone/iPad.
-3. Нажмите **Run** (Cmd + R).
-
-Или через Gradle:
-```bash
-./gradlew :shared:compileKotlinIosArm64
-```
 
 ---
 
