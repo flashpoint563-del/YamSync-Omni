@@ -21,11 +21,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -36,7 +40,8 @@ class PlaylistDownloadLokSkipTest {
 
     private fun startMockYandexServer(
         playlistTrackIds: List<String>,
-        requestedBatchTrackIds: CopyOnWriteArrayList<String>
+        requestedBatchTrackIds: CopyOnWriteArrayList<String>,
+        onAudioRequest: (String) -> Unit = {}
     ): Pair<HttpServer, Int> {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port
@@ -119,6 +124,7 @@ class PlaylistDownloadLokSkipTest {
         }
 
         server.createContext("/cdn/") { exchange ->
+            onAudioRequest(exchange.requestURI.path.substringAfterLast('/').substringBefore('.'))
             val audio = ByteArray(256) { 0x55 }
             exchange.responseHeaders.add("Content-Type", "audio/mpeg")
             exchange.sendResponseHeaders(200, audio.size.toLong())
@@ -146,7 +152,7 @@ class PlaylistDownloadLokSkipTest {
         val storageDir = File(tempRoot, "storage").apply { mkdirs() }
         val customDir = File(tempRoot, "my_music").apply { mkdirs() }
 
-        val customExactFile = File(customDir, "Artist One - Exact Local Track.flac").apply {
+        val customExactFile = File(storageDir, "personal.flac").apply {
             writeBytes("exact_flac".toByteArray())
         }
         val customFuzzyFile = File(customDir, "Artist Two - Fuzzy Local Song.mp3").apply {
@@ -156,16 +162,26 @@ class PlaylistDownloadLokSkipTest {
             writeBytes("custom_3".toByteArray())
         }
 
+        val alreadyDownloaded = File(storageDir, "HQ/Artist Five/Artist Five — Manual Local Track.mp3").apply {
+            parentFile.mkdirs()
+            writeBytes(byteArrayOf(1, 2, 3))
+        }
         val requestedBatchIds = CopyOnWriteArrayList<String>()
+        val audioRequests = CopyOnWriteArrayList<String>()
+        val releaseFirstTrack = CountDownLatch(1)
         val (server, port) = startMockYandexServer(
-            playlistTrackIds = listOf("101", "102", "103", "104"),
-            requestedBatchTrackIds = requestedBatchIds
+            playlistTrackIds = listOf("101", "102", "103", "104", "105"),
+            requestedBatchTrackIds = requestedBatchIds,
+            onAudioRequest = { id ->
+                audioRequests.add(id)
+                if (id == "103") releaseFirstTrack.await(10, TimeUnit.SECONDS)
+            }
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
         try {
             val repository = createMockedRepository(port)
-            val customEntries = listOf(
+            var customEntries = listOf(
                 CustomSourceTrackEntry(
                     track = FullTrackInfo(
                         id = "local:${customExactFile.absolutePath}",
@@ -240,8 +256,24 @@ class PlaylistDownloadLokSkipTest {
             )
 
             playlistManager.downloadYandexPlaylistToLocal(
-                PlaylistInfo(uid = 1L, kind = 10L, title = "Mix LOK", trackCount = 4)
+                PlaylistInfo(uid = 1L, kind = 10L, title = "Mix LOK", trackCount = 5)
             )
+
+            withTimeout(5000L) { while ("103" !in audioRequests) delay(20L) }
+            val prepared = assertNotNull(playlistManager.activeDownloadProgress)
+            assertFalse(prepared.isIndeterminate)
+            assertEquals(5, prepared.checkedCount)
+            assertEquals(1, prepared.alreadyDownloadedCount)
+            assertEquals(2, prepared.localCount)
+            assertEquals(0, prepared.downloadedCount)
+
+            withContext(Dispatchers.Main) { playlistManager.togglePlaylistDownloadPause() }
+            assertTrue(assertNotNull(playlistManager.activeDownloadProgress).isPauseRequested)
+            releaseFirstTrack.countDown()
+            withTimeout(5000L) { while (playlistManager.activeDownloadProgress?.isPaused != true) delay(20L) }
+            assertEquals(1, assertNotNull(playlistManager.activeDownloadProgress).downloadedCount)
+            assertEquals(listOf("103"), audioRequests.toList())
+            withContext(Dispatchers.Main) { playlistManager.togglePlaylistDownloadPause() }
 
             val deadline = System.currentTimeMillis() + 5000L
             while (playlistManager.activeDownloadProgress != null && System.currentTimeMillis() < deadline) {
@@ -259,15 +291,34 @@ class PlaylistDownloadLokSkipTest {
             assertTrue(resolver.isTrackDownloaded("Artist Three", "Forced Yandex Track"))
             assertTrue(resolver.isTrackDownloaded("Artist Four", "Online Only Track"))
 
-            // 3. Оффлайн-плейлист содержит ВСЕ 4 пути: 2 локальных из "Моих папок" + 2 скачанных
+            // The offline playlist contains new downloads, the existing copy, and both links.
             val offlinePlaylist = playlistManager.localPlaylists.firstOrNull { it.title == "Mix LOK" }
             assertNotNull(offlinePlaylist)
-            assertEquals(4, offlinePlaylist.trackPaths.size)
+            assertEquals(5, offlinePlaylist.trackPaths.size)
+            assertTrue(offlinePlaylist.trackPaths.any { File(it).canonicalFile == alreadyDownloaded.canonicalFile })
             val normPaths = offlinePlaylist.trackPaths.map { it.replace('\\', '/') }
             assertTrue(customExactFile.absolutePath.replace('\\', '/') in normPaths)
             assertTrue(customFuzzyFile.absolutePath.replace('\\', '/') in normPaths)
             assertTrue(messages.any { it.contains("2 ЛОК") })
+            assertEquals(
+                setOf(customExactFile.canonicalFile, customFuzzyFile.canonicalFile),
+                offlinePlaylist.linkedTrackPaths.map { File(it).canonicalFile }.toSet()
+            )
+
+            // The stored links must stay protected even after the custom source is disconnected.
+            customEntries = emptyList()
+            playlistManager.deleteLocalPlaylist(offlinePlaylist.id)
+            val deleteDeadline = System.currentTimeMillis() + 5000L
+            while (messages.none { it.contains("Плейлист и") && it.contains("удалены") } &&
+                System.currentTimeMillis() < deleteDeadline
+            ) {
+                delay(30L)
+            }
+            assertTrue(messages.any { it.contains("Плейлист и 3 скачанных треков удалены") })
+            assertTrue(customExactFile.exists())
+            assertTrue(customFuzzyFile.exists())
         } finally {
+            releaseFirstTrack.countDown()
             LocalTrackResolver.invalidateAllCaches()
             scope.cancel()
             server.stop(0)
@@ -281,7 +332,7 @@ class PlaylistDownloadLokSkipTest {
         val storageDir = File(tempRoot, "storage").apply { mkdirs() }
         val customDir = File(tempRoot, "my_music").apply { mkdirs() }
 
-        val customExactFile = File(customDir, "Artist One - Exact Local Track.flac").apply {
+        val customExactFile = File(storageDir, "personal.flac").apply {
             writeBytes("exact_flac".toByteArray())
         }
         val manualFile = File(tempRoot, "manual_105.mp3").apply {

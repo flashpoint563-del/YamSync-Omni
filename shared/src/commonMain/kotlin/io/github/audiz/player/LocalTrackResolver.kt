@@ -16,7 +16,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Запись трека из раздела «Мои папки и плейлисты» для приоритетного сопоставления при воспроизведении.
@@ -86,9 +85,6 @@ class LocalTrackResolver(
         backgroundScope.launch(DispatcherIO) {
             try {
                 warmUp()
-                withContext(Dispatchers.Main.immediate) {
-                    onIndexWarmed?.invoke()
-                }
             } catch (_: Throwable) {
             } finally {
                 isWarmingUpBackground = false
@@ -259,6 +255,7 @@ class LocalTrackResolver(
 
             val built = LocalTrackMatcher.LocalLibraryMatchIndex(candidates)
             playbackMatchIndex = built
+            onIndexWarmed?.let { callback -> backgroundScope.launch(Dispatchers.Main) { callback() } }
             return built
         }
     }
@@ -267,6 +264,9 @@ class LocalTrackResolver(
         ensureIndexLoaded()
         ensurePlaybackIndexLoaded()
     }
+
+    internal fun getCustomSourcePaths(): List<String> =
+        getCustomSourceEntries?.invoke().orEmpty().map { entry -> entry.track.realId ?: entry.track.id }
 
     fun isPlaybackIndexReady(): Boolean = synchronized(cacheLock) {
         playbackMatchIndex != null && playbackCacheVersion == globalCacheVersion

@@ -11,9 +11,12 @@ import io.github.audiz.clearPlaylistsCache
 import io.github.audiz.copyFileToDirectPath
 import io.github.audiz.copyFileToFolder
 import io.github.audiz.createStreamedAudioBuffer
+import io.github.audiz.confirmExternalAudioDeletion
 import io.github.audiz.deleteTrackFile
 import io.github.audiz.loadAppConfig
 import io.github.audiz.localFileExists
+import io.github.audiz.resolveLocalPath
+import io.github.audiz.unregisterYandexTrackFile
 import io.github.audiz.player.LocalTrackResolver
 import io.github.audiz.saveAppConfig
 import io.github.audiz.models.BatchTrackDownloadInfo
@@ -330,7 +333,22 @@ class DownloadManager(
     /**
      * 🗑️ Удалить трек с диска
      */
-    fun deleteTrack(trackId: String, trackTitle: String, artistName: String) {
+    internal fun getDownloadedCopyPath(
+        artist: String,
+        title: String,
+        linkedPath: String?,
+        knownDownloadPath: String? = null
+    ): String? {
+        val normalizedLink = linkedPath?.let { resolveLocalPath(it).replace('\\', '/') }
+        return sequenceOf(knownDownloadPath, getDownloadedTrackPath(artist, title))
+            .filterNotNull()
+            .firstOrNull { path ->
+                localTrackResolver.isPathInMusicStorage(path) && localFileExists(path) &&
+                    !resolveLocalPath(path).replace('\\', '/').equals(normalizedLink, ignoreCase = true)
+            }
+    }
+
+    fun deleteTrack(trackId: String, trackTitle: String, artistName: String, downloadedCopyPath: String? = null) {
         scope.launch {
             try {
                 val cleanArtist = artistName.trim()
@@ -338,6 +356,7 @@ class DownloadManager(
 
                 // 1. Локальный путь, если trackId указывает на файл или начинается с "local:"
                 val resolvedPath = when {
+                    downloadedCopyPath != null -> downloadedCopyPath
                     trackId.startsWith("local:") -> trackId.removePrefix("local:")
                     isLocalTrackId(trackId) -> trackId
                     localFileExists(trackId) -> trackId
@@ -363,7 +382,10 @@ class DownloadManager(
 
                 // 2. Проверяем, играет ли этот трек сейчас (с нормализацией префикса local: и проверкой localPath / playingFilePath)
                 val playingId = getPlayingTrackId()
-                val isPlayingCurrent = (playingId != null && (
+                val isPlayingCurrent = if (downloadedCopyPath != null) {
+                    playingFilePath != null && localPath != null &&
+                        resolveLocalPath(playingFilePath) == resolveLocalPath(localPath)
+                } else (playingId != null && (
                     playingId == trackId ||
                     playingId.removePrefix("local:") == trackId.removePrefix("local:") ||
                     (localPath != null && (playingId == localPath || playingId.removePrefix("local:") == localPath))
@@ -382,23 +404,30 @@ class DownloadManager(
                 val storagePath = getMusicStoragePath()
 
                 // 3. Вызываем удаление файла на диске
-                val success = withContext(DispatcherIO) {
+                val directDeletion = withContext(DispatcherIO) {
                     deleteTrackFile(
                         basePath = storagePath,
                         artist = cleanArtist,
                         trackTitle = cleanTitle,
-                        localFilePath = localPath
+                        localFilePath = localPath,
+                        exactPath = localPath != null
                     )
                 }
+                val confirmedDeletion = if (!directDeletion && localPath != null) {
+                    confirmExternalAudioDeletion(localPath)
+                } else null
 
-                if (success) {
+                if (directDeletion || confirmedDeletion == true) {
+                    if (confirmedDeletion == true && localPath != null) {
+                        withContext(DispatcherIO) { unregisterYandexTrackFile(storagePath, localPath) }
+                    }
                     LocalTrackResolver.invalidateAllCaches()
                     localTrackResolver.invalidateCache()
                     downloadVersion++
                     onTrackDeleted?.invoke(trackId, isPlayingCurrent)
                     onTrackDeletedWithContext?.invoke(trackId, localPath, isPlayingCurrent, resumePosMs)
                     onStatusMessage("🗑️ Трек удален с диска: $cleanTitle")
-                } else {
+                } else if (confirmedDeletion == null) {
                     onError("Не удалось найти или удалить файл на диске: $cleanTitle")
                 }
             } catch (e: Exception) {

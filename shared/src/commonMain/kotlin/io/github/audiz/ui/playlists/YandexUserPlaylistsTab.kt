@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import io.github.audiz.ui.AppDesignStyle
 import io.github.audiz.ui.ConnectedShapes
 import io.github.audiz.ui.LiquidGlassTokens
+import io.github.audiz.ui.CollectionDownloadPanel
 import io.github.audiz.ui.ListRowFold
 import io.github.audiz.ui.ListRowResizing
 import io.github.audiz.ui.LocalAppDesignStyle
@@ -83,20 +84,21 @@ internal fun YandexUserPlaylistsTab(
     val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
 
     TrackHeaderBackdrop(listState)
+    val progress = viewModel.activePlaylistDownloadProgress
+    val listContent: @Composable (Dp) -> Unit = { listTopPadding ->
     CompositionLocalProvider(LocalListRowResizing provides listResizing) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = topPadding, bottom = 14.dp),
+        contentPadding = PaddingValues(top = listTopPadding, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(if (isDejaVu) 8.dp else LiquidGlassTokens.SegmentGap)
     ) {
         itemsIndexed(viewModel.userPlaylists, key = { index, playlist -> "yandex_pl_${playlist.kind ?: playlist.uid}_$index" }) { index, playlist ->
             val kind = playlist.kind
             val isExpanded = expandedPlaylistKind == kind
             val playlistKey = playlist.kind?.toString() ?: playlist.playlistUuid ?: playlist.title
-            val downloadProgress = viewModel.activePlaylistDownloadProgress
-            val isThisDownloading = downloadProgress != null && downloadProgress.playlistId == playlistKey
-            val isAnyDownloading = downloadProgress != null
+            val isThisDownloading = progress?.playlistId == playlistKey
+            val isAnyDownloading = progress != null
 
             LaunchedEffect(isExpanded, kind) {
                 if (isExpanded && kind != null && !yandexPlaylistTracksCache.containsKey(kind)) {
@@ -198,89 +200,6 @@ internal fun YandexUserPlaylistsTab(
                         }
                     }
 
-                    // 📥 Статус-бар скачивания плейлиста в оффлайн (если активен)
-                    if (downloadProgress != null && isThisDownloading) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                0.75.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val progressTitle = if (downloadProgress.totalCount > 0) {
-                                        val skippedInfo = if (downloadProgress.skippedCount > 0) " (пропущено ${downloadProgress.skippedCount})" else ""
-                                        "Скачивание: ${downloadProgress.downloadedCount}/${downloadProgress.totalCount}$skippedInfo"
-                                    } else {
-                                        "Подготовка списка треков..."
-                                    }
-
-                                    Text(
-                                        text = progressTitle,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-
-                                    IconButton(
-                                        onClick = { viewModel.cancelPlaylistDownload() },
-                                        modifier = Modifier.size(24.dp).pointerHoverIcon(PointerIcon.Hand)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Отменить скачивание",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                if (downloadProgress.isIndeterminate || downloadProgress.totalCount <= 0) {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    val fraction = (downloadProgress.downloadedCount + downloadProgress.skippedCount).toFloat() / downloadProgress.totalCount.toFloat()
-                                    LinearProgressIndicator(
-                                        progress = { fraction.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        trackColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f)
-                                    )
-                                }
-
-                                if (downloadProgress.currentTrackTitle.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = downloadProgress.currentTrackTitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 📜 Разворачивающийся список треков облачного плейлиста
                     ListRowFold(visible = isExpanded) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                         io.github.audiz.ui.GlassDivider(modifier = Modifier.padding(horizontal = 14.dp))
@@ -410,5 +329,19 @@ internal fun YandexUserPlaylistsTab(
             }
         }
     }
+    }
+    }
+
+    if (!isDejaVu || progress == null) {
+        listContent(topPadding)
+    } else {
+        Column(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
+            CollectionDownloadPanel(
+                progress = progress,
+                onTogglePause = viewModel::togglePlaylistDownloadPause,
+                onCancel = viewModel::cancelPlaylistDownload
+            )
+            listContent(0.dp)
+        }
     }
 }

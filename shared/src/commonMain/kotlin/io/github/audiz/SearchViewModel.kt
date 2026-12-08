@@ -534,32 +534,44 @@ class SearchViewModel(
             ).isLocalSubstituted
         }
 
-    /** Скачать текущий онлайн-трек на диск или удалить скачанный файл (без диалога подтверждения) */
+    var requestedTrackSourceDialog by mutableStateOf<FullTrackInfo?>(null)
+        private set
+
+    fun dismissRequestedTrackSourceDialog() {
+        requestedTrackSourceDialog = null
+    }
+
+    /** Скачать текущий онлайн-трек на диск или удалить его скачанную копию. */
     fun toggleCurrentTrackSaveOrDelete() {
-        val info = getCurrentPlayingTrackInfo()
-        val origin = currentTrackOrigin
-        if (origin == TrackOrigin.LOCAL_FILE) return
-        val yandexId = info?.resolvedYandexTrackId() ?: playerTrackId ?: currentWaveTrack?.id ?: return
-        val title = playerTrackTitle.ifBlank { info?.title ?: "" }
-        val artist = playerArtistName.ifBlank { info?.artists?.joinToString { it.name } ?: "" }
-        if (isCurrentTrackSavedToDisk) {
-            val safePlayingPath = currentPlayingFilePath?.takeIf {
-                playbackManager.currentLocalMatch?.source != io.github.audiz.player.LocalMatchSource.CUSTOM_SOURCE &&
-                    localFileExists(it)
+        val info = getCurrentPlayingTrackInfo() ?: currentWaveTrack ?: return
+        if (currentTrackOrigin == TrackOrigin.LOCAL_FILE) return
+        val activeLocalMatch = playbackManager.currentLocalMatch
+        val yandexId = info.resolvedYandexTrackId() ?: info.id
+        val title = playerTrackTitle.ifBlank { info.title }
+        val artist = playerArtistName.ifBlank { info.artists.joinToString { it.name } }
+        val cover = info.effectiveCoverUri ?: playerCoverUri
+        val knownDownloadPath = (info.realId ?: info.id).takeIf {
+            isLocalTrackId(it) && currentTrackOrigin == TrackOrigin.YANDEX_DOWNLOADED
+        }?.let { resolveLocalPath(it) }
+        scope.launch {
+            val (status, copyPath) = withContext(DispatcherIO) {
+                val status = trackSourceOverrideManager.resolveTrackStatus(info, activeLocalMatch, allowIndexLoad = true)
+                status to downloadManager.getDownloadedCopyPath(artist, title, status.customLocalPath, knownDownloadPath)
             }
-            val targetIdForDelete = safePlayingPath
-                ?: info?.realId?.takeIf { isLocalTrackId(it) && localFileExists(it.removePrefix("local:")) }
-                ?: yandexId
-            downloadManager.deleteTrack(targetIdForDelete, title, artist)
-        } else {
-            downloadManager.downloadTrack(
-                trackId = yandexId,
-                trackTitle = title,
-                artistName = artist,
-                albumTitle = info?.albums?.firstOrNull()?.title,
-                year = info?.albums?.firstOrNull()?.year?.toString(),
-                coverUri = info?.effectiveCoverUri ?: playerCoverUri
-            )
+            if (copyPath != null) {
+                downloadManager.deleteTrack(yandexId, title, artist, downloadedCopyPath = copyPath)
+            } else if (status.isLocalSubstituted) {
+                requestedTrackSourceDialog = info
+            } else {
+                downloadManager.downloadTrack(
+                    trackId = yandexId,
+                    trackTitle = title,
+                    artistName = artist,
+                    albumTitle = info.albums.firstOrNull()?.title,
+                    year = info.albums.firstOrNull()?.year?.toString(),
+                    coverUri = cover
+                )
+            }
         }
     }
 
@@ -2571,6 +2583,8 @@ class SearchViewModel(
     /**
      * ⏹️ Отменить текущее скачивание плейлиста
      */
+    fun togglePlaylistDownloadPause() = playlistManager.togglePlaylistDownloadPause()
+
     fun cancelPlaylistDownload() {
         playlistManager.cancelPlaylistDownload()
     }
@@ -2682,8 +2696,29 @@ class SearchViewModel(
     /**
      * 🔥 ФУНКЦИЯ СКАЧИВАНИЯ ТРЕКА ПО КЛИКУ (ОБНОВЛЕНО: принимает artistName)
      */
-    fun downloadTrack(trackId: String, trackTitle: String, artistName: String) =
-        downloadManager.downloadTrack(trackId, trackTitle, artistName)
+    fun downloadTrack(trackId: String, trackTitle: String, artistName: String) {
+        if (isLocalTrackId(trackId)) {
+            downloadManager.downloadTrack(trackId, trackTitle, artistName)
+            return
+        }
+        val track = findTrackForDiskAction(trackId, trackTitle, artistName)
+        scope.launch {
+            val localPath = withContext(DispatcherIO) {
+                trackSourceOverrideManager.resolveLocalSubstitutionPath(track)
+            }
+            if (localPath != null) {
+                requestedTrackSourceDialog = track
+            } else {
+                downloadManager.downloadTrack(trackId, trackTitle, artistName)
+            }
+        }
+    }
+
+    private fun findTrackForDiskAction(trackId: String, title: String, artist: String): FullTrackInfo =
+        playbackManager.findTrackInfo(trackId)
+            ?: loadedTracks.firstOrNull { it.id == trackId }
+            ?: currentWaveTrack?.takeIf { it.id == trackId }
+            ?: FullTrackInfo(id = trackId, title = title, artists = listOf(FullArtistInfo(id = 0L, name = artist)))
 
     /**
      * 📁 Экспортировать / сохранить трек в произвольную директорию на устройстве
@@ -2708,29 +2743,23 @@ class SearchViewModel(
      * 🗑️ Удалить трек с диска
      */
     fun deleteTrack(trackId: String, trackTitle: String, artistName: String) {
-        val cleanId = trackId.removePrefix("local:")
-        val foundTrack = loadedTracks.firstOrNull {
-            it.id == trackId || it.realId == trackId ||
-            it.id.removePrefix("local:") == cleanId ||
-            it.realId?.removePrefix("local:") == cleanId
+        val track = findTrackForDiskAction(trackId, trackTitle, artistName)
+        val title = trackTitle.ifBlank { track.title }
+        val artist = artistName.ifBlank { track.artists.joinToString { it.name } }
+        if (isLocalTrackId(trackId) && resolveTrackOrigin(track) == TrackOrigin.LOCAL_FILE) {
+            downloadManager.deleteTrack(trackId, title, artist)
+            return
         }
-        val effectiveTrackId: String = when {
-            isLocalTrackId(trackId) -> trackId
-            !foundTrack?.realId.isNullOrBlank() -> foundTrack!!.realId!!
-            foundTrack != null && isLocalTrackId(foundTrack.id) -> foundTrack.id
-            else -> trackId
+        scope.launch {
+            val copyPath = withContext(DispatcherIO) {
+                val linkedPath = trackSourceOverrideManager.resolveLocalSubstitutionPath(track)
+                val knownPath = trackId.takeIf(::isLocalTrackId)?.let { resolveLocalPath(it) }
+                downloadManager.getDownloadedCopyPath(artist, title, linkedPath, knownPath)
+            }
+            if (copyPath != null) {
+                downloadManager.deleteTrack(trackId, title, artist, downloadedCopyPath = copyPath)
+            }
         }
-        val playingPath = currentPlayingFilePath?.removePrefix("local:")
-        val isCurrentlyPlayingThis = (playerTrackId == trackId || playerTrackId?.removePrefix("local:") == cleanId || playingPath == cleanId)
-        val isPlayingCustomSubstitution = playbackManager.currentLocalMatch?.source == io.github.audiz.player.LocalMatchSource.CUSTOM_SOURCE
-        val finalTrackId = if (isCurrentlyPlayingThis && playingPath != null && !isLocalTrackId(effectiveTrackId) && !isPlayingCustomSubstitution) {
-            playingPath
-        } else {
-            effectiveTrackId
-        }
-        val effectiveTitle = trackTitle.ifBlank { foundTrack?.title ?: "" }
-        val effectiveArtist = artistName.ifBlank { foundTrack?.artists?.joinToString { it.name } ?: "" }
-        downloadManager.deleteTrack(finalTrackId, effectiveTitle, effectiveArtist)
     }
 
     /**

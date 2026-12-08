@@ -1,6 +1,7 @@
 package io.github.audiz.android
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -9,7 +10,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import io.github.audiz.AndroidAudioDeletionBridge
 import io.github.audiz.AndroidFilePickerBridge
 import io.github.audiz.App // Импортируем точку входа из вашего модуля :shared
 import io.github.audiz.AppContextHolder
@@ -20,6 +23,12 @@ class MainActivity : ComponentActivity() {
 
     private var pendingDirectoryCallback: ((String?) -> Unit)? = null
     private var pendingFileCallback: ((String?) -> Unit)? = null
+
+    private val deleteAudioLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        AndroidAudioDeletionBridge.complete(result.resultCode == Activity.RESULT_OK)
+    }
 
     private val openDocumentTreeLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -127,6 +136,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             App() // Запускаем ваш плеер
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AndroidAudioDeletionBridge.launcher = { sender ->
+            deleteAudioLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }
+    }
+
+    override fun onStop() {
+        AndroidAudioDeletionBridge.launcher = null
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

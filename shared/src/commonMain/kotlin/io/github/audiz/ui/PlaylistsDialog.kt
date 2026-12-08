@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -156,6 +157,20 @@ fun PlaylistsDialog(
                                     selectedIndex = activeTab,
                                     onSelect = setActiveTab
                                 )
+                                if (LocalAppDesignStyle.current == AppDesignStyle.LIQUID_GLASS &&
+                                    activeTab == 1 && viewModel.currentAccessToken.isNotBlank() &&
+                                    viewModel.userPlaylists.isNotEmpty()
+                                ) {
+                                    viewModel.activePlaylistDownloadProgress?.let { progress ->
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        CollectionDownloadPanel(
+                                            progress = progress,
+                                            onTogglePause = viewModel::togglePlaylistDownloadPause,
+                                            onCancel = viewModel::cancelPlaylistDownload,
+                                            containerColor = Color.Transparent
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

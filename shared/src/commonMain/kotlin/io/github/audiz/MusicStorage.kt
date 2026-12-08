@@ -152,7 +152,16 @@ expect fun exportPlaylistToM3u8(basePath: String, playlist: io.github.audiz.mode
 expect fun getTracksFromLocalPaths(paths: List<String>): List<io.github.audiz.models.FullTrackInfo>
 
 /** Удалить аудиофайл трека с диска (и пустую папку артиста, если файлов больше нет) */
-expect fun deleteTrackFile(basePath: String, artist: String, trackTitle: String, localFilePath: String? = null): Boolean
+// null means the platform could not offer a confirmation, false means it was declined.
+internal expect suspend fun confirmExternalAudioDeletion(path: String): Boolean?
+
+expect fun deleteTrackFile(
+    basePath: String,
+    artist: String,
+    trackTitle: String,
+    localFilePath: String? = null,
+    exactPath: Boolean = false
+): Boolean
 
 /** Очистить весь кеш плейлистов: удаляет все файлы из {basePath}/playlists_cache/ */
 expect fun clearPlaylistsCache(basePath: String): Int

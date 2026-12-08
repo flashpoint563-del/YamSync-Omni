@@ -12,7 +12,8 @@ data class LocalPlaylist(
     val description: String = "",            // Пользовательское описание
     val createdAt: Long = 0L,               // Время создания (timestamp ms)
     val updatedAt: Long = 0L,               // Время последнего изменения
-    val trackPaths: List<String> = emptyList() // Список локальных путей к файлам на диске
+    val trackPaths: List<String> = emptyList(),
+    val linkedTrackPaths: Set<String> = emptySet()
 ) {
     val trackCount: Int get() = trackPaths.size
 }

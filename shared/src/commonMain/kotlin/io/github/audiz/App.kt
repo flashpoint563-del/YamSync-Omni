@@ -94,6 +94,9 @@ import io.github.audiz.ui.GlassDangerButton
 import io.github.audiz.ui.GlassPrimaryButton
 import io.github.audiz.ui.GlassSecondaryButton
 import io.github.audiz.ui.ArtistTracksListHeader
+import io.github.audiz.ui.CollectionDownloadPanel
+import io.github.audiz.ui.isAppThemeDark
+import io.github.audiz.ui.trackListHeaderGlass
 import io.github.audiz.ui.BackHandler
 import io.github.audiz.ui.LyricsDialog
 import io.github.audiz.ui.SleepTimerDialog
@@ -222,14 +225,15 @@ fun App() {
     MaterialTheme(colorScheme = colors) {
         val screenBgColor = if (isDejaVu) DejaVuColors.ChassisDeep else MaterialTheme.colorScheme.background
         val hazeState = remember { HazeState() }
-        var trackForSourceDialog by remember { mutableStateOf<FullTrackInfo?>(null) }
+        var selectedTrackForSourceDialog by remember { mutableStateOf<FullTrackInfo?>(null) }
+        val trackForSourceDialog = searchViewModel.requestedTrackSourceDialog ?: selectedTrackForSourceDialog
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
             LocalAppDesignStyle provides searchViewModel.appDesignStyle,
             LocalLiquidAccentPalette provides accentPalette,
             io.github.audiz.ai.LocalAiLabelingManager provides searchViewModel.aiLabelingManager,
             io.github.audiz.censor.LocalTrackSourceManager provides searchViewModel.trackSourceOverrideManager,
-            io.github.audiz.censor.LocalOnSelectTrackSource provides { track -> trackForSourceDialog = track }
+            io.github.audiz.censor.LocalOnSelectTrackSource provides { track -> selectedTrackForSourceDialog = track }
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -496,21 +500,6 @@ fun App() {
                         if (targetTrack != null) {
                             playerConfirmDialog = PlayerConfirmDialogState.PermanentDeleteLocalFile(targetTrack)
                         }
-                    } else if (isLocalSubstituted && !searchViewModel.isCurrentTrackSavedToDisk) {
-                        val targetTrack = activeTrack
-                            ?: searchViewModel.plannedNextTrack
-                            ?: searchViewModel.playerTrackId?.let { tid ->
-                                FullTrackInfo(
-                                    id = tid,
-                                    realId = tid,
-                                    title = displayTitle,
-                                    artists = if (displayArtist.isNotBlank()) listOf(FullArtistInfo(id = 0L, name = displayArtist)) else emptyList(),
-                                    coverUri = resolvedCoverUri
-                                )
-                            }
-                        if (targetTrack != null) {
-                            trackForSourceDialog = targetTrack
-                        }
                     } else {
                         searchViewModel.toggleCurrentTrackSaveOrDelete()
                     }
@@ -664,7 +653,7 @@ fun App() {
                                 )
                             }
                         if (targetTrack != null) {
-                            trackForSourceDialog = targetTrack
+                            selectedTrackForSourceDialog = targetTrack
                         }
                     }
                 },
@@ -1735,7 +1724,10 @@ fun App() {
                 io.github.audiz.ui.TrackSourceDialog(
                     track = track,
                     viewModel = searchViewModel,
-                    onDismiss = { trackForSourceDialog = null }
+                    onDismiss = {
+                        selectedTrackForSourceDialog = null
+                        searchViewModel.dismissRequestedTrackSourceDialog()
+                    }
                 )
             }
 
@@ -2405,6 +2397,7 @@ private fun TracksScreenLayer(
             onDownloadAlbum = { searchViewModel.downloadCurrentAlbum() },
             onDownloadLikes = { searchViewModel.downloadLikesPlaylist() },
             onCancelPlaylistDownload = { searchViewModel.cancelPlaylistDownload() },
+            onTogglePlaylistDownloadPause = { searchViewModel.togglePlaylistDownloadPause() },
             onArtistPillClick = { artist ->
                 if (artist.id > 0L) {
                     searchViewModel.loadArtistProfile(
@@ -2522,12 +2515,24 @@ private fun TracksScreenLayer(
             topBar = {
                 // Плавающая шапка Экрана Б (двигается и сжимается вместе с карточкой плейлиста)
                 CompositionLocalProvider(LocalHazeState provides tracksHazeState) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
+                            .padding(top = totalTopMargin, start = 16.dp, end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         renderHeader(false, Modifier)
+                        if (!coordinator.isArtistProfileScreen) {
+                            searchViewModel.activePlaylistDownloadProgress?.let { progress ->
+                                CollectionDownloadPanel(
+                                    progress = progress,
+                                    onTogglePause = searchViewModel::togglePlaylistDownloadPause,
+                                    onCancel = searchViewModel::cancelPlaylistDownload,
+                                    modifier = Modifier.trackListHeaderGlass(isAppThemeDark()),
+                                    containerColor = Color.Transparent
+                                )
+                            }
+                        }
                     }
                 }
             }

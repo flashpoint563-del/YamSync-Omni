@@ -244,6 +244,7 @@ class TrackSourceOverrideManager(
                             activeOverride = override
                         )
                     }
+                    return TrackSourceStatus(activeOverride = override)
                 }
                 TrackSourceMode.YANDEX_ORIGINAL -> {
                     return TrackSourceStatus(
@@ -371,6 +372,13 @@ class TrackSourceOverrideManager(
     ): String? {
         val status = resolveTrackStatus(track = track, allowIndexLoad = allowIndexLoad)
         return if (status.isLocalSubstituted) status.customLocalPath else null
+    }
+
+    internal fun getLinkedLocalPaths(): Set<String> {
+        val manualPaths = synchronized(lock) {
+            overrides.values.filter { it.mode == TrackSourceMode.LOCAL_FILE }.mapNotNull { it.customLocalPath }
+        }
+        return (manualPaths + localTrackResolver.getCustomSourcePaths()).toSet()
     }
 
     private fun loadFromConfig() {

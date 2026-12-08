@@ -248,6 +248,7 @@ fun ArtistTracksList(
     onDownloadAlbum: (() -> Unit)? = null,
     onDownloadLikes: (() -> Unit)? = null,
     onCancelPlaylistDownload: (() -> Unit)? = null,
+    onTogglePlaylistDownloadPause: (() -> Unit)? = null,
     onArtistPillClick: ((FullArtistInfo) -> Unit)? = null,
     isPlaybackQueue: Boolean = true,
     emptyText: String = "Треков не найдено",
@@ -339,7 +340,8 @@ fun ArtistTracksList(
     }
 
     val showAlbumContextCard = albumDetails != null || resolvedContextArtists.isNotEmpty()
-    val showLikesBanner = isLikesPlaylist && albumDetails == null && tracks.isNotEmpty() && !isDejaVu
+    val showLikesBanner = isLikesPlaylist && albumDetails == null && tracks.isNotEmpty() && !isDejaVu &&
+        playlistDownloadProgress?.playlistId != "likes"
     val headerItemsCount = (if (showAlbumContextCard) 1 else 0) + (if (showLikesBanner) 1 else 0)
 
     LaunchedEffect(scrollToTrackRequest, displayRows, isLoading, canLoadMore) {
@@ -373,7 +375,7 @@ fun ArtistTracksList(
         }
     }
 
-    val renderListContent: @Composable (PaddingValues) -> Unit = { listContentPadding ->
+    val renderScrollingList: @Composable (PaddingValues) -> Unit = { listContentPadding ->
         val fabHazeState = remember { HazeState() }
         val listResizing = remember { ListRowResizing() }
         CompositionLocalProvider(LocalListRowResizing provides listResizing) {
@@ -412,7 +414,6 @@ fun ArtistTracksList(
                                     }
                                 },
                                 onDownloadAlbum = onDownloadAlbum,
-                                onCancelDownload = onCancelPlaylistDownload,
                                 onArtistPillClick = onArtistPillClick,
                                 containerColor = cardContainerColor,
                                 borderColor = cardBorderColor,
@@ -431,7 +432,6 @@ fun ArtistTracksList(
                                 tracksCount = maxOf(totalTracksCount, tracks.size),
                                 playlistDownloadProgress = playlistDownloadProgress,
                                 onDownloadLikes = onDownloadLikes,
-                                onCancelDownload = onCancelPlaylistDownload,
                                 containerColor = cardContainerColor,
                                 borderColor = cardBorderColor,
                                 primaryTextColor = primaryTextColor,
@@ -629,6 +629,23 @@ fun ArtistTracksList(
         }
     }
 
+    val renderListContent: @Composable (PaddingValues) -> Unit = { padding ->
+        if (!isDejaVu || playlistDownloadProgress == null) {
+            renderScrollingList(padding)
+        } else {
+            Column(modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+                CollectionDownloadPanel(
+                    progress = playlistDownloadProgress,
+                    onTogglePause = onTogglePlaylistDownloadPause,
+                    onCancel = onCancelPlaylistDownload
+                )
+                renderScrollingList(object : PaddingValues by padding {
+                    override fun calculateTopPadding() = 0.dp
+                })
+            }
+        }
+    }
+
     if (isDejaVu) {
         val renderDejaVuBody: @Composable (Modifier) -> Unit = { bodyModifier ->
             Column(modifier = bodyModifier) {
@@ -689,8 +706,7 @@ fun ArtistTracksList(
                     albumDetails = albumDetails,
                     playlistDownloadProgress = playlistDownloadProgress,
                     onShufflePlayClick = onShufflePlayClick,
-                    onDownloadLikes = onDownloadLikes,
-                    onCancelDownload = onCancelPlaylistDownload
+                    onDownloadLikes = onDownloadLikes
                 )
             }
         }
@@ -804,13 +820,11 @@ private fun DejaVuPlaylistBottomBar(
     albumDetails: AlbumDetailsWithTracks?,
     playlistDownloadProgress: PlaylistDownloadProgress?,
     onShufflePlayClick: (() -> Unit)?,
-    onDownloadLikes: (() -> Unit)?,
-    onCancelDownload: (() -> Unit)?
+    onDownloadLikes: (() -> Unit)?
 ) {
     val isLikesContext = isLikesPlaylist && albumDetails == null
     val likesProgress = playlistDownloadProgress?.takeIf { isLikesContext && it.playlistId == "likes" }
     val isLikesDownloading = likesProgress != null
-    val isThisAlbumDownloading = albumDetails != null && playlistDownloadProgress?.playlistId == "album:${albumDetails.album.id}"
     val showLikesDownloadBtn = isLikesContext && onDownloadLikes != null && !isLikesDownloading
     val isOtherDownloadActive = playlistDownloadProgress != null && !isLikesDownloading
 
@@ -824,13 +838,6 @@ private fun DejaVuPlaylistBottomBar(
             .padding(start = 5.dp, end = 5.dp, bottom = 5.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        if (likesProgress != null) {
-            DejaVuCollectionDownloadProgressBar(
-                progress = likesProgress,
-                onCancel = onCancelDownload
-            )
-        }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -895,14 +902,7 @@ private fun DejaVuPlaylistBottomBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (isThisAlbumDownloading && playlistDownloadProgress != null) {
-                        Text(
-                            text = "DL ${playlistDownloadProgress.downloadedCount}/${playlistDownloadProgress.totalCount}",
-                            style = DejaVuTypography.LcdBadge,
-                            color = DejaVuColors.LcdAmber,
-                            maxLines = 1
-                        )
-                    } else if (!showLikesDownloadBtn && totalMs > 0L && totalCount <= tracks.size) {
+                    if (!showLikesDownloadBtn && totalMs > 0L && totalCount <= tracks.size) {
                         Text(
                             text = formatWinampTime(totalMs),
                             style = DejaVuTypography.LcdBadge,
@@ -928,7 +928,6 @@ private fun AlbumContextHeaderCard(
     playlistDownloadProgress: PlaylistDownloadProgress?,
     onPlayAlbum: () -> Unit,
     onDownloadAlbum: (() -> Unit)?,
-    onCancelDownload: (() -> Unit)?,
     onArtistPillClick: ((FullArtistInfo) -> Unit)?,
     containerColor: Color,
     borderColor: Color,
@@ -1140,12 +1139,7 @@ private fun AlbumContextHeaderCard(
                         }
                     }
 
-                    if (isThisAlbumDownloading && playlistDownloadProgress != null) {
-                        DejaVuCollectionDownloadProgressBar(
-                            progress = playlistDownloadProgress,
-                            onCancel = onCancelDownload
-                        )
-                    } else {
+                    if (!isThisAlbumDownloading) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1362,14 +1356,7 @@ private fun AlbumContextHeaderCard(
                     }
                 }
 
-                if (isThisAlbumDownloading && playlistDownloadProgress != null) {
-                    CollectionDownloadProgressBar(
-                        progress = playlistDownloadProgress,
-                        onCancel = onCancelDownload,
-                        primaryTextColor = primaryTextColor,
-                        secondaryTextColor = secondaryTextColor
-                    )
-                } else {
+                if (!isThisAlbumDownloading) {
                     val count = if (onDownloadAlbum != null) 2 else 1
                     ButtonGroupRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -1474,7 +1461,6 @@ private fun LikesDownloadBannerCard(
     tracksCount: Int,
     playlistDownloadProgress: PlaylistDownloadProgress?,
     onDownloadLikes: (() -> Unit)?,
-    onCancelDownload: (() -> Unit)?,
     containerColor: Color,
     borderColor: Color,
     primaryTextColor: Color,
@@ -1493,14 +1479,7 @@ private fun LikesDownloadBannerCard(
             .border(0.85.dp, borderColor, RoundedCornerShape(20.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        if (isLikesDownloading && playlistDownloadProgress != null) {
-            CollectionDownloadProgressBar(
-                progress = playlistDownloadProgress,
-                onCancel = onCancelDownload,
-                primaryTextColor = primaryTextColor,
-                secondaryTextColor = secondaryTextColor
-            )
-        } else {
+        if (!isLikesDownloading) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1578,197 +1557,12 @@ private fun LikesDownloadBannerCard(
     }
 }
 
-@Composable
-private fun CollectionDownloadProgressBar(
-    progress: PlaylistDownloadProgress,
-    onCancel: (() -> Unit)?,
-    primaryTextColor: Color,
-    secondaryTextColor: Color
-) {
-    val accentPalette = LocalLiquidAccentPalette.current
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (progress.isIndeterminate) {
-                        "Подготовка скачивания..."
-                    } else {
-                        "Скачано ${progress.downloadedCount} из ${progress.totalCount}"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = primaryTextColor
-                )
-                if (progress.currentTrackTitle.isNotBlank()) {
-                    Text(
-                        text = progress.currentTrackTitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = secondaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            if (onCancel != null) {
-                IconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Отменить скачивание",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        if (progress.isIndeterminate) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                color = accentPalette.primary
-            )
-        } else {
-            val fraction = if (progress.totalCount > 0) {
-                (progress.downloadedCount.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
-            } else 0f
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                color = accentPalette.primary
-            )
-        }
-    }
-}
-
-@Composable
-private fun DejaVuCollectionDownloadProgressBar(
-    progress: PlaylistDownloadProgress,
-    onCancel: (() -> Unit)?
-) {
-    WinampLcdBox(
-        modifier = Modifier.fillMaxWidth(),
-        showDotGrid = false
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = if (progress.isIndeterminate) {
-                            "ПОДГОТОВКА СКАЧИВАНИЯ..."
-                        } else {
-                            "СКАЧАНО ${progress.downloadedCount} / ${progress.totalCount}"
-                        },
-                        style = DejaVuTypography.LcdBadge,
-                        color = DejaVuColors.LcdGreenBright,
-                        maxLines = 1
-                    )
-                    if (progress.currentTrackTitle.isNotBlank()) {
-                        Text(
-                            text = progress.currentTrackTitle,
-                            style = DejaVuTypography.LcdTicker.copy(fontSize = 11.5.sp),
-                            color = DejaVuColors.LcdAmber,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (onCancel != null) {
-                    WinampSilverButton(
-                        onClick = onCancel,
-                        minWidth = 34.dp,
-                        minHeight = 34.dp,
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Отменить скачивание",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            if (progress.isIndeterminate) {
-                val infiniteTransition = rememberInfiniteTransition(label = "dejaVuDlIndeterminate")
-                val slide by infiniteTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(1100, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart
-                    ),
-                    label = "dejaVuDlSlide"
-                )
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .winampInsetLcd(
-                            bevelWidth = 1.dp,
-                            backgroundColor = DejaVuColors.LcdPlaylistBackground,
-                            showDotGrid = false
-                        )
-                        .padding(1.dp)
-                ) {
-                    val segWidth = (maxWidth * 0.28f).coerceAtLeast(20.dp)
-                    val travel = (maxWidth - segWidth).coerceAtLeast(0.dp)
-                    Box(
-                        modifier = Modifier
-                            .offset(x = travel * slide)
-                            .width(segWidth)
-                            .fillMaxHeight()
-                            .background(DejaVuColors.LcdGreen)
-                    )
-                }
-            } else {
-                val fraction = if (progress.totalCount > 0) {
-                    (progress.downloadedCount.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
-                } else 0f
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .winampInsetLcd(
-                            bevelWidth = 1.dp,
-                            backgroundColor = DejaVuColors.LcdPlaylistBackground,
-                            showDotGrid = false
-                        )
-                        .padding(1.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .fillMaxHeight()
-                            .background(DejaVuColors.LcdGreen)
-                    )
-                }
-            }
-        }
-    }
-}
+internal fun Modifier.trackListHeaderGlass(isDarkTheme: Boolean): Modifier =
+    liquidGlassOpticalSurface(
+        cornerRadius = 22.dp,
+        variant = LiquidGlassVariant.OPTICAL_GLASS,
+        isDarkTheme = isDarkTheme
+    )
 
 @Composable
 fun ArtistTracksListHeader(
@@ -1958,11 +1752,7 @@ fun ArtistTracksListHeader(
 
     val containerModifier = modifier
         .fillMaxWidth()
-        .liquidGlassOpticalSurface(
-            cornerRadius = 22.dp,
-            variant = LiquidGlassVariant.OPTICAL_GLASS,
-            isDarkTheme = isDarkTheme
-        )
+        .trackListHeaderGlass(isDarkTheme)
         .padding(horizontal = 12.dp, vertical = 8.dp)
 
     Row(

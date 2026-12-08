@@ -953,7 +953,15 @@ actual fun getTracksFromLocalPaths(paths: List<String>): List<FullTrackInfo> {
     return foundTracks
 }
 
-actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String, localFilePath: String?): Boolean {
+internal actual suspend fun confirmExternalAudioDeletion(path: String): Boolean? = null
+
+actual fun deleteTrackFile(
+    basePath: String,
+    artist: String,
+    trackTitle: String,
+    localFilePath: String?,
+    exactPath: Boolean
+): Boolean {
     val fileManager = NSFileManager.defaultManager
     try {
         val cleanLocal = localFilePath?.trim()
@@ -963,7 +971,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
             ?.removeSurrounding("\"")
             ?.removeSurrounding("'")
         if (!cleanLocal.isNullOrBlank()) {
-            val resolved = resolveIosLocalPath(cleanLocal)
+            val resolved = if (exactPath) cleanLocal else resolveIosLocalPath(cleanLocal)
             if (fileManager.fileExistsAtPath(resolved)) {
                 val deleted = fileManager.removeItemAtPath(resolved, error = null)
                 if (deleted) {
@@ -972,6 +980,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
                 }
                 return deleted
             }
+            if (exactPath) return false
             if (basePath.isNotBlank()) {
                 val relPath = "$basePath/$cleanLocal"
                 val resolvedRel = resolveIosLocalPath(relPath)
@@ -986,7 +995,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
             }
         }
 
-        if (basePath.isBlank()) return false
+        if (exactPath || basePath.isBlank()) return false
 
         val artistDirNames = listOfNotNull(
             sanitizeDirName(artist.ifBlank { "Unknown Artist" }),

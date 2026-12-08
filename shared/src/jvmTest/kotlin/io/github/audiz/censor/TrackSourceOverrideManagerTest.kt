@@ -207,6 +207,14 @@ class TrackSourceOverrideManagerTest {
             assertEquals(TrackSubstitutionKind.FCK_CENSOR_AUDIO, forcedFck.kind)
             assertTrue(forcedFck.isOverridden)
 
+            manager.setOverride("888", TrackSourceOverride(mode = TrackSourceMode.FCK_CENSOR))
+            val unavailableFck = manager.resolveTrackStatus(
+                "888", "Uncensored Title", "Artist One", allowIndexLoad = true
+            )
+            assertFalse(unavailableFck.isLocalSubstituted)
+            assertEquals(TrackSourceMode.FCK_CENSOR, unavailableFck.activeOverride?.mode)
+            manager.setOverride("888", TrackSourceOverride(mode = TrackSourceMode.AUTO))
+
             // Ручной выбор YANDEX_ORIGINAL
             manager.setOverride("101", TrackSourceOverride(mode = TrackSourceMode.YANDEX_ORIGINAL))
             val forcedYandex = manager.resolveTrackStatus("101", "Uncensored Title", "Artist One")

@@ -7,6 +7,8 @@ import java.util.prefs.Preferences
 private val prefs: Preferences = Preferences.userRoot().node("MusicDownloader")
 private const val STORAGE_PATH_KEY = "music_storage_path"
 
+internal actual suspend fun confirmExternalAudioDeletion(path: String): Boolean? = null
+
 actual fun getDefaultMusicDir(): String {
     val userHome = System.getProperty("user.home") ?: "."
     return File(userHome, "Music${File.separator}YandexDownloader").absolutePath

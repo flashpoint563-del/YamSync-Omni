@@ -1144,7 +1144,13 @@ actual fun getTracksFromLocalPaths(paths: List<String>): List<FullTrackInfo> {
 
 
 /** Удалить аудиофайл трека с диска (и пустую папку артиста, если файлов больше нет) */
-actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String, localFilePath: String?): Boolean {
+actual fun deleteTrackFile(
+    basePath: String,
+    artist: String,
+    trackTitle: String,
+    localFilePath: String?,
+    exactPath: Boolean
+): Boolean {
     try {
         // 1. Если передан прямой локальный путь
         val rawLocal = localFilePath?.trim()
@@ -1163,7 +1169,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
         }
 
         if (!cleanLocal.isNullOrBlank()) {
-            val resolved = resolveLocalPath(cleanLocal)
+            val resolved = if (exactPath) cleanLocal else resolveLocalPath(cleanLocal)
             val file = File(resolved)
             if (file.exists() && file.isFile) {
                 val parent = file.parentFile
@@ -1183,6 +1189,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
                 }
             }
 
+            if (exactPath) return false
             if (basePath.isNotBlank()) {
                 val relFile = File(basePath, cleanLocal)
                 if (relFile.exists() && relFile.isFile) {
@@ -1203,7 +1210,7 @@ actual fun deleteTrackFile(basePath: String, artist: String, trackTitle: String,
             }
         }
 
-        if (basePath.isBlank()) return false
+        if (exactPath || basePath.isBlank()) return false
 
         val cleanArtist = artist.trim()
         val cleanTitle = trackTitle.trim()

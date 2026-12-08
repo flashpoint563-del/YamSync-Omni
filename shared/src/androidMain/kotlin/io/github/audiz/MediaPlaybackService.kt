@@ -342,10 +342,15 @@ class MediaPlaybackService : MediaLibraryService() {
 
         if (!isLocal) {
             val saved = vm.isCurrentTrackSavedToDisk
+            val linkedOnly = !saved && vm.isCurrentTrackLocalSubstituted
             buttons.add(
-                CommandButton.Builder(if (saved) CommandButton.ICON_CHECK_CIRCLE_FILLED else CommandButton.ICON_PLUS_CIRCLE_UNFILLED)
-                    .setCustomIconResId(if (saved) R.drawable.ic_auto_saved else R.drawable.ic_auto_save)
-                    .setDisplayName(if (saved) "Удалить с устройства" else "Сохранить офлайн")
+                CommandButton.Builder(if (saved || linkedOnly) CommandButton.ICON_CHECK_CIRCLE_FILLED else CommandButton.ICON_PLUS_CIRCLE_UNFILLED)
+                    .setCustomIconResId(if (saved || linkedOnly) R.drawable.ic_auto_saved else R.drawable.ic_auto_save)
+                    .setDisplayName(when {
+                        linkedOnly -> "Выбрать источник в YamSync"
+                        saved -> "Удалить с устройства"
+                        else -> "Сохранить офлайн"
+                    })
                     .setSessionCommand(SessionCommand(ACTION_TOGGLE_SAVE, Bundle.EMPTY))
                     .build()
             )
