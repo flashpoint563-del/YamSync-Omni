@@ -77,7 +77,6 @@ fun DejaVuTrackItemRow(
     actions: TrackItemActions,
     modifier: Modifier = Modifier
 ) {
-    val coverBitmap = rememberCoverBitmap(if (state.trackNumber == null) track.effectiveCoverUri else null, 180)
     val artistsString = remember(track.id, track.artists) { track.artists.joinToString { it.name } }
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -101,13 +100,6 @@ fun DejaVuTrackItemRow(
         modifier = modifier
             .fillMaxWidth()
             .background(rowBg)
-            .drawBehind {
-                drawRect(
-                    color = if (state.isActive) DejaVuColors.LcdCyan.copy(alpha = 0.45f) else DejaVuColors.BevelDark,
-                    topLeft = Offset(0f, size.height - 1.dp.toPx()),
-                    size = Size(size.width, 1.dp.toPx())
-                )
-            }
             .clickable(role = Role.Button) {
                 if (state.isActive) actions.onTogglePlayPause() else actions.onPlay()
             }
@@ -121,91 +113,34 @@ fun DejaVuTrackItemRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (state.trackNumber != null) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 36.dp, height = 40.dp)
-                        .winampInsetLcd(
-                            bevelWidth = 1.dp,
-                            backgroundColor = if (state.isActive) DejaVuColors.PlaylistSelectedBg else DejaVuColors.LcdBackground,
-                            showDotGrid = false
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (state.isActive) {
-                        if (state.isPlaying) {
-                            NowPlayingIndicator(
-                                isPlaying = true,
-                                color = DejaVuColors.PlaylistActiveText,
-                                maxHeight = 14.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Воспроизвести",
-                                tint = DejaVuColors.PlaylistActiveText,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "${state.trackNumber}.",
-                            style = DejaVuTypography.PlaylistRow.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (state.isHighlighted) DejaVuColors.PlaylistCurrentAccent else DejaVuColors.LcdGreenMuted,
-                            maxLines = 1
-                        )
-                    }
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .winampInsetLcd(bevelWidth = 1.dp, showDotGrid = false)
-                        .padding(1.5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (coverBitmap != null) {
-                        Image(
-                            bitmap = coverBitmap,
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.MusicNote,
-                            contentDescription = null,
-                            tint = DejaVuColors.LcdGreenMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    if (state.isActive) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.55f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (state.isPlaying) {
-                                NowPlayingIndicator(
-                                    isPlaying = true,
-                                    color = DejaVuColors.PlaylistCurrentAccent,
-                                    maxHeight = 14.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = "Воспроизвести",
-                                    tint = DejaVuColors.PlaylistCurrentAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
+            Box(
+                modifier = Modifier.width(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    state.isActive && state.isPlaying -> NowPlayingIndicator(
+                        isPlaying = true,
+                        color = titleColor,
+                        maxHeight = 14.dp
+                    )
+                    state.isActive -> Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Активный трек",
+                        tint = titleColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    state.trackNumber != null -> Text(
+                        text = "${state.trackNumber}.",
+                        style = DejaVuTypography.PlaylistRow,
+                        color = artistColor,
+                        maxLines = 1
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = artistColor,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
 
@@ -318,8 +253,10 @@ fun DejaVuTrackItemRow(
 
                 Text(
                     text = durationText,
-                    style = DejaVuTypography.LcdBadge.copy(fontSize = 11.sp),
-                    color = if (state.isActive) DejaVuColors.PlaylistActiveText else DejaVuColors.LcdAmber,
+                    style = DejaVuTypography.PlaylistRow.copy(fontSize = 11.sp),
+                    color = titleColor,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier.widthIn(min = 45.dp),
                     maxLines = 1
                 )
 
@@ -333,7 +270,7 @@ fun DejaVuTrackItemRow(
                     Box {
                         Box(
                             modifier = Modifier
-                                .size(width = 36.dp, height = 44.dp)
+                                .size(48.dp)
                                 .clickable(role = Role.Button) { menuExpanded = true }
                                 .pointerHoverIcon(PointerIcon.Hand),
                             contentAlignment = Alignment.Center

@@ -31,20 +31,20 @@ import yandexmusicdownloader.shared.generated.resources.pix_cyrillic
 @Immutable
 object DejaVuColors {
     // 1. Металлический корпус (Deep Indigo-Slate Winamp Chassis)
-    val ChassisDeep = Color(0xFF141624)
-    val ChassisSurface = Color(0xFF1E2034)
-    val ChassisElevated = Color(0xFF282B44)
-    val ChassisPressed = Color(0xFF161828)
+    val ChassisDeep = Color(0xFF17191F)
+    val ChassisSurface = Color(0xFF252932)
+    val ChassisElevated = Color(0xFF303540)
+    val ChassisPressed = Color(0xFF1A1D24)
 
     // 2. 3D-фаски корпуса
-    val BevelLight = Color(0xFF565B82)
-    val BevelSoftLight = Color(0xFF3E4366)
-    val BevelDark = Color(0xFF0C0D18)
-    val BevelDeepShadow = Color(0xFF05060C)
+    val BevelLight = Color(0xFF606976)
+    val BevelSoftLight = Color(0xFF424B57)
+    val BevelDark = Color(0xFF101217)
+    val BevelDeepShadow = Color(0xFF080A0F)
 
     // 3. Титульная полоса (Winamp Titlebar + золотисто-оливковые рёбра)
-    val TitleBarBackground = Color(0xFF1C1E32)
-    val TitleBarInactiveBackground = Color(0xFF232536)
+    val TitleBarBackground = Color(0xFF262B35)
+    val TitleBarInactiveBackground = Color(0xFF2B3038)
     val TitleRibHighlight = Color(0xFFD5BC6B)
     val TitleRibMid = Color(0xFF9E8440)
     val TitleRibShadow = Color(0xFF473A18)
@@ -66,19 +66,19 @@ object DejaVuColors {
 
     // 5. LCD-экраны (чёрный фон + фосфорные сегменты)
     val LcdBackground = Color(0xFF050708)
-    val LcdSubGrid = Color(0xFF13241B)
+    val LcdSubGrid = Color(0xFF102017)
     val LcdUnlitSegment = Color(0xFF0D1E14)
-    val LcdPlaylistBackground = Color(0xFF030405)
+    val LcdPlaylistBackground = Color(0xFF080A0A)
 
-    val LcdGreenBright = Color(0xFF00FF44)
-    val LcdGreen = Color(0xFF00E038)
+    val LcdGreenBright = Color(0xFF62F27A)
+    val LcdGreen = Color(0xFF76DE86)
     val LcdGreenDim = Color(0xFF174F25)
     val LcdGreenMuted = Color(0xFF5FA874)
 
-    val LcdAmber = Color(0xFFFFE047)
+    val LcdAmber = Color(0xFFE4BD64)
     val LcdAmberDim = Color(0xFF5C4E14)
     val LcdRed = Color(0xFFFF3B30)
-    val LcdCyan = Color(0xFF38BDF8)
+    val LcdCyan = Color(0xFF7399B6)
 
     // 6. Спектральный градиент (снизу вверх: зелёный -> салатовый -> жёлтый -> красный)
     val SpectrumLow = Color(0xFF00E640)
@@ -95,15 +95,15 @@ object DejaVuColors {
 
     val EqTrackYellowTop = Color(0xFFFFE44D)
     val EqTrackYellowBottom = Color(0xFFD8A81E)
-    val EqCurveYellow = Color(0xFFFFE047)
+    val EqCurveYellow = Color(0xFFE4BD64)
 
     // 8. Текст и выделение в списке треков (Playlist Editor)
     val TextPrimary = Color(0xFFE7ECF8)
     val TextSecondary = Color(0xFF9FA8C7)
-    val PlaylistTrackGreen = Color(0xFF00E63A)
-    val PlaylistSelectedBg = Color(0xFF122C5E)
+    val PlaylistTrackGreen = Color(0xFF98DD9D)
+    val PlaylistSelectedBg = Color(0xFF29415A)
     val PlaylistActiveText = Color(0xFFFFFFFF)
-    val PlaylistCurrentAccent = Color(0xFFFFE047)
+    val PlaylistCurrentAccent = Color(0xFFE4BD64)
 
     // 9. Светодиоды (LED indicators)
     val LedGreenOn = Color(0xFF00FF4C)
@@ -131,7 +131,7 @@ object DejaVuDimens {
     val MiniButtonSize: Dp = 42.dp
     val TitleBarHeight: Dp = 28.dp
     val SliderTouchHeight: Dp = 44.dp
-    val EqSliderTouchWidth: Dp = 36.dp
+    val EqSliderTouchWidth: Dp = 48.dp
 }
 
 @Composable
@@ -185,10 +185,8 @@ object DejaVuTypography {
             letterSpacing = 0.4.sp,
         )
 
-    val PlaylistRow: TextStyle
-        @Composable
-        get() = TextStyle(
-            fontFamily = rememberDejaVuPixelFontFamily(),
+    val PlaylistRow: TextStyle = TextStyle(
+            fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Medium,
             fontSize = 13.sp,
             lineHeight = 17.sp,

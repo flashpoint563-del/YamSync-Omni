@@ -90,7 +90,8 @@ fun WinampTitleBar(
     onMinimize: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     leadingContent: (@Composable RowScope.() -> Unit)? = null,
-    trailingContent: (@Composable RowScope.() -> Unit)? = null
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
+    faceHeight: Dp = barHeight
 ) {
     val bgColor = if (isActive) DejaVuColors.TitleBarBackground else DejaVuColors.TitleBarInactiveBackground
     val titleColor = if (isActive) DejaVuColors.TitleText else DejaVuColors.TitleTextInactive
@@ -113,17 +114,15 @@ fun WinampTitleBar(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
-            .background(bgColor)
             .drawBehind {
+                val height = faceHeight.toPx().coerceAtMost(size.height)
+                val top = (size.height - height) / 2f
+                drawRect(bgColor, Offset(0f, top), Size(size.width, height))
+                drawRect(DejaVuColors.BevelSoftLight, Offset(0f, top), Size(size.width, 1.dp.toPx()))
                 drawRect(
-                    color = DejaVuColors.BevelSoftLight,
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, 1.dp.toPx())
-                )
-                drawRect(
-                    color = DejaVuColors.BevelDeepShadow,
-                    topLeft = Offset(0f, size.height - 1.dp.toPx()),
-                    size = Size(size.width, 1.dp.toPx())
+                    DejaVuColors.BevelDeepShadow,
+                    Offset(0f, top + height - 1.dp.toPx()),
+                    Size(size.width, 1.dp.toPx())
                 )
             }
             .then(dragModifier)
@@ -324,22 +323,15 @@ fun WinampLedDot(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val center = Offset(w / 2f, h / 2f)
         if (active) {
-            val haloRadius = maxOf(w, h) * 1.55f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        glowColor.copy(alpha = 0.82f),
-                        glowColor.copy(alpha = 0.32f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = haloRadius
-                ),
-                radius = haloRadius,
-                center = center
-            )
+            if (glowColor != Color.Transparent) {
+                val halo = 0.5.dp.toPx()
+                drawRect(
+                    color = glowColor.copy(alpha = glowColor.alpha * 0.35f),
+                    topLeft = Offset(-halo, -halo),
+                    size = Size(w + halo * 2f, h + halo * 2f)
+                )
+            }
             val border = 0.5.dp.toPx()
             drawRect(
                 color = DejaVuColors.BevelDeepShadow.copy(alpha = 0.45f),
@@ -348,7 +340,7 @@ fun WinampLedDot(
             )
             drawRect(color = activeColor, topLeft = Offset.Zero, size = Size(w, h))
             drawRect(
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.38f),
                 topLeft = Offset(0f, 0f),
                 size = Size(w * 0.45f, h * 0.45f)
             )
@@ -375,6 +367,7 @@ fun WinampSilverButton(
     minWidth: Dp = DejaVuDimens.MinTouchTarget,
     minHeight: Dp = DejaVuDimens.MinTouchTarget,
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+    faceVerticalInset: Dp = 0.dp,
     content: @Composable RowScope.() -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -389,7 +382,7 @@ fun WinampSilverButton(
             .defaultMinSize(minWidth = minWidth, minHeight = minHeight)
             .alpha(if (enabled) 1f else 0.52f)
             .clip(DejaVuShapes.ControlShape)
-            .winampSilverBevel(pressed = effectivePressed, bevelWidth = 1.5.dp)
+
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -401,6 +394,8 @@ fun WinampSilverButton(
                 }
             )
             .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .padding(vertical = faceVerticalInset)
+            .winampSilverBevel(pressed = effectivePressed, bevelWidth = 1.5.dp)
             .padding(contentPadding),
         contentAlignment = Alignment.Center
     ) {
@@ -1480,7 +1475,8 @@ fun WinampSeekBar(
     modifier: Modifier = Modifier,
     onSeekStart: ((Float) -> Unit)? = null,
     enabled: Boolean = true,
-    progressProvider: (() -> Float)? = null
+    progressProvider: (() -> Float)? = null,
+    touchHeight: Dp = 36.dp
 ) {
     val currentOnStart by rememberUpdatedState(onSeekStart)
     val currentOnChange by rememberUpdatedState(onSeekChange)
@@ -1491,7 +1487,7 @@ fun WinampSeekBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(touchHeight)
             .alpha(if (enabled) 1f else 0.45f)
             .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
             .pointerInput(enabled) {
@@ -1723,7 +1719,6 @@ fun WinampVerticalEqSlider(
     modifier: Modifier = Modifier,
     trackHeight: Dp = 118.dp
 ) {
-    val currentEnabled by rememberUpdatedState(enabled)
     val currentOnGainChange by rememberUpdatedState(onGainChange)
     val haptic = LocalHapticFeedback.current
 
@@ -1766,9 +1761,9 @@ fun WinampVerticalEqSlider(
                     }
                 )
                 .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
-                .pointerInput(Unit) {
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
                     awaitEachGesture {
-                        if (!currentEnabled) return@awaitEachGesture
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val thumbHalfH = 8.dp.toPx()

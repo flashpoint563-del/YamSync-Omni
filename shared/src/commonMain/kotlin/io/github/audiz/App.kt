@@ -786,6 +786,9 @@ fun App() {
                 with(density) { bottomOverlayHeightPx.toDp() }
             } else fallbackBottomOverlayDp
             val floatingBottomContentPadding = measuredBottomOverlayDp + 14.dp
+            val dejaVuCollapsedTravelPx = (screenHeightPx - bottomOverlayHeightPx)
+                .coerceAtLeast(0f)
+                .takeIf { bottomOverlayHeightPx > 0 } ?: collapsedY
 
             val hasParentTrackList = searchViewModel.hasParentTrackList
             val isBackGoingToFolderBrowser = !hasParentTrackList && searchViewModel.tracksListOrigin == TracksListOrigin.FOLDER_BROWSER && searchViewModel.activeBrowsedFolderSource != null
@@ -957,7 +960,7 @@ fun App() {
                         state = playerBarState,
                         actions = playerBarActions,
                         morphProgressProvider = liquidMorphProgressProvider,
-                        collapsedTravelPx = collapsedY
+                        collapsedTravelPx = if (isDejaVu) dejaVuCollapsedTravelPx else collapsedY
                     )
                 }
             }
@@ -1563,6 +1566,7 @@ fun App() {
                                 updateMobilePlayerExpanded(false)
                             },
                             morphProgressProvider = liquidMorphProgressProvider,
+                            collapsedTravelPx = dejaVuCollapsedTravelPx,
                             queueTracks = searchViewModel.activeQueueTracks,
                             onSelectQueueTrack = { track ->
                                 searchViewModel.playTrackFromActiveQueue(track)
