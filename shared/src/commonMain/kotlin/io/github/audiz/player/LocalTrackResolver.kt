@@ -11,7 +11,9 @@ import io.github.audiz.sanitizeKeepSpaces
 import io.github.audiz.saveFolderScanCache
 import io.github.audiz.scanDownloadedTrackPaths
 import io.github.audiz.scanDownloadedTracks
+import androidx.compose.runtime.mutableStateOf
 import io.github.audiz.synchronized
+import io.github.audiz.loadYandexTrackIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,13 +65,23 @@ class LocalTrackResolver(
         }
     }
 
-    private var localCacheVersion: Long = -1L
-    private val downloadedPathCache = mutableMapOf<String, String>()
-    private val downloadedIndex = mutableMapOf<String, String>()
+    private data class Revision(val generation: Long, val global: Long)
+    private data class DownloadedSnapshot(
+        val revision: Revision,
+        val storagePath: String,
+        val paths: Map<String, String>,
+        val yandexIds: Map<String, String>
+    )
+    private data class PlaybackSnapshot(val revision: Revision, val index: LocalTrackMatcher.LocalLibraryMatchIndex)
 
-    private var playbackCacheVersion: Long = -1L
-    private var playbackMatchIndex: LocalTrackMatcher.LocalLibraryMatchIndex? = null
-    private val playbackResolutionCache = mutableMapOf<String, LocalTrackResolution?>()
+    private val downloadedSnapshot = mutableStateOf<DownloadedSnapshot?>(null)
+    private var playbackSnapshot: PlaybackSnapshot? = null
+    private val playbackResolutionCache = linkedMapOf<String, LocalTrackResolution?>()
+    private val downloadedBuildLock = Any()
+    private val playbackBuildLock = Any()
+    private var generation = 0L
+
+    private fun revision() = Revision(generation, globalCacheVersion)
 
     private val cacheLock = Any()
 
@@ -80,8 +92,10 @@ class LocalTrackResolver(
     var onIndexWarmed: (() -> Unit)? = null
 
     private fun triggerBackgroundWarmUp() {
-        if (isWarmingUpBackground) return
-        isWarmingUpBackground = true
+        synchronized(cacheLock) {
+            if (isWarmingUpBackground) return
+            isWarmingUpBackground = true
+        }
         backgroundScope.launch(DispatcherIO) {
             try {
                 warmUp()
@@ -94,12 +108,8 @@ class LocalTrackResolver(
 
     fun invalidateCache() {
         synchronized(cacheLock) {
-            downloadedPathCache.clear()
-            downloadedIndex.clear()
-            localCacheVersion = -1L
-            playbackMatchIndex = null
+            generation++
             playbackResolutionCache.clear()
-            playbackCacheVersion = -1L
         }
     }
 
@@ -120,58 +130,74 @@ class LocalTrackResolver(
      * Быстрая загрузка карты всех скачанных аудиофайлов основной библиотеки в память.
      * Предотвращает системные вызовы stat/access во время анимации скролла списка.
      */
-    private fun ensureIndexLoaded() {
-        synchronized(cacheLock) {
-            if (localCacheVersion == globalCacheVersion) return
-            downloadedPathCache.clear()
-            downloadedIndex.clear()
-            localCacheVersion = globalCacheVersion
-
+    private fun ensureIndexLoaded(): DownloadedSnapshot = synchronized(downloadedBuildLock) build@{
+        while (true) {
+            val target = synchronized(cacheLock) { revision() }
+            downloadedSnapshot.value?.takeIf { it.revision == target }?.let { return@build it }
             val storagePath = getMusicStoragePath().trim()
-            if (storagePath.isBlank()) return
+            val built = DownloadedSnapshot(
+                target,
+                storagePath,
+                scanDownloadedIndex(storagePath),
+                loadYandexTrackIndex(storagePath)
+            )
+            val published = synchronized(cacheLock) {
+                if (revision() != target) false else {
+                    downloadedSnapshot.value = built
+                    true
+                }
+            }
+            if (published) return@build built
+        }
+        error("Unreachable")
+    }
 
-            try {
-                val paths = scanDownloadedTrackPaths(storagePath)
-                val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_")
-                for (p in paths) {
-                    val fileName = p.substringAfterLast('/')
-                    val rawName = fileName.substringBeforeLast('.')
+    private fun scanDownloadedIndex(storagePath: String): Map<String, String> {
+        val downloadedIndex = mutableMapOf<String, String>()
+        if (storagePath.isBlank()) return emptyMap()
 
-                    var artist = ""
-                    var title = rawName
-                    for (delim in delimiters) {
-                        if (rawName.contains(delim)) {
-                            val parts = rawName.split(delim, limit = 2)
-                            artist = parts[0].trim()
-                            title = parts[1].trim()
-                            break
-                        }
-                    }
+        try {
+            val paths = scanDownloadedTrackPaths(storagePath)
+            val delimiters = listOf(" — ", " – ", " - ", "_—_", "_-_")
+            for (p in paths) {
+                val fileName = p.substringAfterLast('/')
+                val rawName = fileName.substringBeforeLast('.')
 
-                    if (artist.isBlank()) {
-                        val parent = p.substringBeforeLast('/').substringAfterLast('/')
-                        val ignoreParents = setOf("hq", "lq", "yamsync", "music", "yandexdownloader", "download", "downloads")
-                        if (parent.lowercase() !in ignoreParents) {
-                            artist = parent
-                        }
-                    }
-
-                    val cleanTitle = title.trim().lowercase()
-                    val cleanArtist = artist.trim().lowercase()
-                    val cleanRaw = rawName.trim().lowercase()
-
-                    if (cleanTitle.isNotBlank()) {
-                        if (cleanArtist.isNotBlank()) {
-                            downloadedIndex["$cleanArtist::$cleanTitle"] = p
-                            downloadedIndex["$cleanArtist — $cleanTitle"] = p
-                            downloadedIndex["$cleanArtist - $cleanTitle"] = p
-                        }
-                        downloadedIndex[cleanTitle] = p
-                        downloadedIndex[cleanRaw] = p
+                var artist = ""
+                var title = rawName
+                for (delim in delimiters) {
+                    if (rawName.contains(delim)) {
+                        val parts = rawName.split(delim, limit = 2)
+                        artist = parts[0].trim()
+                        title = parts[1].trim()
+                        break
                     }
                 }
-            } catch (_: Throwable) {}
-        }
+
+                if (artist.isBlank()) {
+                    val parent = p.substringBeforeLast('/').substringAfterLast('/')
+                    val ignoreParents = setOf("hq", "lq", "yamsync", "music", "yandexdownloader", "download", "downloads")
+                    if (parent.lowercase() !in ignoreParents) {
+                        artist = parent
+                    }
+                }
+
+                val cleanTitle = title.trim().lowercase()
+                val cleanArtist = artist.trim().lowercase()
+                val cleanRaw = rawName.trim().lowercase()
+
+                if (cleanTitle.isNotBlank()) {
+                    if (cleanArtist.isNotBlank()) {
+                        downloadedIndex["$cleanArtist::$cleanTitle"] = p
+                        downloadedIndex["$cleanArtist — $cleanTitle"] = p
+                        downloadedIndex["$cleanArtist - $cleanTitle"] = p
+                    }
+                    downloadedIndex[cleanTitle] = p
+                    downloadedIndex[cleanRaw] = p
+                }
+            }
+        } catch (_: Throwable) {}
+        return downloadedIndex
     }
 
     /**
@@ -179,85 +205,118 @@ class LocalTrackResolver(
      * 1) Треки из "Моих папок и плейлистов" (CUSTOM_SOURCE).
      * 2) Треки из основной библиотеки загрузок (DOWNLOADED_LIBRARY).
      */
-    private fun ensurePlaybackIndexLoaded(): LocalTrackMatcher.LocalLibraryMatchIndex {
-        synchronized(cacheLock) {
-            val existing = playbackMatchIndex
-            if (existing != null && playbackCacheVersion == globalCacheVersion) {
-                return existing
+    private fun ensurePlaybackIndexLoaded(): PlaybackSnapshot = synchronized(playbackBuildLock) build@{
+        while (true) {
+            val (target, existing) = synchronized(cacheLock) {
+                val current = revision()
+                current to playbackSnapshot?.takeIf { it.revision == current }
             }
-            playbackResolutionCache.clear()
-            playbackCacheVersion = globalCacheVersion
+            if (existing != null) return@build existing
+            val built = PlaybackSnapshot(target, buildPlaybackIndex())
+            val published = synchronized(cacheLock) {
+                if (revision() != target) false else {
+                    playbackSnapshot = built
+                    playbackResolutionCache.clear()
+                    true
+                }
+            }
+            if (published) {
+                onIndexWarmed?.let { callback -> backgroundScope.launch(Dispatchers.Main) { callback() } }
+                return@build built
+            }
+        }
+        error("Unreachable")
+    }
 
-            val candidates = mutableListOf<LocalTrackCandidate>()
-            val seenPaths = HashSet<String>()
+    private fun cachedMatch(
+        snapshot: PlaybackSnapshot,
+        key: String,
+        calculate: (LocalTrackMatcher.LocalLibraryMatchIndex) -> LocalTrackResolution?
+    ): LocalTrackResolution? {
+        synchronized(cacheLock) {
+            if (snapshot === playbackSnapshot && playbackResolutionCache.containsKey(key)) {
+                return playbackResolutionCache[key]
+            }
+        }
+        val result = calculate(snapshot.index)
+        synchronized(cacheLock) {
+            if (snapshot === playbackSnapshot && revision() == snapshot.revision) {
+                if (playbackResolutionCache.size >= 4096) {
+                    playbackResolutionCache.remove(playbackResolutionCache.keys.first())
+                }
+                playbackResolutionCache[key] = result
+            }
+        }
+        return result
+    }
 
-            // 1. Пользовательские папки, отдельные файлы и плейлисты ("Мои папки и плейлисты")
+    private fun buildPlaybackIndex(): LocalTrackMatcher.LocalLibraryMatchIndex {
+        val candidates = mutableListOf<LocalTrackCandidate>()
+        val seenPaths = HashSet<String>()
+
+        // 1. Пользовательские папки, отдельные файлы и плейлисты ("Мои папки и плейлисты")
+        try {
+            val customEntries = getCustomSourceEntries?.invoke().orEmpty()
+            for (entry in customEntries) {
+                val path = (entry.track.realId ?: entry.track.id.removePrefix("local:")).replace('\\', '/')
+                if (path.isBlank() || !seenPaths.add(path)) continue
+                val artist = entry.track.artists.joinToString(", ") { it.name }.trim()
+                    .let { if (it.equals("Unknown Artist", ignoreCase = true)) "" else it }
+                val title = entry.track.title.trim()
+                if (title.isBlank()) continue
+                candidates.add(
+                    LocalTrackCandidate(
+                        filePath = path,
+                        artist = artist,
+                        title = title,
+                        durationMs = entry.track.durationMs,
+                        yandexTrackId = entry.track.yandexTrackId,
+                        source = LocalMatchSource.CUSTOM_SOURCE,
+                        sourceName = entry.sourceName,
+                        sourceOrder = entry.sourceOrder,
+                        qualityRank = LocalTrackMatcher.qualityRankForPath(path)
+                    )
+                )
+            }
+        } catch (_: Throwable) {}
+
+        // 2. Скачанные треки основной папки хранилища
+        val storagePath = getMusicStoragePath().trim()
+        if (storagePath.isNotBlank()) {
             try {
-                val customEntries = getCustomSourceEntries?.invoke().orEmpty()
-                for (entry in customEntries) {
-                    val path = (entry.track.realId ?: entry.track.id.removePrefix("local:")).replace('\\', '/')
+                val cached = loadFolderScanCache(storagePath, storagePath)
+                val downloadedTracks = if (cached.isNotEmpty() || isFolderScanRecentlyVerified(storagePath)) {
+                    cached
+                } else {
+                    val scanned = scanDownloadedTracks(storagePath)
+                    saveFolderScanCache(storagePath, storagePath, scanned)
+                    scanned
+                }
+                for (track in downloadedTracks) {
+                    val path = (track.realId ?: track.id.removePrefix("local:")).replace('\\', '/')
                     if (path.isBlank() || !seenPaths.add(path)) continue
-                    val artist = entry.track.artists.joinToString(", ") { it.name }.trim()
+                    val artist = track.artists.joinToString(", ") { it.name }.trim()
                         .let { if (it.equals("Unknown Artist", ignoreCase = true)) "" else it }
-                    val title = entry.track.title.trim()
+                    val title = track.title.trim()
                     if (title.isBlank()) continue
                     candidates.add(
                         LocalTrackCandidate(
                             filePath = path,
                             artist = artist,
                             title = title,
-                            durationMs = entry.track.durationMs,
-                            yandexTrackId = entry.track.yandexTrackId,
-                            source = LocalMatchSource.CUSTOM_SOURCE,
-                            sourceName = entry.sourceName,
-                            sourceOrder = entry.sourceOrder,
+                            durationMs = track.durationMs,
+                            yandexTrackId = track.yandexTrackId,
+                            source = LocalMatchSource.DOWNLOADED_LIBRARY,
+                            sourceName = null,
+                            sourceOrder = 10_000,
                             qualityRank = LocalTrackMatcher.qualityRankForPath(path)
                         )
                     )
                 }
             } catch (_: Throwable) {}
-
-            // 2. Скачанные треки основной папки хранилища
-            val storagePath = getMusicStoragePath().trim()
-            if (storagePath.isNotBlank()) {
-                try {
-                    val cached = loadFolderScanCache(storagePath, storagePath)
-                    val downloadedTracks = if (cached.isNotEmpty() || isFolderScanRecentlyVerified(storagePath)) {
-                        cached
-                    } else {
-                        val scanned = scanDownloadedTracks(storagePath)
-                        saveFolderScanCache(storagePath, storagePath, scanned)
-                        scanned
-                    }
-                    for (track in downloadedTracks) {
-                        val path = (track.realId ?: track.id.removePrefix("local:")).replace('\\', '/')
-                        if (path.isBlank() || !seenPaths.add(path)) continue
-                        val artist = track.artists.joinToString(", ") { it.name }.trim()
-                            .let { if (it.equals("Unknown Artist", ignoreCase = true)) "" else it }
-                        val title = track.title.trim()
-                        if (title.isBlank()) continue
-                        candidates.add(
-                            LocalTrackCandidate(
-                                filePath = path,
-                                artist = artist,
-                                title = title,
-                                durationMs = track.durationMs,
-                                yandexTrackId = track.yandexTrackId,
-                                source = LocalMatchSource.DOWNLOADED_LIBRARY,
-                                sourceName = null,
-                                sourceOrder = 10_000,
-                                qualityRank = LocalTrackMatcher.qualityRankForPath(path)
-                            )
-                        )
-                    }
-                } catch (_: Throwable) {}
-            }
-
-            val built = LocalTrackMatcher.LocalLibraryMatchIndex(candidates)
-            playbackMatchIndex = built
-            onIndexWarmed?.let { callback -> backgroundScope.launch(Dispatchers.Main) { callback() } }
-            return built
         }
+
+        return LocalTrackMatcher.LocalLibraryMatchIndex(candidates)
     }
 
     fun warmUp() {
@@ -269,7 +328,7 @@ class LocalTrackResolver(
         getCustomSourceEntries?.invoke().orEmpty().map { entry -> entry.track.realId ?: entry.track.id }
 
     fun isPlaybackIndexReady(): Boolean = synchronized(cacheLock) {
-        playbackMatchIndex != null && playbackCacheVersion == globalCacheVersion
+        playbackSnapshot?.revision == revision()
     }
 
     /**
@@ -303,30 +362,25 @@ class LocalTrackResolver(
             }
         }
 
-        return synchronized(cacheLock) {
-            if (playbackCacheVersion != globalCacheVersion || playbackMatchIndex == null) {
-                triggerBackgroundWarmUp()
-                return@synchronized null
-            }
-            val index = playbackMatchIndex ?: return@synchronized null
-            if (playbackResolutionCache.containsKey(cacheKey)) {
-                return@synchronized playbackResolutionCache[cacheKey]
-            }
+        val snapshot = synchronized(cacheLock) { playbackSnapshot?.takeIf { it.revision == revision() } }
+        if (snapshot == null) {
+            triggerBackgroundWarmUp()
+            return null
+        }
+        return cachedMatch(snapshot, cacheKey) { index ->
             val queries = buildList {
                 if (cleanTitle.isNotBlank()) {
                     add(TrackMatchQuery(trackId = trackId, artist = cleanArtist, title = cleanTitle, durationMs = durationMs))
                 }
                 addAll(alternativeQueries)
             }
-            val match = index.findBestMatch(
+            index.findBestMatch(
                 queries = queries,
                 allowFuzzy = allowFuzzy,
                 prioritizeCustomSources = true,
                 includeCustomSources = true,
                 includeDownloadedLibrary = false
             )
-            playbackResolutionCache[cacheKey] = match
-            match
         }
     }
 
@@ -375,40 +429,20 @@ class LocalTrackResolver(
             }
         }
 
-        val resolved = synchronized(cacheLock) {
-            if (playbackCacheVersion == globalCacheVersion && playbackResolutionCache.containsKey(cacheKey)) {
-                playbackResolutionCache[cacheKey]
-            } else {
-                val index = ensurePlaybackIndexLoaded()
-                val match = index.findBestMatch(
-                    queries = queries,
-                    allowFuzzy = allowFuzzy,
-                    prioritizeCustomSources = true,
-                    includeCustomSources = true,
-                    includeDownloadedLibrary = false
-                )
-                playbackResolutionCache[cacheKey] = match
-                match
-            }
-        } ?: return null
-
-        if (localFileExists(resolved.filePath)) {
-            return resolved
-        }
-
-        invalidateCache()
-        val retried = synchronized(cacheLock) {
-            val index = ensurePlaybackIndexLoaded()
-            val match = index.findBestMatch(
+        fun resolve() = cachedMatch(ensurePlaybackIndexLoaded(), cacheKey) { index ->
+            index.findBestMatch(
                 queries = queries,
                 allowFuzzy = allowFuzzy,
                 prioritizeCustomSources = true,
                 includeCustomSources = true,
                 includeDownloadedLibrary = false
             )
-            playbackResolutionCache[cacheKey] = match
-            match
         }
+
+        val resolved = resolve() ?: return null
+        if (localFileExists(resolved.filePath)) return resolved
+        invalidateCache()
+        val retried = resolve()
         return retried?.takeIf { localFileExists(it.filePath) }
     }
 
@@ -476,41 +510,20 @@ class LocalTrackResolver(
             }
         }
 
-        val resolved = synchronized(cacheLock) {
-            if (playbackCacheVersion == globalCacheVersion && playbackResolutionCache.containsKey(cacheKey)) {
-                playbackResolutionCache[cacheKey]
-            } else {
-                val index = ensurePlaybackIndexLoaded()
-                val match = index.findBestMatch(
-                    queries = queries,
-                    allowFuzzy = allowFuzzy,
-                    prioritizeCustomSources = prioritizeCustom,
-                    includeCustomSources = true,
-                    includeDownloadedLibrary = true
-                )
-                playbackResolutionCache[cacheKey] = match
-                match
-            }
-        } ?: return null
-
-        if (localFileExists(resolved.filePath)) {
-            return resolved
-        }
-
-        // Файл исчез с диска: сбрасываем кеш и пробуем один раз переиндексировать
-        invalidateCache()
-        val retried = synchronized(cacheLock) {
-            val index = ensurePlaybackIndexLoaded()
-            val match = index.findBestMatch(
+        fun resolve() = cachedMatch(ensurePlaybackIndexLoaded(), cacheKey) { index ->
+            index.findBestMatch(
                 queries = queries,
                 allowFuzzy = allowFuzzy,
                 prioritizeCustomSources = prioritizeCustom,
                 includeCustomSources = true,
                 includeDownloadedLibrary = true
             )
-            playbackResolutionCache[cacheKey] = match
-            match
         }
+
+        val resolved = resolve() ?: return null
+        if (localFileExists(resolved.filePath)) return resolved
+        invalidateCache()
+        val retried = resolve()
         return retried?.takeIf { localFileExists(it.filePath) }
     }
 
@@ -551,30 +564,29 @@ class LocalTrackResolver(
      * Получить абсолютный путь к скачанному треку, если он существует.
      * Результаты кэшируются в памяти, полностью исключая системные вызовы диска при скролле.
      */
-    fun getDownloadedTrackPath(artist: String, title: String): String? {
-        val cleanArtist = artist.trim()
-        val cleanTitle = title.trim()
-        if (cleanTitle.isBlank()) return null
-        val cacheKey = "$cleanArtist::$cleanTitle"
+    fun getDownloadedTrackPath(artist: String, title: String): String? =
+        lookupDownloadedPath(ensureIndexLoaded().paths, artist, title)
 
-        synchronized(cacheLock) {
-            if (localCacheVersion != globalCacheVersion) {
-                ensureIndexLoaded()
-            }
-            downloadedPathCache[cacheKey]?.let { cached ->
-                return cached.ifEmpty { null }
-            }
+    /** UI reads the last completed snapshot while a newer one is being prepared. */
+    fun peekDownloadedTrackPath(artist: String, title: String): String? =
+        peekDownloadedSnapshot()?.let { lookupDownloadedPath(it.paths, artist, title) }
 
-            val lowerArtist = cleanArtist.lowercase()
-            val lowerTitle = cleanTitle.lowercase()
+    fun peekDownloadedYandexId(path: String): String? =
+        peekDownloadedSnapshot()?.yandexIds?.let { it[path.replace('\\', '/')] ?: it[path] }
 
-            val found = downloadedIndex["$lowerArtist::$lowerTitle"]
-                ?: downloadedIndex["$lowerArtist — $lowerTitle"]
-                ?: downloadedIndex["$lowerArtist - $lowerTitle"]
-                ?: if (lowerArtist.isBlank()) downloadedIndex[lowerTitle] else null
+    private fun peekDownloadedSnapshot(): DownloadedSnapshot? {
+        val snapshot = downloadedSnapshot.value
+        if (snapshot?.revision != synchronized(cacheLock) { revision() }) triggerBackgroundWarmUp()
+        return snapshot?.takeIf { it.storagePath == getMusicStoragePath().trim() }
+    }
 
-            downloadedPathCache[cacheKey] = found ?: ""
-            return found
-        }
+    private fun lookupDownloadedPath(paths: Map<String, String>, artist: String, title: String): String? {
+        val lowerTitle = title.trim().lowercase()
+        if (lowerTitle.isBlank()) return null
+        val lowerArtist = artist.trim().lowercase()
+        return paths["$lowerArtist::$lowerTitle"]
+            ?: paths["$lowerArtist — $lowerTitle"]
+            ?: paths["$lowerArtist - $lowerTitle"]
+            ?: if (lowerArtist.isBlank()) paths[lowerTitle] else null
     }
 }

@@ -3,6 +3,7 @@ package io.github.audiz.android
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -154,6 +155,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.dataString?.let { url ->
             DeepLinkHandler.handleUrl(url)
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            io.github.audiz.ui.CoverImageLoader.trimMemoryCache()
         }
     }
 

@@ -19,6 +19,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.withContext
+import io.github.audiz.DispatcherIO
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,8 +115,19 @@ fun LiquidGlassFullPlayerSheet(
 
     // 🎨 Загрузка обложки и расчет Ambilight-палитры
     val coverBitmap = rememberCoverBitmap(state.coverUri, 1000)
-    val ambilightPalette = remember(coverBitmap, state.coverUri) {
-        extractAmbilightPalette(coverBitmap, state.coverUri)
+    val ambilightPalette by produceState(
+        extractAmbilightPalette(null, state.coverUri),
+        coverBitmap,
+        state.coverUri
+    ) {
+        value = CoverImageLoader.getCachedPalette(state.coverUri)
+            ?: withContext(DispatcherIO) { extractAmbilightPalette(coverBitmap, state.coverUri) }
+    }
+    var showSecondaryActions by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        showSecondaryActions = true
     }
 
     val currentActions by rememberUpdatedState(actions)
@@ -1117,7 +1130,9 @@ fun LiquidGlassFullPlayerSheet(
             val actionIconSize = if (isNarrow) 20.dp else 23.dp
             val defaultActionTint = secondaryIconTint
 
-            Box(modifier = Modifier.fillMaxWidth()) {
+            if (!showSecondaryActions) {
+                Spacer(modifier = Modifier.height(actionButtonSize + 8.dp))
+            } else Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

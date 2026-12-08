@@ -298,6 +298,15 @@ private class AndroidLiquidGlassNode(
     private var positionOnScreen: Offset = Offset.Unspecified
     private var size: Size = Size.Unspecified
     private var effectLayer: GraphicsLayer? = null
+    private var backdropRecording: BackdropRecording? = null
+
+    private data class BackdropRecording(
+        val source: GraphicsLayer,
+        val size: IntSize,
+        val translation: Offset,
+        val scale: Float,
+        val fallback: Color
+    )
 
     private val clipPath = Path()
     private val shadowPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
@@ -378,6 +387,8 @@ private class AndroidLiquidGlassNode(
             }
         }
         effectLayer = null
+        backdropRecording = null
+        runtimeShader = null
         cachedBlurEffect = null
         cachedBlurRadiusPx = -1f
         cachedEffect = null
@@ -464,30 +475,33 @@ private class AndroidLiquidGlassNode(
         val layerH = ceil((size.height + marginPx * 2f) * s).toInt().coerceAtLeast(1)
 
         val layer = effectLayer?.takeUnless { it.isReleased }
-            ?: currentValueOf(LocalGraphicsContext).createGraphicsLayer().also { effectLayer = it }
+            ?: currentValueOf(LocalGraphicsContext).createGraphicsLayer().also {
+                effectLayer = it
+                backdropRecording = null
+            }
 
         val fallbackBg = if (isDarkTheme) Color(0xFF101014) else Color(0xFFF7F7FA)
 
-        layer.clip = false
-        layer.record(size = IntSize(layerW, layerH)) {
-            drawRect(fallbackBg)
-            if (s < 0.999f) {
+        val recording = BackdropRecording(
+            source = areaLayer,
+            size = IntSize(layerW, layerH),
+            translation = Offset(marginPx, marginPx) + area.positionOnScreen - positionOnScreen,
+            scale = s,
+            fallback = fallbackBg
+        )
+        if (backdropRecording != recording) {
+            layer.clip = false
+            // The display list references the live source layer, so its content can update
+            // independently while this capture stays at the same coordinates.
+            layer.record(size = recording.size) {
+                drawRect(recording.fallback)
                 scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
-                    translate(
-                        left = marginPx + area.positionOnScreen.x - positionOnScreen.x,
-                        top = marginPx + area.positionOnScreen.y - positionOnScreen.y
-                    ) {
-                        drawLayer(areaLayer)
+                    translate(recording.translation.x, recording.translation.y) {
+                        drawLayer(recording.source)
                     }
                 }
-            } else {
-                translate(
-                    left = marginPx + area.positionOnScreen.x - positionOnScreen.x,
-                    top = marginPx + area.positionOnScreen.y - positionOnScreen.y
-                ) {
-                    drawLayer(areaLayer)
-                }
             }
+            backdropRecording = recording
         }
 
         val key = RenderCacheKey(

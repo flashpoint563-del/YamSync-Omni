@@ -63,8 +63,6 @@ data class AmbilightPalette(
     val fluidAccents: List<Color> = emptyList(),
 )
 
-private val ambilightCacheLock = Any()
-private val ambilightPaletteCache = mutableMapOf<ImageBitmap, AmbilightPalette>()
 
 /**
  * 🎨 Извлечение акцентных цветов и преобладающих основных оттенков из обложки альбома.
@@ -77,7 +75,6 @@ fun extractAmbilightPalette(
     if (!coverUri.isNullOrBlank()) {
         CoverImageLoader.getCachedPalette(coverUri)?.let { return it }
     }
-    io.github.audiz.synchronized(ambilightCacheLock) { ambilightPaletteCache[bitmap] }?.let { return it }
 
     return runCatching {
         val pixelMap = bitmap.toPixelMap()
@@ -381,9 +378,6 @@ fun extractAmbilightPalette(
             meshColors = listOf(tl, tc, tr, ml, mc, mr, bl, bc, br),
             fluidAccents = fluidAccents,
         )
-        io.github.audiz.synchronized(ambilightCacheLock) {
-            ambilightPaletteCache[bitmap] = palette
-        }
         palette
     }.getOrNull()
 }

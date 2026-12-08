@@ -479,7 +479,7 @@ class SearchViewModel(
 
         if (!isLocalTrackId(track.id) && (track.realId == null || !isLocalTrackId(track.realId))) {
             val artist = track.artists.joinToString { it.name }
-            return if (downloadManager.isTrackDownloaded(artist, track.title)) {
+            return if (downloadManager.peekTrackDownloaded(artist, track.title)) {
                 TrackOrigin.YANDEX_DOWNLOADED
             } else {
                 TrackOrigin.YANDEX_ONLINE
@@ -489,10 +489,9 @@ class SearchViewModel(
         val rawPath = (track.realId ?: track.id).removePrefix("local:")
         val storagePath = settingsManager.musicStoragePath.trim()
         if (storagePath.isNotBlank() && rawPath.isNotBlank()) {
-            val index = loadYandexTrackIndex(storagePath)
-            val norm = rawPath.replace('\\', '/')
-            val indexedId = index[norm] ?: index[rawPath]
-            if (!indexedId.isNullOrBlank()) return TrackOrigin.YANDEX_DOWNLOADED
+            if (!localTrackResolver.peekDownloadedYandexId(rawPath).isNullOrBlank()) {
+                return TrackOrigin.YANDEX_DOWNLOADED
+            }
         }
         return TrackOrigin.LOCAL_FILE
     }
@@ -2778,7 +2777,7 @@ class SearchViewModel(
      * Проверка, скачан ли трек на диск (в HQ или LQ или в корневую папку)
      */
     fun isTrackDownloaded(artistName: String, trackTitle: String): Boolean =
-        downloadManager.isTrackDownloaded(artistName, trackTitle)
+        downloadManager.peekTrackDownloaded(artistName, trackTitle)
 
 
     private fun resetPagination() = trackListCoordinator.resetPagination()

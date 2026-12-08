@@ -157,7 +157,7 @@ class DownloadManager(
             if (isLocalTrackId(id)) return true
             @Suppress("UNUSED_VARIABLE")
             val v = downloadVersion // чтение состояния для реактивной рекомпозиции
-            return isTrackDownloaded(resolveActiveArtistName(), resolveActiveTrackTitle())
+            return peekTrackDownloaded(resolveActiveArtistName(), resolveActiveTrackTitle())
         }
 
     /**
@@ -483,6 +483,12 @@ class DownloadManager(
     /**
      * Проверка, скачан ли трек на диск (в HQ или LQ или в корневую папку)
      */
+    fun peekTrackDownloaded(artist: String, title: String): Boolean {
+        @Suppress("UNUSED_VARIABLE")
+        val version = downloadVersion
+        return localTrackResolver.peekDownloadedTrackPath(artist, title) != null
+    }
+
     fun isTrackDownloaded(artistName: String, trackTitle: String): Boolean {
         @Suppress("UNUSED_VARIABLE")
         val version = downloadVersion

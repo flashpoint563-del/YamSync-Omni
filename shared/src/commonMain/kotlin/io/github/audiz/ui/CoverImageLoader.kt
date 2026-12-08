@@ -18,7 +18,9 @@ internal expect fun decodeSampledImageBitmap(bytes: ByteArray, maxSizePx: Int): 
  * 🖼️ Загрузчик и кэш обложек альбомов и треков
  */
 object CoverImageLoader {
-    private const val MAX_MEMORY_CACHE_ENTRIES = 240
+    private const val MAX_MEMORY_CACHE_BYTES = 24L * 1024 * 1024
+    private const val MAX_PALETTE_ENTRIES = 256
+    private var memoryCacheBytes = 0L
     private const val MAX_MISSING_LOCAL_ENTRIES = 1024
     private const val THUMBNAIL_MAX_SIZE = 200
     private const val FULL_COVER_SIZE = 1000
@@ -46,12 +48,35 @@ object CoverImageLoader {
         return "local::$bucketSize::$trimmed"
     }
 
+    private fun ImageBitmap.estimatedBytes(): Long = width.toLong() * height * 4
+
+    private fun removeMemoryCacheLocked(key: String) {
+        memoryCache.remove(key)?.let { memoryCacheBytes -= it.estimatedBytes() }
+    }
+
     private fun putMemoryCacheLocked(key: String, bitmap: ImageBitmap) {
-        memoryCache.remove(key)
+        removeMemoryCacheLocked(key)
         memoryCache[key] = bitmap
-        while (memoryCache.size > MAX_MEMORY_CACHE_ENTRIES) {
-            val oldestKey = memoryCache.keys.firstOrNull() ?: break
-            memoryCache.remove(oldestKey)
+        memoryCacheBytes += bitmap.estimatedBytes()
+        trimMemoryCacheLocked(MAX_MEMORY_CACHE_BYTES)
+    }
+
+    private fun trimMemoryCacheLocked(maxBytes: Long) {
+        while (memoryCacheBytes > maxBytes) {
+            val oldest = memoryCache.keys.firstOrNull() ?: break
+            removeMemoryCacheLocked(oldest)
+        }
+    }
+
+    fun trimMemoryCache() {
+        synchronized(cacheLock) { trimMemoryCacheLocked(MAX_MEMORY_CACHE_BYTES / 4) }
+    }
+
+    private fun putPaletteLocked(key: String, palette: AmbilightPalette) {
+        paletteCache.remove(key)
+        paletteCache[key] = palette
+        while (paletteCache.size > MAX_PALETTE_ENTRIES) {
+            paletteCache.remove(paletteCache.keys.first())
         }
     }
 
@@ -69,7 +94,7 @@ object CoverImageLoader {
             missingLocalCovers.clear()
             val localKeys = memoryCache.keys.filter { it.startsWith("local::") }
             for (k in localKeys) {
-                memoryCache.remove(k)
+                removeMemoryCacheLocked(k)
             }
         }
     }
@@ -178,7 +203,7 @@ object CoverImageLoader {
                             missingLocalCovers.remove(trimmed)
                             putMemoryCacheLocked(cacheKey, bitmap)
                             if (palette != null) {
-                                paletteCache[trimmed] = palette
+                                putPaletteLocked(trimmed, palette)
                             }
                         }
                         bitmap
@@ -226,8 +251,8 @@ object CoverImageLoader {
                         putMemoryCacheLocked(url, bitmap)
                     }
                     if (palette != null) {
-                        paletteCache[trimmed] = palette
-                        paletteCache[loadedUrl] = palette
+                        putPaletteLocked(trimmed, palette)
+                        putPaletteLocked(loadedUrl, palette)
                     }
                 }
                 bitmap

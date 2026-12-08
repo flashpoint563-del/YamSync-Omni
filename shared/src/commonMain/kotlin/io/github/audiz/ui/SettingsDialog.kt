@@ -42,6 +42,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -264,6 +267,7 @@ fun SettingsDialog(
     }
 
     val mainScrollState = rememberScrollState()
+    val mainListState = rememberLazyListState()
 
     androidx.compose.animation.AnimatedVisibility(
         visible = visible,
@@ -443,6 +447,33 @@ fun SettingsDialog(
                             label = "settingsPageTransition",
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
+                            if (page == SettingsPage.MAIN && (!isSearchActive || searchQuery.isBlank())) {
+                                val isDejaVuStyle = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
+                                    LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (page == currentPage) TrackHeaderBackdrop(mainListState)
+                                    LazyColumn(
+                                        state = mainListState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(
+                                            start = horizontalContentPadding,
+                                            end = endContentPadding,
+                                            top = topHeight + 8.dp,
+                                            bottom = 20.dp
+                                        ),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        settingsMainHub(state, actions, isDejaVuStyle) { navigateTo(it) }
+                                    }
+                                    PlatformScrollbar(
+                                        state = mainListState,
+                                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                                            .padding(top = topHeight + 4.dp, bottom = 4.dp)
+                                    )
+                                }
+                                return@AnimatedContent
+                            }
+
                             val pageScrollState = if (page == SettingsPage.MAIN) {
                                 mainScrollState
                             } else {
@@ -467,20 +498,10 @@ fun SettingsDialog(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     when (page) {
-                                        SettingsPage.MAIN -> {
-                                            if (isSearchActive && searchQuery.isNotBlank()) {
-                                                SettingsSearchResults(
-                                                    query = searchQuery,
-                                                    onNavigate = { targetPage -> navigateTo(targetPage) }
-                                                )
-                                            } else {
-                                                SettingsMainHub(
-                                                    state = state,
-                                                    actions = actions,
-                                                    onNavigate = { targetPage -> navigateTo(targetPage) }
-                                                )
-                                            }
-                                        }
+                                        SettingsPage.MAIN -> SettingsSearchResults(
+                                            query = searchQuery,
+                                            onNavigate = { targetPage -> navigateTo(targetPage) }
+                                        )
                                         SettingsPage.APPEARANCE -> SettingsAppearancePage(
                                             state = state,
                                             actions = actions
@@ -538,14 +559,12 @@ fun SettingsDialog(
 // ГЛАВНЫЙ ХАБ НАСТРОЕК (В СТИЛЕ MORPHE)
 // ============================================================================
 
-@Composable
-private fun SettingsMainHub(
+private fun LazyListScope.settingsMainHub(
     state: SettingsState,
     actions: SettingsActions,
+    isDejaVuStyle: Boolean,
     onNavigate: (SettingsPage) -> Unit
 ) {
-    val isDejaVuStyle = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
-        LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
     val selectedAccent = AppAccentColor.fromKey(state.accentColor)
     val themeSummary = if (isDejaVuStyle) {
         "Ретро Winamp 2.x"
@@ -573,128 +592,148 @@ private fun SettingsMainHub(
     }
 
     // 1. Общие / Внешний вид
-    GlassSectionHeader(
-        title = "Общие",
-        icon = Icons.Filled.Palette
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-        SettingsNavRow(
-            title = "Внешний вид",
-            subtitle = "${state.appDesignStyle.title} • $themeSummary",
-            icon = Icons.Filled.Palette,
-            shape = ConnectedShapes.Card.single,
-            onClick = { onNavigate(SettingsPage.APPEARANCE) }
+    item(key = "settings-header-0") {
+        GlassSectionHeader(
+            title = "Общие",
+            icon = Icons.Filled.Palette
         )
+    }
+    item(key = "settings-section-0") {
+        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+            SettingsNavRow(
+                title = "Внешний вид",
+                subtitle = "${state.appDesignStyle.title} • $themeSummary",
+                icon = Icons.Filled.Palette,
+                shape = ConnectedShapes.Card.single,
+                onClick = { onNavigate(SettingsPage.APPEARANCE) }
+            )
+        }
     }
 
     // 2. Воспроизведение и звук (гибрид быстрых переключателей и подраздела DSP)
-    GlassSectionHeader(
-        title = "Воспроизведение и звук",
-        icon = Icons.Filled.PlayArrow
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-        SettingsToggleCardRow(
-            title = "Сохранение лайков",
-            subtitle = "Автоматически скачивать треки при добавлении в «Мне нравится»",
-            icon = Icons.Filled.Favorite,
-            checked = state.isRecordToDiskActive,
-            shape = ConnectedShapes.Card.inColumn(0, 3),
-            onCheckedChange = actions.onToggleRecordToDisk
+    item(key = "settings-header-1") {
+        GlassSectionHeader(
+            title = "Воспроизведение и звук",
+            icon = Icons.Filled.PlayArrow
         )
-        SettingsToggleCardRow(
-            title = "Метки ИИ-музыки",
-            subtitle = "Показывать бейдж у ИИ-треков и исполнителей (база Slopless)",
-            icon = Icons.Filled.AutoAwesome,
-            checked = state.showAiLabels,
-            shape = ConnectedShapes.Card.inColumn(1, 3),
-            badge = { AiContentBadge(compact = true) },
-            onCheckedChange = actions.onSaveShowAiLabels
-        )
-        SettingsNavRow(
-            title = "Кроссфейд, эквалайзер и ViPER DSP",
-            subtitle = playbackSummary,
-            icon = Icons.Filled.GraphicEq,
-            shape = ConnectedShapes.Card.inColumn(2, 3),
-            onClick = { onNavigate(SettingsPage.PLAYBACK) }
-        )
+    }
+    item(key = "settings-section-1") {
+        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+            SettingsToggleCardRow(
+                title = "Сохранение лайков",
+                subtitle = "Автоматически скачивать треки при добавлении в «Мне нравится»",
+                icon = Icons.Filled.Favorite,
+                checked = state.isRecordToDiskActive,
+                shape = ConnectedShapes.Card.inColumn(0, 3),
+                onCheckedChange = actions.onToggleRecordToDisk
+            )
+            SettingsToggleCardRow(
+                title = "Метки ИИ-музыки",
+                subtitle = "Показывать бейдж у ИИ-треков и исполнителей (база Slopless)",
+                icon = Icons.Filled.AutoAwesome,
+                checked = state.showAiLabels,
+                shape = ConnectedShapes.Card.inColumn(1, 3),
+                badge = { AiContentBadge(compact = true) },
+                onCheckedChange = actions.onSaveShowAiLabels
+            )
+            SettingsNavRow(
+                title = "Кроссфейд, эквалайзер и ViPER DSP",
+                subtitle = playbackSummary,
+                icon = Icons.Filled.GraphicEq,
+                shape = ConnectedShapes.Card.inColumn(2, 3),
+                onClick = { onNavigate(SettingsPage.PLAYBACK) }
+            )
+        }
     }
 
     // 3. Хранилище и загрузки
-    GlassSectionHeader(
-        title = "Хранилище и загрузки",
-        icon = Icons.Filled.FolderOpen
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-        SettingsNavRow(
-            title = "Загрузки и память",
-            subtitle = "Качество: $qualitySummary • $pathSummary",
-            icon = Icons.Filled.FolderOpen,
-            shape = ConnectedShapes.Card.single,
-            onClick = { onNavigate(SettingsPage.STORAGE) }
+    item(key = "settings-header-2") {
+        GlassSectionHeader(
+            title = "Хранилище и загрузки",
+            icon = Icons.Filled.FolderOpen
         )
+    }
+    item(key = "settings-section-2") {
+        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+            SettingsNavRow(
+                title = "Загрузки и память",
+                subtitle = "Качество: $qualitySummary • $pathSummary",
+                icon = Icons.Filled.FolderOpen,
+                shape = ConnectedShapes.Card.single,
+                onClick = { onNavigate(SettingsPage.STORAGE) }
+            )
+        }
     }
 
     // 4. Аккаунт и диагностика
-    GlassSectionHeader(
-        title = "Аккаунт и система",
-        icon = Icons.Filled.Person
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-        SettingsNavRow(
-            title = "Аккаунт Яндекс и Ynison",
-            subtitle = accountSummary,
-            icon = Icons.Filled.Person,
-            shape = ConnectedShapes.Card.inColumn(0, 2),
-            onClick = { onNavigate(SettingsPage.ACCOUNT) }
+    item(key = "settings-header-3") {
+        GlassSectionHeader(
+            title = "Аккаунт и система",
+            icon = Icons.Filled.Person
         )
-        SettingsNavRow(
-            title = "Отладка и логи",
-            subtitle = if (state.isUiWatchdogActive) {
-                "Журнал событий • Watchdog (>100 мс) активен"
-            } else {
-                "Просмотр журнала работы приложения и Watchdog"
-            },
-            icon = Icons.Filled.Description,
-            shape = ConnectedShapes.Card.inColumn(1, 2),
-            onClick = { onNavigate(SettingsPage.DEBUG) }
-        )
+    }
+    item(key = "settings-section-3") {
+        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+            SettingsNavRow(
+                title = "Аккаунт Яндекс и Ynison",
+                subtitle = accountSummary,
+                icon = Icons.Filled.Person,
+                shape = ConnectedShapes.Card.inColumn(0, 2),
+                onClick = { onNavigate(SettingsPage.ACCOUNT) }
+            )
+            SettingsNavRow(
+                title = "Отладка и логи",
+                subtitle = if (state.isUiWatchdogActive) {
+                    "Журнал событий • Watchdog (>100 мс) активен"
+                } else {
+                    "Просмотр журнала работы приложения и Watchdog"
+                },
+                icon = Icons.Filled.Description,
+                shape = ConnectedShapes.Card.inColumn(1, 2),
+                onClick = { onNavigate(SettingsPage.DEBUG) }
+            )
+        }
     }
 
     // 5. О приложении (как в Morphe)
-    GlassSectionHeader(
-        title = "О приложении",
-        icon = Icons.Filled.Info
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-        SettingsNavRow(
-            title = "YamSync Omni",
-            subtitle = if (state.availableUpdate != null) {
-                "Версия ${state.appVersion} • Доступна ${state.availableUpdate.version}"
-            } else {
-                "Версия ${state.appVersion}"
-            },
-            shape = ConnectedShapes.Card.single,
-            leadingContent = { OmniBrandIconBadge(size = 34.dp) },
-            badge = if (state.availableUpdate != null) {
-                {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = settingsMatteSelectedBg(MaterialTheme.colorScheme.primary),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                    ) {
-                        Text(
-                            text = "Обновление",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            maxLines = 1
-                        )
-                    }
-                }
-            } else null,
-            onClick = { onNavigate(SettingsPage.ABOUT) }
+    item(key = "settings-header-4") {
+        GlassSectionHeader(
+            title = "О приложении",
+            icon = Icons.Filled.Info
         )
+    }
+    item(key = "settings-section-4") {
+        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+            SettingsNavRow(
+                title = "YamSync Omni",
+                subtitle = if (state.availableUpdate != null) {
+                    "Версия ${state.appVersion} • Доступна ${state.availableUpdate.version}"
+                } else {
+                    "Версия ${state.appVersion}"
+                },
+                shape = ConnectedShapes.Card.single,
+                leadingContent = { OmniBrandIconBadge(size = 34.dp) },
+                badge = if (state.availableUpdate != null) {
+                    {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = settingsMatteSelectedBg(MaterialTheme.colorScheme.primary),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "Обновление",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else null,
+                onClick = { onNavigate(SettingsPage.ABOUT) }
+            )
+        }
     }
 }
 

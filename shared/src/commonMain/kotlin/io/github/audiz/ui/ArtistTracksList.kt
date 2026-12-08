@@ -132,21 +132,18 @@ internal fun buildAlbumDisplayRows(
             }
         }
         result
-    } else if (albumDetails != null) {
-        tracks.mapIndexed { idx, track ->
-            AlbumDisplayRow.TrackRow(
-                track = track,
-                trackNumber = idx + 1,
-                lazyKey = "${track.id}_$idx"
-            )
-        }
     } else {
-        tracks.mapIndexed { idx, track ->
-            AlbumDisplayRow.TrackRow(
-                track = track,
-                trackNumber = null,
-                lazyKey = "${track.id}_$idx"
-            )
+        object : AbstractList<AlbumDisplayRow>() {
+            override val size: Int get() = tracks.size
+
+            override fun get(index: Int): AlbumDisplayRow {
+                val track = tracks[index]
+                return AlbumDisplayRow.TrackRow(
+                    track = track,
+                    trackNumber = if (albumDetails != null) index + 1 else null,
+                    lazyKey = "${track.id}_$index"
+                )
+            }
         }
     }
 }
@@ -491,9 +488,16 @@ fun ArtistTracksList(
                                     matchesTrackTarget(track, playingTrackId) &&
                                     (isPlaying || isPaused)
                                 val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
-                                val origin = trackOriginResolver(track)
-                                val isDownloaded = origin == TrackOrigin.YANDEX_DOWNLOADED ||
-                                    (origin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
+                                val origin by remember(track, trackOriginResolver) {
+                                    derivedStateOf { trackOriginResolver(track) }
+                                }
+                                val isDownloaded by remember(track, artistsString, trackOriginResolver, isTrackDownloaded) {
+                                    derivedStateOf {
+                                        val currentOrigin = trackOriginResolver(track)
+                                        currentOrigin == TrackOrigin.YANDEX_DOWNLOADED ||
+                                            (currentOrigin != TrackOrigin.LOCAL_FILE && isTrackDownloaded(artistsString, track.title))
+                                    }
+                                }
                                 val isInPlaylist = isTrackInPlaylist?.invoke(track) ?: false
                                 val isExplicitlyHighlighted = highlightedTrackId != null &&
                                     matchesTrackTarget(track, highlightedTrackId, highlightedTrackTitle)
