@@ -111,6 +111,8 @@ import io.github.audiz.ui.sharedAxisZExit
 import io.github.audiz.models.YandexMusicResponse
 import io.github.audiz.ui.dejavu.DejaVuColors
 import io.github.audiz.ui.dejavu.DejaVuFullPlayerSheet
+import io.github.audiz.ui.dejavu.DejaVuPlayerTransition
+import io.github.audiz.ui.dejavu.LocalDejaVuPlayerTransition
 import io.github.audiz.ui.dejavu.DejaVuTypography
 import io.github.audiz.ui.dejavu.WinampLedDot
 import io.github.audiz.ui.dejavu.WinampPanel
@@ -347,6 +349,7 @@ fun App() {
             val playlistsTabSaveableHolder = rememberSaveableStateHolder()
             val playlistsFolderScrollPositions = remember { mutableStateMapOf<String, Pair<Int, Int>>() }
             val homeSaveableStateHolder = rememberSaveableStateHolder()
+            val dejaVuPlayerStateHolder = rememberSaveableStateHolder()
             val tracksSaveableStateHolder = rememberSaveableStateHolder()
             LaunchedEffect(searchViewModel.retiredTrackListKeysVersion) {
                 searchViewModel.consumeRetiredTrackListKeys().forEach { retiredKey ->
@@ -889,6 +892,9 @@ fun App() {
                 }
             }
 
+            val dejaVuPlayerTransition = remember(liquidMorphProgressProvider) {
+                DejaVuPlayerTransition(liquidMorphProgressProvider)
+            }
             CompositionLocalProvider(LocalBackdropObscured provides isFullPlayerCovering) {
             val renderBottomOverlay: @Composable (Modifier) -> Unit = { overlayModifier ->
                 Column(
@@ -956,12 +962,14 @@ fun App() {
                         }
                     }
 
-                    PlayerBar(
-                        state = playerBarState,
-                        actions = playerBarActions,
-                        morphProgressProvider = liquidMorphProgressProvider,
-                        collapsedTravelPx = if (isDejaVu) dejaVuCollapsedTravelPx else collapsedY
-                    )
+                    CompositionLocalProvider(LocalDejaVuPlayerTransition provides dejaVuPlayerTransition) {
+                        PlayerBar(
+                            state = playerBarState,
+                            actions = playerBarActions,
+                            morphProgressProvider = liquidMorphProgressProvider,
+                            collapsedTravelPx = if (isDejaVu) dejaVuCollapsedTravelPx else collapsedY
+                        )
+                    }
                 }
             }
 
@@ -1558,20 +1566,24 @@ fun App() {
                         )
                 ) {
                     if (searchViewModel.appDesignStyle == AppDesignStyle.DEJA_VU) {
-                        DejaVuFullPlayerSheet(
-                            state = playerBarState,
-                            actions = playerBarActions,
-                            onDismiss = {
-                                pendingInitialVelocityY = 0f
-                                updateMobilePlayerExpanded(false)
-                            },
-                            morphProgressProvider = liquidMorphProgressProvider,
-                            collapsedTravelPx = dejaVuCollapsedTravelPx,
-                            queueTracks = searchViewModel.activeQueueTracks,
-                            onSelectQueueTrack = { track ->
-                                searchViewModel.playTrackFromActiveQueue(track)
+                        dejaVuPlayerStateHolder.SaveableStateProvider("fullPlayer") {
+                            CompositionLocalProvider(LocalDejaVuPlayerTransition provides dejaVuPlayerTransition) {
+                                DejaVuFullPlayerSheet(
+                                    state = playerBarState,
+                                    actions = playerBarActions,
+                                    onDismiss = {
+                                        pendingInitialVelocityY = 0f
+                                        updateMobilePlayerExpanded(false)
+                                    },
+                                    morphProgressProvider = liquidMorphProgressProvider,
+                                    collapsedTravelPx = dejaVuCollapsedTravelPx,
+                                    queueTracks = searchViewModel.activeQueueTracks,
+                                    onSelectQueueTrack = { track ->
+                                        searchViewModel.playTrackFromActiveQueue(track)
+                                    }
+                                )
                             }
-                        )
+                        }
                     } else {
                         LiquidGlassFullPlayerSheet(
                             state = playerBarState,
@@ -1594,6 +1606,10 @@ fun App() {
             // ==================================================
             // ⚙️ НАСТРОЙКИ И ДИАЛОГИ (Оверлей поверх Scaffold и полноэкранного плеера)
             // ==================================================
+            if (isMobileUi && isSheetActive && isDejaVu) {
+                dejaVuPlayerTransition.Overlay(playerBarState, playerBarActions)
+            }
+
             CompositionLocalProvider(LocalHazeState provides activeDialogHazeState) {
             SettingsDialog(
                 visible = settingsExpanded,

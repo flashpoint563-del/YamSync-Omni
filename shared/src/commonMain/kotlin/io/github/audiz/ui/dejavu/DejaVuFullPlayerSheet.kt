@@ -17,14 +17,21 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.HeartBroken
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,8 +43,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -48,11 +58,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,6 +120,10 @@ fun DejaVuFullPlayerSheet(
     collapsedTravelPx: Float? = null
 ) {
     BackHandler(enabled = enableBackHandler, onBack = onDismiss)
+    val playerTransition = LocalDejaVuPlayerTransition.current
+    DisposableEffect(playerTransition) {
+        onDispose { playerTransition?.clearDeck() }
+    }
 
     val coroutineScope = rememberCoroutineScope()
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -227,6 +243,8 @@ fun DejaVuFullPlayerSheet(
     }
 
     val eqState by EqualizerEngine.state.collectAsState()
+    val queueListState = rememberLazyListState()
+    var lastScrolledTrackId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeTab by rememberSaveable {
         mutableStateOf(if (state.isLyricsVisible) DejaVuPlayerTab.TXT else DejaVuPlayerTab.PL)
     }
@@ -268,12 +286,38 @@ fun DejaVuFullPlayerSheet(
 
     val isTrackPlaying = state.isPlaying && !state.isPaused
     val aiStatus = rememberTrackAiStatus(state.trackId, state.artistIds)
+    var modeNotice by remember { mutableStateOf<String?>(null) }
+    var previousShuffle by remember { mutableStateOf(state.isShuffle) }
+    var previousRepeat by remember { mutableStateOf(state.repeatMode) }
+    LaunchedEffect(state.isShuffle, state.repeatMode, state.isWave) {
+        modeNotice = when {
+            state.isWave -> null
+            state.isShuffle != previousShuffle -> if (state.isShuffle) "Shuffle: on" else "Shuffle: off"
+            state.repeatMode != previousRepeat -> state.repeatMode.deckNotice()
+            else -> null
+        }
+        previousShuffle = state.isShuffle
+        previousRepeat = state.repeatMode
+        if (modeNotice != null) {
+            delay(1800.milliseconds)
+            modeNotice = null
+        }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val isNarrow = maxWidth < 360.dp
+        val bottomDocked = state.isMobile && collapsedTravelPx != null
+        val deckNeedsScroll = maxHeight < 500.dp
+        val deckHeightLimit = maxHeight * 0.68f
+        val inlineModes = maxWidth >= 420.dp
         val showSideBySide = maxWidth >= 820.dp && maxHeight >= 520.dp
         val visibleSecondaryDock = secondaryDock.takeIf { showSideBySide }
+        val deckDetailsReveal = if (playerTransition != null) {
+            Modifier.graphicsLayer {
+                alpha = dejaVuPlayerReveal(readProgress() - 0.32f, revealEnd = 0.22f)
+            }
+        } else Modifier
 
         LaunchedEffect(showSideBySide) {
             if (!showSideBySide) secondaryDock = null
@@ -295,8 +339,18 @@ fun DejaVuFullPlayerSheet(
                 .graphicsLayer {
                     val p = readProgress()
                     val travel = collapsedTravelPx ?: fullHeightPx
-                    translationY = (1f - p) * travel + dragOffsetY + animatedOffsetY.value
+                    val slide = if (bottomDocked) 0f else (1f - p) * travel
+                    translationY = slide + dragOffsetY + animatedOffsetY.value
                     alpha = dejaVuPlayerReveal(p, revealEnd = 0.18f)
+                }
+                .drawWithContent {
+                    if (bottomDocked) {
+                        val top = ((1f - readProgress()) * (collapsedTravelPx ?: fullHeightPx))
+                            .coerceIn(0f, size.height)
+                        clipRect(top = top) { this@drawWithContent.drawContent() }
+                    } else {
+                        drawContent()
+                    }
                 }
                 .background(DejaVuColors.ChassisDeep)
                 .pointerInput(Unit) {
@@ -317,442 +371,515 @@ fun DejaVuFullPlayerSheet(
                         start = if (isNarrow) 8.dp else 10.dp,
                         end = if (isNarrow) 8.dp else 10.dp,
                         top = 6.dp,
-                        bottom = 18.dp
+                        bottom = 26.dp
                     ),
                 verticalArrangement = Arrangement.Top
             ) {
-                // ==================================================
-                // 1. ВЕРХНИЙ ЕДИНЫЙ БЛОК WINAMP MAIN (Шапка + Контекст + LCD + Дека)
-                // ==================================================
-                WinampPanel(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(dismissDragModifier),
-                    bevelWidth = 1.5.dp
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        val titleBarHeight = 48.dp
-                        val titleButtonSize = 20.dp
-                        val titleTouchWidth = 48.dp
-                        WinampTitleBar(
-                            title = "OMNI",
-                            barHeight = titleBarHeight,
-                            faceHeight = 26.dp,
-                            actionButtonSize = titleButtonSize,
-                            actionTouchWidth = titleTouchWidth,
-                            minimizeIconSize = 19.dp,
-                            onMinimize = onDismiss,
-                            trailingContent = {
-                                if (actions.onOpenSleepTimer != null) {
-                                    WinampTitleIconButton(
-                                        onClick = { actions.onOpenSleepTimer.invoke() },
-                                        contentDescription = "Таймер сна",
-                                        buttonSize = titleButtonSize,
-                                        touchWidth = titleTouchWidth,
-                                        touchHeight = titleBarHeight
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Bedtime,
+                val deck: @Composable () -> Unit = {
+                    WinampPanel(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (deckNeedsScroll) {
+                                    Modifier.heightIn(max = deckHeightLimit).verticalScroll(rememberScrollState())
+                                } else dismissDragModifier
+                            ),
+                        bevelWidth = 1.5.dp
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            val titleBarHeight = 48.dp
+                            val titleButtonSize = 20.dp
+                            val titleTouchWidth = 48.dp
+                            WinampTitleBar(
+                                title = "OMNI",
+                                barHeight = titleBarHeight,
+                                faceHeight = 26.dp,
+                                actionButtonSize = titleButtonSize,
+                                actionTouchWidth = titleTouchWidth,
+                                minimizeIconSize = 19.dp,
+                                onMinimize = onDismiss,
+                                trailingContent = {
+                                    if (actions.onOpenSleepTimer != null) {
+                                        WinampTitleIconButton(
+                                            onClick = { actions.onOpenSleepTimer.invoke() },
                                             contentDescription = "Таймер сна",
-                                            tint = if (state.isSleepTimerActive) Color(0xFFB36B00) else DejaVuColors.SilverGlyph,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                            buttonSize = titleButtonSize,
+                                            touchWidth = titleTouchWidth,
+                                            touchHeight = titleBarHeight
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Bedtime,
+                                                contentDescription = "Таймер сна",
+                                                tint = if (state.isSleepTimerActive) Color(0xFFB36B00) else DejaVuColors.SilverGlyph,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
-                                }
-                                if (actions.onConfigClick != null) {
-                                    WinampTitleIconButton(
-                                        onClick = { actions.onConfigClick.invoke() },
-                                        contentDescription = "Настройки",
-                                        buttonSize = titleButtonSize,
-                                        touchWidth = titleTouchWidth,
-                                        touchHeight = titleBarHeight
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Settings,
+                                    if (actions.onConfigClick != null) {
+                                        WinampTitleIconButton(
+                                            onClick = { actions.onConfigClick.invoke() },
                                             contentDescription = "Настройки",
-                                            tint = DejaVuColors.SilverGlyph,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        )
-
-                        // Полоса контекста волны / плейлиста
-                        val isThematicWave = state.isWave && !state.waveTitle.isNullOrBlank() && !state.waveTitle.equals("Моя Волна", ignoreCase = true)
-                        val contextLabel = when {
-                            isThematicWave -> "ВОЛНА · ${state.waveTitle}"
-                            state.isWave -> "МОЯ ВОЛНА"
-                            !state.playlistTitle.isNullOrBlank() -> state.playlistTitle
-                            else -> "ВОСПРОИЗВЕДЕНИЕ"
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(DejaVuColors.ChassisPressed)
-                                .padding(horizontal = 8.dp, vertical = if (state.isWave) 0.dp else 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .then(
-                                        if (state.isWave && actions.onOpenWaveThemes != null) {
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = { actions.onOpenWaveThemes.invoke() }
-                                                )
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                        } else Modifier
-                                    ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                WinampLedDot(
-                                    active = isTrackPlaying,
-                                    activeColor = if (state.isWave) DejaVuColors.LcdAmber else DejaVuColors.LedGreenOn,
-                                    glowColor = if (state.isWave) DejaVuColors.LedAmberGlow else DejaVuColors.LedGreenGlow,
-                                    size = 6.dp
-                                )
-                                if (state.isWave) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Waves,
-                                        contentDescription = null,
-                                        tint = DejaVuColors.LcdAmber,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                                Text(
-                                    text = contextLabel.uppercase(),
-                                    style = DejaVuTypography.LcdBadge,
-                                    color = if (state.isWave) DejaVuColors.LcdAmber else DejaVuColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            if (isThematicWave && actions.onResetWave != null) {
-                                WinampTitleIconButton(
-                                    onClick = actions.onResetWave,
-                                    contentDescription = "Сбросить тему волны",
-                                    buttonSize = 22.dp,
-                                    touchWidth = 48.dp,
-                                    touchHeight = 48.dp
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = null,
-                                        tint = DejaVuColors.SilverGlyph,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Тонкая разделительная фаска между контекстной полосой и LCD-декой
-                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(DejaVuColors.BevelDeepShadow))
-                        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(DejaVuColors.BevelSoftLight))
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 7.dp, vertical = 5.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            val posProvider = actions.positionStateProvider ?: { state.currentPositionMs }
-                            val displayPosMs = scrubPreviewPositionMs ?: posProvider().coerceAtLeast(0L)
-                            val tickerText = listOf(state.artistName, state.trackTitle)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" — ")
-                            val kbps = state.bitrate?.takeIf { it > 0 }?.toString() ?: "---"
-                            val khz = state.sampleRateHz?.takeIf { it > 0 }
-                                ?.let { (it / 1000.0).toString().removeSuffix(".0") } ?: "--"
-                            val formatText = state.audioFormat?.trim()?.uppercase()
-                                ?.takeIf { it.isNotEmpty() } ?: "---"
-
-                            WinampLcdBox(modifier = Modifier.fillMaxWidth(), showDotGrid = true) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(0.42f)) {
-                                        WinampLcdTimer(
-                                            positionMs = displayPosMs,
-                                            durationMs = state.durationMs,
-                                            isPlaying = state.isPlaying,
-                                            isPaused = state.isPaused,
-                                            showRemaining = showRemainingTime,
-                                            onToggleMode = { showRemainingTime = !showRemainingTime },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                        )
-                                        WinampSpectrumCanvas(
-                                            isPlaying = isTrackPlaying,
-                                            showPeakCaps = true,
-                                            mode = visualizerMode,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    onClick = {
-                                                        val next = when (visualizerMode) {
-                                                            WinampVisualizerMode.SPECTRUM -> WinampVisualizerMode.OSCILLOSCOPE
-                                                            WinampVisualizerMode.OSCILLOSCOPE -> WinampVisualizerMode.OFF
-                                                            WinampVisualizerMode.OFF -> WinampVisualizerMode.SPECTRUM
-                                                        }
-                                                        visualizerMode = next
-                                                        saveAppConfig("dejavu_visualizer_mode", next.name)
-                                                    }
-                                                )
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                                .padding(vertical = 8.dp)
-                                        )
-                                    }
-                                    Column(Modifier.weight(0.58f)) {
-                                        WinampMarqueeLcd(
-                                            text = tickerText,
-                                            durationText = state.durationMs.takeIf { it > 0L }?.let { formatWinampTime(it) },
-                                            onClick = actions.onOpenAlbum?.takeIf { state.hasTrackCandidate },
-                                            modifier = Modifier.heightIn(min = 48.dp)
-                                        )
-                                        FlowRow(
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            buttonSize = titleButtonSize,
+                                            touchWidth = titleTouchWidth,
+                                            touchHeight = titleBarHeight
                                         ) {
-                                            DejaVuAudioMetadata("$kbps kbps")
-                                            DejaVuAudioMetadata("$khz kHz")
-                                            DejaVuAudioMetadata(formatText)
-                                        }
-                                        val hasAudioSignal = state.hasTrackCandidate && (state.isPlaying || state.isPaused)
-                                        val channelCount = state.channelCount ?: 0
-                                        Row(
-                                            modifier = Modifier.padding(start = 5.dp, end = 5.dp, bottom = 4.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            DejaVuChannelIndicator("mono", active = hasAudioSignal && channelCount == 1)
-                                            DejaVuChannelIndicator("stereo", active = hasAudioSignal && channelCount >= 2)
-                                        }
-                                        if (state.isSleepTimerActive) {
-                                            WinampLcdSleepTimer(
-                                                remainingSeconds = state.sleepTimerRemainingSeconds,
-                                                waitingForTrackEnd = state.sleepTimerWaitingForTrackEnd,
-                                                modifier = Modifier.padding(start = 5.dp)
+                                            Icon(
+                                                imageVector = Icons.Filled.Settings,
+                                                contentDescription = "Настройки",
+                                                tint = DejaVuColors.SilverGlyph,
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
                                 }
-                            }
+                            )
 
-                            val isAiMarked = aiStatus.isAiTrack || aiStatus.isAiArtist
+                            // Полоса контекста волны / плейлиста
+                            val isThematicWave = state.isWave && !state.waveTitle.isNullOrBlank() && !state.waveTitle.equals("Моя Волна", ignoreCase = true)
+                            val contextLabel = when {
+                                isThematicWave -> "ВОЛНА · ${state.waveTitle}"
+                                state.isWave -> "МОЯ ВОЛНА"
+                                !state.playlistTitle.isNullOrBlank() -> state.playlistTitle
+                                else -> "ВОСПРОИЗВЕДЕНИЕ"
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(end = 4.dp),
+                                    .background(DejaVuColors.ChassisPressed)
+                                    .padding(horizontal = 8.dp, vertical = if (state.isWave) 0.dp else 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(
+                                            if (state.isWave && actions.onOpenWaveThemes != null) {
+                                                Modifier
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = { actions.onOpenWaveThemes.invoke() }
+                                                    )
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                            } else Modifier
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    AiContentBadge(
-                                        active = isAiMarked,
-                                        description = when {
-                                            aiStatus.isAiTrack -> "Трек создан с помощью ИИ"
-                                            aiStatus.isAiArtist -> "ИИ-исполнитель"
-                                            else -> "ИИ-контент не обнаружен"
-                                        },
-                                        compact = true
+                                    WinampLedDot(
+                                        active = isTrackPlaying,
+                                        activeColor = if (state.isWave) DejaVuColors.LcdAmber else DejaVuColors.LedGreenOn,
+                                        glowColor = if (state.isWave) DejaVuColors.LedAmberGlow else DejaVuColors.LedGreenGlow,
+                                        size = 6.dp
                                     )
-                                    val fullSourceStatus = rememberTrackSourceStatus(
-                                        trackId = state.trackId,
-                                        title = state.trackTitle,
-                                        artist = state.artistName,
-                                        activeLocalMatch = state.activeLocalMatch
-                                    )
-                                    if (fullSourceStatus.hasBadge) {
-                                        TrackSourceBadge(
-                                            status = fullSourceStatus,
-                                            compact = true,
-                                            onClick = actions.onSelectTrackSource
+                                    if (state.isWave) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Waves,
+                                            contentDescription = null,
+                                            tint = DejaVuColors.LcdAmber,
+                                            modifier = Modifier.size(13.dp)
                                         )
-                                    } else if (actions.onSelectTrackSource != null &&
-                                        state.hasTrackCandidate &&
-                                        state.trackOrigin != TrackOrigin.LOCAL_FILE
+                                    }
+                                    Text(
+                                        text = contextLabel.uppercase(),
+                                        style = DejaVuTypography.LcdBadge,
+                                        color = if (state.isWave) DejaVuColors.LcdAmber else DejaVuColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (isThematicWave && actions.onResetWave != null) {
+                                    WinampTitleIconButton(
+                                        onClick = actions.onResetWave,
+                                        contentDescription = "Сбросить тему волны",
+                                        buttonSize = 22.dp,
+                                        touchWidth = 48.dp,
+                                        touchHeight = 32.dp
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = null,
+                                            tint = DejaVuColors.SilverGlyph,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Тонкая разделительная фаска между контекстной полосой и LCD-декой
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(DejaVuColors.BevelDeepShadow))
+                            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(DejaVuColors.BevelSoftLight))
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val posProvider = actions.positionStateProvider ?: { state.currentPositionMs }
+                                val displayPosMs = scrubPreviewPositionMs ?: posProvider().coerceAtLeast(0L)
+                                val tickerText = listOf(state.artistName, state.trackTitle)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" — ")
+                                val durationText = state.durationMs.takeIf { it > 0L }?.let { formatWinampTime(it) }
+                                val trackLine = if (durationText == null) tickerText else "$tickerText ($durationText)"
+                                val kbps = state.bitrate?.takeIf { it > 0 }?.toString() ?: "---"
+                                val khz = state.sampleRateHz?.takeIf { it > 0 }
+                                    ?.let { (it / 1000.0).toString().removeSuffix(".0") } ?: "--"
+                                val formatText = state.audioFormat?.trim()?.uppercase()
+                                    ?.takeIf { it.isNotEmpty() } ?: "---"
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    WinampLcdBox(
+                                        modifier = Modifier.weight(0.37f),
+                                        bevelWidth = 1.dp,
+                                        showDotGrid = false
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 4.dp)) {
+                                            WinampLcdTimer(
+                                                positionMs = displayPosMs,
+                                                durationMs = state.durationMs,
+                                                isPlaying = state.isPlaying,
+                                                isPaused = state.isPaused,
+                                                showRemaining = showRemainingTime,
+                                                onToggleMode = { showRemainingTime = !showRemainingTime },
+                                                modifier = playerTransition?.anchor(
+                                                    Modifier.height(32.dp), DejaVuTransitionPart.TIME, expanded = true
+                                                ) ?: Modifier.height(32.dp)
+                                            )
+                                            WinampSpectrumCanvas(
+                                                isPlaying = isTrackPlaying,
+                                                showPeakCaps = true,
+                                                mode = visualizerMode,
+                                                deckStyle = true,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(36.dp)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = {
+                                                            val next = when (visualizerMode) {
+                                                                WinampVisualizerMode.SPECTRUM -> WinampVisualizerMode.OSCILLOSCOPE
+                                                                WinampVisualizerMode.OSCILLOSCOPE -> WinampVisualizerMode.OFF
+                                                                WinampVisualizerMode.OFF -> WinampVisualizerMode.SPECTRUM
+                                                            }
+                                                            visualizerMode = next
+                                                            saveAppConfig("dejavu_visualizer_mode", next.name)
+                                                        }
+                                                    )
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                                    .padding(top = 2.dp, bottom = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(0.63f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(DejaVuShapes.LcdShape)
-                                                .winampInsetLcd(
-                                                    bevelWidth = 1.dp,
-                                                    backgroundColor = DejaVuColors.LcdBackground,
-                                                    showDotGrid = false
-                                                )
-                                                .clickable(onClick = actions.onSelectTrackSource)
-                                                .pointerHoverIcon(PointerIcon.Hand)
-                                                .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                                                .fillMaxWidth()
+                                                .then(
+                                                    actions.onOpenAlbum?.takeIf { state.hasTrackCandidate }?.let { openAlbum ->
+                                                        Modifier.clickable(onClick = openAlbum).pointerHoverIcon(PointerIcon.Hand)
+                                                    } ?: Modifier
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(
-                                                text = "SRC",
-                                                style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
-                                                color = DejaVuColors.LcdGreenMuted,
-                                                maxLines = 1,
-                                                softWrap = false
+                                            WinampMarqueeLcd(
+                                                text = modeNotice ?: trackLine,
+                                                modifier = playerTransition?.anchor(
+                                                    Modifier, DejaVuTransitionPart.TITLE, expanded = true
+                                                ) ?: Modifier,
+                                                showDotGrid = false
+                                            )
+                                        }
+                                        val hasAudioSignal = state.hasTrackCandidate && (state.isPlaying || state.isPaused)
+                                        val channelCount = state.channelCount ?: 0
+                                        DejaVuMetadataRow(
+                                            modifier = deckDetailsReveal,
+                                            metadata = {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                    itemVerticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    DejaVuAudioMetadata(kbps, unit = "kbps", minWidth = 22.dp)
+                                                    DejaVuAudioMetadata(khz, unit = "kHz", minWidth = 24.dp)
+                                                    DejaVuAudioMetadata(formatText, minWidth = 26.dp)
+                                                }
+                                            },
+                                            channels = {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    DejaVuChannelIndicator("mono", active = hasAudioSignal && channelCount == 1)
+                                                    DejaVuChannelIndicator("stereo", active = hasAudioSignal && channelCount >= 2)
+                                                }
+                                            }
+                                        )
+                                        if (state.isSleepTimerActive) {
+                                            WinampLcdSleepTimer(
+                                                remainingSeconds = state.sleepTimerRemainingSeconds,
+                                                waitingForTrackEnd = state.sleepTimerWaitingForTrackEnd
                                             )
                                         }
                                     }
                                 }
 
-                                Spacer(Modifier.weight(1f))
-                                DejaVuDockButton(
-                                    label = "EQ",
-                                    description = "Эквалайзер",
-                                    selected = activeTab == DejaVuPlayerTab.EQ || visibleSecondaryDock == DejaVuPlayerTab.EQ,
-                                    onClick = { toggleDock(DejaVuPlayerTab.EQ) }
-                                )
-                                DejaVuDockButton(
-                                    label = "PL",
-                                    description = "Очередь",
-                                    selected = activeTab == DejaVuPlayerTab.PL || visibleSecondaryDock == DejaVuPlayerTab.PL,
-                                    onClick = { toggleDock(DejaVuPlayerTab.PL) }
-                                )
-                            }
-
-                            // 1C. Золото-латунный POSBAR перемотки
-                            val durationMs = state.durationMs
-                            val staticProgress = if (durationMs > 0L) {
-                                ((scrubPreviewPositionMs ?: posProvider()).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-
-                            WinampSeekBar(
-                                touchHeight = 48.dp,
-                                progress = staticProgress,
-                                progressProvider = {
-                                    val targetMs = scrubPreviewPositionMs ?: posProvider()
-                                    if (durationMs > 0L) (targetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                                },
-                                enabled = durationMs > 0L,
-                                onSeekStart = { frac ->
-                                    if (durationMs > 0L) {
-                                        scrubPreviewPositionMs = (frac * durationMs).toLong()
-                                    }
-                                },
-                                onSeekChange = { frac ->
-                                    if (durationMs > 0L) {
-                                        scrubPreviewPositionMs = (frac * durationMs).toLong()
-                                    }
-                                },
-                                onSeekEnd = { frac ->
-                                    if (durationMs > 0L) {
-                                        actions.onSeek((frac * durationMs).toLong())
-                                    }
-                                    scrubPreviewPositionMs = null
-                                }
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                DejaVuDeckMenu(
-                                    state = state,
-                                    actions = actions,
-                                    onOpenCover = { selectTab(DejaVuPlayerTab.ART) },
-                                    onOpenLyrics = { selectTab(DejaVuPlayerTab.TXT) }
-                                )
-                                Spacer(Modifier.weight(1f))
-
-                                WinampSilverButton(
-                                    onClick = { actions.onPrev?.invoke() },
-                                    enabled = actions.onPrev != null && !state.isPrevLoading,
-                                    minHeight = 48.dp,
-                                    faceVerticalInset = 10.dp,
-                                    contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.width(48.dp).semantics {
-                                        contentDescription = "Предыдущий трек"
-                                    }
+                                val isAiMarked = aiStatus.isAiTrack || aiStatus.isAiArtist
+                                Row(
+                                    modifier = deckDetailsReveal
+                                        .fillMaxWidth()
+                                        .padding(end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    if (state.isPrevLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DejaVuColors.SilverGlyph, strokeWidth = 2.dp)
-                                    } else {
-                                        WinampTransportGlyph(
-                                            type = WinampGlyphType.PREV,
-                                            size = 20.dp
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        AiContentBadge(
+                                            active = isAiMarked,
+                                            description = when {
+                                                aiStatus.isAiTrack -> "Трек создан с помощью ИИ"
+                                                aiStatus.isAiArtist -> "ИИ-исполнитель"
+                                                else -> "ИИ-контент не обнаружен"
+                                            },
+                                            compact = true
+                                        )
+                                        val fullSourceStatus = rememberTrackSourceStatus(
+                                            trackId = state.trackId,
+                                            title = state.trackTitle,
+                                            artist = state.artistName,
+                                            activeLocalMatch = state.activeLocalMatch
+                                        )
+                                        if (fullSourceStatus.hasBadge) {
+                                            TrackSourceBadge(
+                                                status = fullSourceStatus,
+                                                compact = true,
+                                                onClick = actions.onSelectTrackSource
+                                            )
+                                        } else if (actions.onSelectTrackSource != null &&
+                                            state.hasTrackCandidate &&
+                                            state.trackOrigin != TrackOrigin.LOCAL_FILE
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(DejaVuShapes.LcdShape)
+                                                    .winampInsetLcd(
+                                                        bevelWidth = 1.dp,
+                                                        backgroundColor = DejaVuColors.LcdBackground,
+                                                        showDotGrid = false
+                                                    )
+                                                    .clickable(onClick = actions.onSelectTrackSource)
+                                                    .pointerHoverIcon(PointerIcon.Hand)
+                                                    .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "SRC",
+                                                    style = DejaVuTypography.LcdBadge.copy(fontSize = 9.5.sp),
+                                                    color = DejaVuColors.LcdGreenMuted,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(Modifier.weight(1f))
+                                    if (state.trackOrigin != TrackOrigin.LOCAL_FILE && actions.onToggleDislike != null) {
+                                        DejaVuRatingButton(
+                                            selected = state.isDisliked,
+                                            description = if (state.isDisliked) "Убрать дизлайк" else "Дизлайк",
+                                            onClick = actions.onToggleDislike,
+                                            icon = { Icon(Icons.Filled.HeartBroken, contentDescription = null, modifier = Modifier.size(17.dp)) }
                                         )
                                     }
-                                }
-
-                                WinampSilverButton(
-                                    onClick = actions.onPlayPause,
-                                    enabled = !state.isPlayLoading,
-                                    pressedHighlight = isTrackPlaying,
-                                    minHeight = 48.dp,
-                                    faceVerticalInset = 10.dp,
-                                    contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.width(48.dp).semantics {
-                                        contentDescription = if (isTrackPlaying) "Пауза" else "Воспроизвести"
-                                    }
-                                ) {
-                                    if (state.isPlayLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DejaVuColors.SilverGlyph, strokeWidth = 2.dp)
-                                    } else {
-                                        WinampTransportGlyph(
-                                            type = if (isTrackPlaying) WinampGlyphType.PAUSE else WinampGlyphType.PLAY,
-                                            activeFillColor = if (isTrackPlaying) Color(0xFF198736) else null,
-                                            size = 22.dp
+                                    if (actions.onToggleFavorite != null) {
+                                        DejaVuRatingButton(
+                                            selected = state.isFavorite,
+                                            description = if (state.isFavorite) "Убрать лайк" else "Лайк",
+                                            onClick = actions.onToggleFavorite,
+                                            icon = {
+                                                Icon(
+                                                    if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
                                         )
                                     }
-                                }
-
-                                WinampSilverButton(
-                                    onClick = { actions.onStop() },
-                                    enabled = state.isPlaying || state.isPaused,
-                                    minHeight = 48.dp,
-                                    faceVerticalInset = 10.dp,
-                                    contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.width(48.dp).semantics {
-                                        contentDescription = "Остановить"
-                                    }
-                                ) {
-                                    WinampTransportGlyph(
-                                        type = WinampGlyphType.STOP,
-                                        size = 18.dp
+                                    Spacer(Modifier.width(8.dp))
+                                    DejaVuDockButton(
+                                        label = "EQ",
+                                        description = "Эквалайзер",
+                                        selected = activeTab == DejaVuPlayerTab.EQ || visibleSecondaryDock == DejaVuPlayerTab.EQ,
+                                        onClick = { toggleDock(DejaVuPlayerTab.EQ) }
+                                    )
+                                    DejaVuDockButton(
+                                        label = "PL",
+                                        description = "Очередь",
+                                        selected = activeTab == DejaVuPlayerTab.PL || visibleSecondaryDock == DejaVuPlayerTab.PL,
+                                        onClick = { toggleDock(DejaVuPlayerTab.PL) }
                                     )
                                 }
 
-                                WinampSilverButton(
-                                    onClick = { actions.onNext?.invoke() },
-                                    enabled = actions.onNext != null && !state.isNextLoading,
-                                    minHeight = 48.dp,
-                                    faceVerticalInset = 10.dp,
-                                    contentPadding = PaddingValues(0.dp),
-                                    modifier = Modifier.width(48.dp).semantics {
-                                        contentDescription = "Следующий трек"
+                                // 1C. Золото-латунный POSBAR перемотки
+                                val durationMs = state.durationMs
+                                val staticProgress = if (durationMs > 0L) {
+                                    ((scrubPreviewPositionMs ?: posProvider()).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+
+                                WinampSeekBar(
+                                    modifier = deckDetailsReveal,
+                                    touchHeight = 48.dp,
+                                    progress = staticProgress,
+                                    progressProvider = {
+                                        val targetMs = scrubPreviewPositionMs ?: posProvider()
+                                        if (durationMs > 0L) (targetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                                    },
+                                    enabled = durationMs > 0L,
+                                    onSeekStart = { frac ->
+                                        if (durationMs > 0L) {
+                                            scrubPreviewPositionMs = (frac * durationMs).toLong()
+                                        }
+                                    },
+                                    onSeekChange = { frac ->
+                                        if (durationMs > 0L) {
+                                            scrubPreviewPositionMs = (frac * durationMs).toLong()
+                                        }
+                                    },
+                                    onSeekEnd = { frac ->
+                                        if (durationMs > 0L) {
+                                            actions.onSeek((frac * durationMs).toLong())
+                                        }
+                                        scrubPreviewPositionMs = null
                                     }
+                                )
+
+                                if (!inlineModes) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Start
+                                    ) {
+                                        Row(deckDetailsReveal) { DejaVuDeckModeButtons(state, actions) }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (state.isNextLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DejaVuColors.SilverGlyph, strokeWidth = 2.dp)
-                                    } else {
-                                        WinampTransportGlyph(
-                                            type = WinampGlyphType.NEXT,
-                                            size = 20.dp
+                                    Box(deckDetailsReveal) {
+                                        DejaVuDeckMenu(
+                                            state = state,
+                                            actions = actions,
+                                            onOpenCover = { selectTab(DejaVuPlayerTab.ART) },
+                                            onOpenLyrics = { selectTab(DejaVuPlayerTab.TXT) }
                                         )
+                                    }
+                                    if (inlineModes) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(deckDetailsReveal) { DejaVuDeckModeButtons(state, actions) }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+
+                                    WinampSilverButton(
+                                        onClick = { actions.onPrev?.invoke() },
+                                        enabled = actions.onPrev != null && !state.isPrevLoading,
+                                        minHeight = 48.dp,
+                                        faceVerticalInset = 10.dp,
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = (playerTransition?.anchor(
+                                            Modifier.width(48.dp), DejaVuTransitionPart.PREVIOUS, expanded = true
+                                        ) ?: Modifier.width(48.dp)).semantics {
+                                            contentDescription = "Предыдущий трек"
+                                        }
+                                    ) {
+                                        if (state.isPrevLoading) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DejaVuColors.SilverGlyph, strokeWidth = 2.dp)
+                                        } else {
+                                            WinampTransportGlyph(
+                                                type = WinampGlyphType.PREV,
+                                                size = 20.dp
+                                            )
+                                        }
+                                    }
+
+                                    WinampSilverButton(
+                                        onClick = actions.onPlayPause,
+                                        enabled = !state.isPlayLoading,
+                                        pressedHighlight = isTrackPlaying,
+                                        minHeight = 48.dp,
+                                        faceVerticalInset = 10.dp,
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = (playerTransition?.anchor(
+                                            Modifier.width(48.dp), DejaVuTransitionPart.PLAY, expanded = true
+                                        ) ?: Modifier.width(48.dp)).semantics {
+                                            contentDescription = if (isTrackPlaying) "Пауза" else "Воспроизвести"
+                                        }
+                                    ) {
+                                        if (state.isPlayLoading) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DejaVuColors.SilverGlyph, strokeWidth = 2.dp)
+                                        } else {
+                                            WinampTransportGlyph(
+                                                type = if (isTrackPlaying) WinampGlyphType.PAUSE else WinampGlyphType.PLAY,
+                                                    size = 22.dp
+                                            )
+                                        }
+                                    }
+
+                                    WinampSilverButton(
+                                        onClick = { actions.onStop() },
+                                        enabled = state.isPlaying || state.isPaused,
+                                        minHeight = 48.dp,
+                                        faceVerticalInset = 10.dp,
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = deckDetailsReveal.width(48.dp).semantics {
+                                            contentDescription = "Остановить"
+                                        }
+                                    ) {
+                                        WinampTransportGlyph(
+                                            type = WinampGlyphType.STOP,
+                                            size = 18.dp
+                                        )
+                                    }
+
+                                    WinampSilverButton(
+                                        onClick = { actions.onNext?.invoke() },
+                                        enabled = actions.onNext != null && !state.isNextLoading,
+                                        minHeight = 48.dp,
+                                        faceVerticalInset = 10.dp,
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = (playerTransition?.anchor(
+                                            Modifier.width(48.dp), DejaVuTransitionPart.NEXT, expanded = true
+                                        ) ?: Modifier.width(48.dp)).semantics {
+                                            contentDescription = "Следующий трек"
+                                        }
+                                    ) {
+                                        if (state.isNextLoading) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = DejaVuColors.SilverGlyph, strokeWidth = 2.dp)
+                                        } else {
+                                            WinampTransportGlyph(
+                                                type = WinampGlyphType.NEXT,
+                                                size = 20.dp
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+
                 }
+                if (!bottomDocked) deck()
 
                 val dockContent: @Composable (DejaVuPlayerTab, Modifier) -> Unit = { tab, paneModifier ->
                     WinampPanel(modifier = paneModifier, bevelWidth = 1.dp) {
@@ -787,6 +914,9 @@ fun DejaVuFullPlayerSheet(
                                     DejaVuPlayerTab.PL -> DejaVuPlaylistModule(
                                         state = state,
                                         queueTracks = queueTracks,
+                                        listState = queueListState,
+                                        lastScrolledTrackId = lastScrolledTrackId,
+                                        onScrolledToTrack = { lastScrolledTrackId = it },
                                         onSelectTrack = onSelectQueueTrack,
                                         dismissDragModifier = dismissDragModifier,
                                         pullDownDismissConnection = pullDownDismissConnection,
@@ -814,6 +944,7 @@ fun DejaVuFullPlayerSheet(
                 } else {
                     dockContent(activeTab, Modifier.weight(1f).fillMaxWidth())
                 }
+                if (bottomDocked) deck()
             }
         }
     }
@@ -823,7 +954,9 @@ fun DejaVuFullPlayerSheet(
 private fun DejaVuChannelIndicator(label: String, active: Boolean) {
     Text(
         text = label,
-        style = DejaVuTypography.LcdBadge,
+        style = DejaVuTypography.LcdBadge.copy(
+            shadow = if (active) Shadow(DejaVuColors.LcdGreenBright.copy(alpha = 0.9f), blurRadius = 9f) else null
+        ),
         color = if (active) DejaVuColors.LcdGreenBright else DejaVuColors.LcdGreenMuted.copy(alpha = 0.75f),
         maxLines = 1,
         softWrap = false
@@ -831,15 +964,132 @@ private fun DejaVuChannelIndicator(label: String, active: Boolean) {
 }
 
 @Composable
-private fun DejaVuAudioMetadata(text: String) {
-    WinampLcdBox(showDotGrid = false, bevelWidth = 1.dp) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            style = DejaVuTypography.LcdBadge,
-            color = DejaVuColors.LcdGreen,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+private fun DejaVuMetadataRow(
+    modifier: Modifier,
+    metadata: @Composable () -> Unit,
+    channels: @Composable () -> Unit
+) {
+    Layout(
+        modifier = modifier.fillMaxWidth(),
+        content = {
+            Box { metadata() }
+            Box { channels() }
+        }
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val audio = measurables[0].measure(loose)
+        val channel = measurables[1].measure(loose)
+        val gap = 4.dp.roundToPx()
+        val width = constraints.maxWidth
+        val wraps = audio.width + gap + channel.width > width
+        val height = if (wraps) audio.height + gap + channel.height else maxOf(audio.height, channel.height)
+        layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            audio.placeRelative(0, if (wraps) 0 else (height - audio.height) / 2)
+            channel.placeRelative(width - channel.width, if (wraps) audio.height + gap else (height - channel.height) / 2)
+        }
+    }
+}
+
+@Composable
+private fun DejaVuAudioMetadata(value: String, unit: String? = null, minWidth: Dp) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        WinampLcdBox(modifier = Modifier.widthIn(min = minWidth), showDotGrid = false, bevelWidth = 1.dp) {
+            Text(
+                text = value,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 3.dp, vertical = 2.dp),
+                style = DejaVuTypography.LcdBadge,
+                color = DejaVuColors.LcdGreen,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (unit != null) {
+            Text(unit, style = DejaVuTypography.LcdBadge, color = DejaVuColors.TextSecondary, maxLines = 1)
+        }
+    }
+}
+
+private fun RepeatMode3.deckNotice(): String = when (this) {
+    RepeatMode3.OFF -> "Repeat: off"
+    RepeatMode3.ALL -> "Repeat: playlist"
+    RepeatMode3.ONE -> "Repeat: one track"
+}
+
+@Composable
+private fun DejaVuRatingButton(
+    selected: Boolean,
+    description: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit
+) {
+    WinampSilverButton(
+        onClick = onClick,
+        pressedHighlight = selected,
+        modifier = Modifier.width(48.dp).semantics {
+            contentDescription = description
+            this.selected = selected
+        },
+        minHeight = 48.dp,
+        faceVerticalInset = 12.dp,
+        contentPadding = PaddingValues(0.dp)
+    ) {
+        WinampLedDot(
+            active = selected,
+            activeColor = DejaVuColors.LcdRed,
+            glowColor = DejaVuColors.LcdRed.copy(alpha = 0.35f),
+            size = 4.dp
+        )
+        Spacer(Modifier.width(3.dp))
+        icon()
+    }
+}
+
+@Composable
+private fun DejaVuDeckModeButtons(state: PlayerBarState, actions: PlayerBarActions) {
+    val shuffleEnabled = !state.isWave && actions.onToggleShuffle != null
+    val repeatEnabled = !state.isWave && actions.onToggleRepeat != null
+    val shuffleActive = shuffleEnabled && state.isShuffle
+    val repeatActive = repeatEnabled && state.repeatMode != RepeatMode3.OFF
+
+    WinampSilverButton(
+        onClick = { actions.onToggleShuffle?.invoke() },
+        enabled = shuffleEnabled,
+        pressedHighlight = shuffleActive,
+        modifier = Modifier.width(78.dp).semantics {
+            contentDescription = "Перемешивание"
+            selected = shuffleActive
+        },
+        minHeight = 48.dp,
+        faceVerticalInset = 12.dp,
+        contentPadding = PaddingValues(0.dp)
+    ) {
+        WinampLedDot(active = shuffleActive, size = 4.dp)
+        Spacer(Modifier.width(3.dp))
+        Text("SHUFFLE", maxLines = 1, overflow = TextOverflow.Clip)
+    }
+
+    WinampSilverButton(
+        onClick = { actions.onToggleRepeat?.invoke() },
+        enabled = repeatEnabled,
+        pressedHighlight = repeatActive,
+        modifier = Modifier.width(48.dp).semantics {
+            contentDescription = state.repeatMode.deckNotice()
+            selected = repeatActive
+        },
+        minHeight = 48.dp,
+        faceVerticalInset = 12.dp,
+        contentPadding = PaddingValues(0.dp)
+    ) {
+        WinampLedDot(active = repeatActive, size = 4.dp)
+        Spacer(Modifier.width(3.dp))
+        Icon(
+            imageVector = if (state.repeatMode == RepeatMode3.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp)
         )
     }
 }
@@ -921,23 +1171,6 @@ private fun DejaVuDeckMenu(
             if (state.trackOrigin != TrackOrigin.LOCAL_FILE) {
                 actions.onToggleDislike?.let { dislike ->
                     DejaVuDeckMenuItem(if (state.isDisliked) "Убрать дизлайк" else "Дизлайк", dismiss, onClick = dislike)
-                }
-            }
-            if (!state.isWave) {
-                actions.onToggleShuffle?.let { shuffle ->
-                    DejaVuDeckMenuItem(
-                        if (state.isShuffle) "Выключить перемешивание" else "Включить перемешивание",
-                        dismiss,
-                        onClick = shuffle
-                    )
-                }
-                actions.onToggleRepeat?.let { repeat ->
-                    val label = when (state.repeatMode) {
-                        RepeatMode3.OFF -> "Повтор выключен"
-                        RepeatMode3.ALL -> "Повтор очереди"
-                        RepeatMode3.ONE -> "Повтор трека"
-                    }
-                    DejaVuDeckMenuItem(label, dismiss, onClick = repeat)
                 }
             }
             DejaVuDeckMenuItem("Обложка", dismiss, onClick = onOpenCover)
@@ -1294,6 +1527,9 @@ private fun DejaVuEqualizerModule(
 private fun DejaVuPlaylistModule(
     state: PlayerBarState,
     queueTracks: List<FullTrackInfo>,
+    listState: LazyListState,
+    lastScrolledTrackId: String?,
+    onScrolledToTrack: (String) -> Unit,
     onSelectTrack: ((FullTrackInfo) -> Unit)?,
     dismissDragModifier: Modifier,
     pullDownDismissConnection: NestedScrollConnection,
@@ -1304,11 +1540,11 @@ private fun DejaVuPlaylistModule(
         if (targetId.isNullOrBlank()) -1
         else queueTracks.indexOfFirst { PlaybackQueueManager.isSameTrack(it, targetId) }
     }
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(activeIndex) {
-        if (activeIndex >= 0 && queueTracks.isNotEmpty()) {
+    LaunchedEffect(activeIndex, state.trackId) {
+        val trackId = state.trackId
+        if (activeIndex >= 0 && trackId != null && trackId != lastScrolledTrackId) {
             listState.scrollToItem((activeIndex - 1).coerceAtLeast(0))
+            onScrolledToTrack(trackId)
         }
     }
 

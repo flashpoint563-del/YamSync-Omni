@@ -1606,7 +1606,7 @@ fun ArtistTracksListHeader(
         val headerBody: @Composable (Modifier) -> Unit = { bodyModifier ->
             Column(modifier = bodyModifier.fillMaxWidth()) {
                 WinampTitleBar(
-                    title = if (isArtistProfileScreen) "ARTIST PROFILE" else "WINAMP PLAYLIST"
+                    title = if (isArtistProfileScreen) "ARTIST PROFILE" else "OMNI PLAYLIST"
                 )
                 Row(
                     modifier = Modifier

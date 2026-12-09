@@ -222,6 +222,7 @@ fun DejaVuMiniPlayerBar(
 
     val isThematicWave = state.isWave && !state.waveTitle.isNullOrBlank() && !state.waveTitle.equals("Моя Волна", ignoreCase = true)
     val waveLabel = if (isThematicWave) "Волна · ${state.waveTitle}" else "Моя Волна"
+    val playerTransition = LocalDejaVuPlayerTransition.current
     val latestStaticMorph by rememberUpdatedState(morphProgress)
     val readMorphProgress: () -> Float = { morphProgressProvider?.invoke() ?: latestStaticMorph }
     val isMorphing by remember(morphProgressProvider) { derivedStateOf { readMorphProgress() > 0.001f } }
@@ -238,7 +239,9 @@ fun DejaVuMiniPlayerBar(
                     val reveal = dejaVuPlayerReveal(progress)
                     alpha = 1f - reveal * reveal
                     translationX = visualOffsetX
-                    translationY = -collapsedTravelPx * progress
+                    if (playerTransition == null) {
+                        translationY = -minOf(collapsedTravelPx, 24.dp.toPx()) * reveal
+                    }
                 },
             bevelWidth = 1.dp
         ) {
@@ -308,6 +311,9 @@ fun DejaVuMiniPlayerBar(
                         Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 3.dp)) {
                             AnimatedContent(
                                 targetState = state.trackTitle to state.artistName,
+                                modifier = playerTransition?.anchor(
+                                    Modifier.fillMaxWidth(), DejaVuTransitionPart.TITLE, expanded = false
+                                ) ?: Modifier.fillMaxWidth(),
                                 transitionSpec = {
                                     val direction = lastSwitchDirection
                                     if (direction == 0) {
@@ -335,6 +341,9 @@ fun DejaVuMiniPlayerBar(
                                 WinampLedDot(active = isTrackPlaying, size = 4.dp)
                                 Text(
                                     text = formatWinampTime(positionProvider().coerceAtLeast(0L)),
+                                    modifier = playerTransition?.anchor(
+                                        Modifier, DejaVuTransitionPart.TIME, expanded = false
+                                    ) ?: Modifier,
                                     style = DejaVuTypography.LcdBadge,
                                     color = DejaVuColors.LcdGreenMuted,
                                     maxLines = 1
@@ -371,7 +380,9 @@ fun DejaVuMiniPlayerBar(
                     minHeight = 48.dp,
                     faceVerticalInset = 12.dp,
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(48.dp).semantics {
+                    modifier = (playerTransition?.anchor(
+                        Modifier.width(48.dp), DejaVuTransitionPart.PREVIOUS, expanded = false
+                    ) ?: Modifier.width(48.dp)).semantics {
                         contentDescription = "Предыдущий трек"
                 }
                 ) {
@@ -396,7 +407,9 @@ fun DejaVuMiniPlayerBar(
                     minHeight = 48.dp,
                     faceVerticalInset = 12.dp,
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(48.dp).semantics {
+                    modifier = (playerTransition?.anchor(
+                        Modifier.width(48.dp), DejaVuTransitionPart.PLAY, expanded = false
+                    ) ?: Modifier.width(48.dp)).semantics {
                         contentDescription = if (isTrackPlaying) "Пауза" else "Воспроизвести"
                 }
                 ) {
@@ -426,7 +439,9 @@ fun DejaVuMiniPlayerBar(
                     minHeight = 48.dp,
                     faceVerticalInset = 12.dp,
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(48.dp).semantics {
+                    modifier = (playerTransition?.anchor(
+                        Modifier.width(48.dp), DejaVuTransitionPart.NEXT, expanded = false
+                    ) ?: Modifier.width(48.dp)).semantics {
                         contentDescription = "Следующий трек"
                 }
                 ) {

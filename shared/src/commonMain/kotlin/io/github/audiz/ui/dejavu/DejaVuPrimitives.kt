@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -673,19 +674,12 @@ fun WinampTransportGlyph(
             }
         }
 
-        val d = 1.05.dp.toPx()
-        val highlightPaths = buildGlyphPaths(d, d)
-        val shadowPaths = buildGlyphPaths(-d * 0.85f, -d * 0.85f)
-        val mainPaths = buildGlyphPaths(0f, 0f)
-        val coreColor = activeFillColor ?: DejaVuColors.SilverEngravedFill
-        val rimStroke = Stroke(width = 0.45.dp.toPx(), join = StrokeJoin.Miter)
-
-        highlightPaths.forEach { drawPath(it, color = DejaVuColors.SilverEdgeLight.copy(alpha = 0.96f)) }
-        shadowPaths.forEach { drawPath(it, color = DejaVuColors.SilverEdgeShadow) }
-        mainPaths.forEach {
-            drawPath(it, color = coreColor)
-            drawPath(it, color = DejaVuColors.SilverEngravedOutline.copy(alpha = 0.45f), style = rimStroke)
+        val edgeOffset = 0.65.dp.toPx()
+        val coreColor = activeFillColor ?: DejaVuColors.SilverGlyph
+        buildGlyphPaths(edgeOffset, edgeOffset).forEach {
+            drawPath(it, color = DejaVuColors.SilverEdgeLight.copy(alpha = 0.65f))
         }
+        buildGlyphPaths(0f, 0f).forEach { drawPath(it, color = coreColor) }
     }
 }
 
@@ -807,7 +801,7 @@ fun WinampLcdTimer(
         if (isPaused) {
             pauseBlinkVisible = true
             while (isActive) {
-                delay(500.milliseconds)
+                delay(600.milliseconds)
                 pauseBlinkVisible = !pauseBlinkVisible
             }
         } else {
@@ -822,7 +816,7 @@ fun WinampLcdTimer(
     }
     val statusColor = when {
         isPlaying && !isPaused -> DejaVuColors.LcdGreenBright
-        isPaused -> if (pauseBlinkVisible) DejaVuColors.LcdAmber else DejaVuColors.LcdAmberDim
+        isPaused -> DejaVuColors.LcdGreenBright
         else -> DejaVuColors.LcdGreenMuted
     }
     val activeDigitColor = if (isPaused && !pauseBlinkVisible) {
@@ -854,7 +848,7 @@ fun WinampLcdTimer(
             val colonAspect = 0.22f
             val minusAspect = 0.36f
             val charGapAspect = 0.16f
-            val iconAspect = 0.40f
+            val iconAspect = 0.66f
             val iconGapAspect = 0.26f
 
             val hasMinus = displayTime.startsWith('-')
@@ -885,18 +879,26 @@ fun WinampLcdTimer(
             val iconTop = (availH - iconSize) / 2f
             when (statusType) {
                 WinampGlyphType.PLAY -> {
+                    val lamp = (iconSize * 0.19f).coerceAtLeast(1f)
+                    val lampX = cursorX + lamp * 0.3f
+                    drawRect(statusColor, Offset(lampX, iconTop + iconSize * 0.20f), Size(lamp, lamp))
+                    drawRect(DejaVuColors.LcdRed.copy(alpha = 0.45f),
+                        Offset(lampX, iconTop + iconSize * 0.57f), Size(lamp, lamp))
+                    val triangleX = cursorX + iconSize * 0.38f
                     val path = Path().apply {
-                        moveTo(cursorX, iconTop)
+                        moveTo(triangleX, iconTop + iconSize * 0.12f)
                         lineTo(cursorX + iconSize, iconTop + iconSize / 2f)
-                        lineTo(cursorX, iconTop + iconSize)
+                        lineTo(triangleX, iconTop + iconSize * 0.88f)
                         close()
                     }
                     drawPath(path, color = statusColor)
                 }
                 WinampGlyphType.PAUSE -> {
-                    val barW = (iconSize * 0.32f).coerceAtLeast(1.5f)
-                    drawRect(statusColor, topLeft = Offset(cursorX + iconSize * 0.1f, iconTop), size = Size(barW, iconSize))
-                    drawRect(statusColor, topLeft = Offset(cursorX + iconSize * 0.58f, iconTop), size = Size(barW, iconSize))
+                    val barW = iconSize * 0.22f
+                    val barH = iconSize * 0.78f
+                    val top = (availH - barH) / 2f
+                    drawRect(statusColor, Offset(cursorX + iconSize * 0.12f, top), Size(barW, barH))
+                    drawRect(statusColor, Offset(cursorX + iconSize * 0.66f, top), Size(barW, barH))
                 }
                 else -> {
                     drawRect(statusColor, topLeft = Offset(cursorX, iconTop), size = Size(iconSize, iconSize))
@@ -1064,6 +1066,7 @@ fun WinampMarqueeLcd(
     modifier: Modifier = Modifier,
     durationText: String? = null,
     textColor: Color = DejaVuColors.LcdGreenBright,
+    showDotGrid: Boolean = true,
     onClick: (() -> Unit)? = null
 ) {
     WinampLcdBox(
@@ -1080,7 +1083,7 @@ fun WinampMarqueeLcd(
                         .pointerHoverIcon(PointerIcon.Hand)
                 } else Modifier
             ),
-        showDotGrid = true
+        showDotGrid = showDotGrid
     ) {
         Row(
             modifier = Modifier
@@ -1121,7 +1124,8 @@ fun WinampSpectrumCanvas(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
     showPeakCaps: Boolean = true,
-    mode: WinampVisualizerMode = WinampVisualizerMode.SPECTRUM
+    mode: WinampVisualizerMode = WinampVisualizerMode.SPECTRUM,
+    deckStyle: Boolean = false
 ) {
     val isObscured = LocalBackdropObscured.current
     val effectivePlaying = isPlaying && !isObscured && mode != WinampVisualizerMode.OFF
@@ -1231,6 +1235,10 @@ fun WinampSpectrumCanvas(
         val frame = frameState.value
         val levels = frame.levels
         val caps = frame.peakCaps
+        if (deckStyle) {
+            drawDeckSpectrum(levels, caps, numBars, pauseDecayFactor, showPeakCaps)
+            return@Canvas
+        }
 
         val spacing = 1.5.dp.toPx()
         val barW = ((totalW - (numBars - 1) * spacing) / numBars).coerceAtLeast(1.5.dp.toPx())
@@ -1296,6 +1304,57 @@ fun WinampSpectrumCanvas(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun DrawScope.drawDeckSpectrum(
+    levels: FloatArray,
+    caps: FloatArray,
+    bandCount: Int,
+    decay: Float,
+    showPeakCaps: Boolean
+) {
+    val dot = 0.75.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
+    val axisEnd = (size.height - dot).coerceAtLeast(0f)
+    val tickCount = (maxOf(size.width, size.height) / dot).toInt()
+    repeat(tickCount) { index ->
+        val color = when (index % 4) {
+            0 -> DejaVuColors.LcdCyan.copy(alpha = 0.42f)
+            2 -> DejaVuColors.LcdCyan.copy(alpha = 0.88f)
+            else -> return@repeat
+        }
+        val offset = index * dot
+        if (offset + dot <= size.width) drawRect(color, Offset(offset, axisEnd), Size(dot, dot))
+        if (offset + dot <= axisEnd) drawRect(color, Offset(0f, axisEnd - offset - dot), Size(dot, dot))
+    }
+
+    val step = dot * 2f
+    val columnCount = (axisEnd / step).toInt()
+    val columnWidth = (size.width - step) / bandCount
+    if (columnCount < 1 || columnWidth <= dot) return
+    val floor = AudioVisualizer.RESTING_LEVEL
+    fun litSegments(value: Float): Int =
+        (((value - floor) / (1f - floor)).coerceIn(0f, 1f) * decay * columnCount).roundToInt()
+
+    repeat(bandCount) { band ->
+        val level = levels.getOrElse(band) { floor }
+        val lit = litSegments(level)
+        val cap = litSegments(caps.getOrElse(band) { level }).coerceAtLeast(lit)
+        val x = step + band * columnWidth
+        repeat(lit) { segment ->
+            val ratio = (segment + 1f) / columnCount
+            val color = when {
+                ratio > 0.82f -> DejaVuColors.SpectrumPeak
+                ratio > 0.58f -> DejaVuColors.SpectrumHigh
+                ratio > 0.34f -> DejaVuColors.SpectrumMid
+                else -> DejaVuColors.SpectrumLow
+            }
+            drawRect(color, Offset(x, axisEnd - (segment + 1) * step), Size(columnWidth - dot, dot))
+        }
+        if (showPeakCaps && cap > 0) {
+            val capY = (axisEnd - (cap + 1) * step).coerceAtLeast(0f)
+            drawRect(DejaVuColors.SpectrumPeakCap, Offset(x, capY), Size(columnWidth - dot, dot))
         }
     }
 }
@@ -1823,14 +1882,15 @@ fun WinampVerticalEqSlider(
                 val norm = ((gainDb + 12f) / 24f).coerceIn(0f, 1f)
                 val fillTop = (h - bw) * (1f - norm)
                 val fillH = (h - bw - fillTop).coerceAtLeast(0f)
+                val gainColor = if (norm < 0.5f) {
+                    lerp(DejaVuColors.SpectrumLow, DejaVuColors.SpectrumHigh, norm * 2f)
+                } else {
+                    lerp(DejaVuColors.SpectrumHigh, DejaVuColors.SpectrumPeak, (norm - 0.5f) * 2f)
+                }
 
                 if (fillH > 1f) {
                     drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(DejaVuColors.EqTrackYellowTop, DejaVuColors.EqTrackYellowBottom),
-                            startY = fillTop,
-                            endY = h - bw
-                        ),
+                        color = gainColor,
                         topLeft = Offset(grooveLeft + bw, fillTop.coerceAtLeast(bw)),
                         size = Size((grooveW - bw * 2f).coerceAtLeast(2f), fillH)
                     )
@@ -1864,7 +1924,7 @@ fun WinampVerticalEqSlider(
 
                 // Риска в центре бегунка
                 drawRect(
-                    color = if (abs(gainDb) > 0.4f) DejaVuColors.LcdGreen else DejaVuColors.SilverGlyph,
+                    color = gainColor,
                     topLeft = Offset(thumbLeft + 4.dp.toPx(), thumbTop + thumbH / 2f - 1.dp.toPx()),
                     size = Size((thumbW - 8.dp.toPx()).coerceAtLeast(4f), 2.dp.toPx())
                 )
@@ -1882,7 +1942,7 @@ fun WinampVerticalEqSlider(
 }
 
 /**
- * Мини-экран АЧХ эквалайзера Winamp с жёлтой кривой отклика на чёрном фоне.
+ * Кривая АЧХ с цветом, соответствующим усилению на каждой частоте.
  */
 @Composable
 fun WinampEqCurveDisplay(
@@ -1963,7 +2023,13 @@ fun WinampEqCurveDisplay(
 
             drawPath(
                 path = curvePath,
-                color = if (enabled) DejaVuColors.EqCurveYellow else DejaVuColors.LcdAmberDim,
+                brush = Brush.verticalGradient(
+                    0f to if (enabled) DejaVuColors.SpectrumPeak else DejaVuColors.SpectrumPeak.copy(alpha = 0.4f),
+                    0.5f to if (enabled) DejaVuColors.SpectrumHigh else DejaVuColors.SpectrumHigh.copy(alpha = 0.4f),
+                    1f to if (enabled) DejaVuColors.SpectrumLow else DejaVuColors.SpectrumLow.copy(alpha = 0.4f),
+                    startY = 0f,
+                    endY = h
+                ),
                 style = Stroke(
                     width = 2.dp.toPx(),
                     cap = StrokeCap.Round,
