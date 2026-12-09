@@ -1569,6 +1569,7 @@ fun App() {
                         dejaVuPlayerStateHolder.SaveableStateProvider("fullPlayer") {
                             CompositionLocalProvider(LocalDejaVuPlayerTransition provides dejaVuPlayerTransition) {
                                 DejaVuFullPlayerSheet(
+                                    enableBackHandler = !isAnyDialogOverlayOpen,
                                     state = playerBarState,
                                     actions = playerBarActions,
                                     onDismiss = {
@@ -1586,6 +1587,7 @@ fun App() {
                         }
                     } else {
                         LiquidGlassFullPlayerSheet(
+                            enableBackHandler = !isAnyDialogOverlayOpen,
                             state = playerBarState,
                             actions = playerBarActions,
                             onDismiss = {

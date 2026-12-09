@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -84,6 +85,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -234,7 +242,10 @@ fun SettingsDialog(
         actions.onClose()
     }
 
+    var skipPageTransition by remember { mutableStateOf(false) }
+
     fun navigateTo(page: SettingsPage) {
+        skipPageTransition = false
         focusManager.clearFocus()
         keyboardController?.hide()
         if (page != SettingsPage.MAIN) {
@@ -260,10 +271,58 @@ fun SettingsDialog(
     }
 
     // 🔙 Системная кнопка "Назад" на Android закрывает поиск -> подраздел -> настройки
-    BackHandler(enabled = visible) {
-        if (!handleBack()) {
-            dismissAll()
+    val backScope = rememberCoroutineScope()
+    var progress by remember { mutableFloatStateOf(0f) }
+    var edgeSign by remember { mutableFloatStateOf(1f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    var gestureStarted by remember(visible) { mutableStateOf(false) }
+    var committing by remember { mutableStateOf(false) }
+    val rootPage = currentPage == SettingsPage.MAIN && !isSearchActive
+
+    PredictiveBackHandler(
+        enabled = visible,
+        onProgressChange = { event ->
+            if (!committing && event.inProgress) {
+                settling?.cancel()
+                gestureStarted = true
+                edgeSign = if (event.isFromLeftEdge) 1f else -1f
+                progress = event.progress / 3f
+            } else if (!committing && event.progress == 0f && progress > 0f) {
+                settling?.cancel()
+                settling = backScope.launch {
+                    animate(progress, 0f, animationSpec = spring(dampingRatio = 1f)) { value, _ ->
+                        progress = value
+                    }
+                }
+            }
+        },
+        onBack = {
+            if (!committing) {
+                settling?.cancel()
+                if (!gestureStarted) {
+                    if (!handleBack()) dismissAll()
+                } else {
+                    gestureStarted = false
+                    committing = true
+                    settling = backScope.launch {
+                        animate(progress, 1f, animationSpec = tween(180)) { value, _ ->
+                            progress = value
+                        }
+                        val wasSection = currentPage != SettingsPage.MAIN
+                        if (handleBack()) {
+                            skipPageTransition = wasSection
+                            progress = 0f
+                            committing = false
+                        } else {
+                            dismissAll()
+                        }
+                    }
+                }
+            }
         }
+    )
+    androidx.compose.runtime.DisposableEffect(visible) {
+        onDispose { settling?.cancel() }
     }
 
     val mainScrollState = rememberScrollState()
@@ -279,7 +338,10 @@ fun SettingsDialog(
         val animatedOffsetY by animateFloatAsState(targetValue = dragOffsetY)
 
         LaunchedEffect(visible) {
-            if (!visible) {
+            if (visible) {
+                progress = 0f
+                committing = false
+            } else {
                 dragOffsetY = 0f
                 currentPage = SettingsPage.MAIN
                 isSearchActive = false
@@ -293,7 +355,7 @@ fun SettingsDialog(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Color.Black.copy(alpha = 0.42f * (if (rootPage) 1f - progress else 1f)))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -312,6 +374,13 @@ fun SettingsDialog(
                 .padding(horizontal = horizontalCardPadding)
                 .padding(top = 8.dp, bottom = 8.dp)
                 .offset { IntOffset(0, animatedOffsetY.toInt()) }
+                .graphicsLayer {
+                    if (rootPage) {
+                        translationX = size.width * edgeSign * progress
+                        scaleX = 1f - 0.02f * progress
+                        scaleY = scaleX
+                    }
+                }
                 .animateEnterExit(
                     enter = FluidMotion.dialogEnter,
                     exit = FluidMotion.dialogExit
@@ -401,7 +470,7 @@ fun SettingsDialog(
                                 onDismiss = { dismissAll() },
                                 extraContent = {
                                     ListRowFold(visible = isSearchActive && currentPage == SettingsPage.MAIN) {
-                                        Column {
+                                        Column(Modifier.graphicsLayer { alpha = 1f - progress }) {
                                             Spacer(modifier = Modifier.height(8.dp))
                                             GlassTextField(
                                                 value = searchQuery,
@@ -434,10 +503,29 @@ fun SettingsDialog(
                             )
                         }
                     ) { topHeight, _ ->
+                        val movingPage = currentPage != SettingsPage.MAIN || (isSearchActive && searchQuery.isNotBlank())
+                        if (movingPage && progress > 0f) {
+                            LazyColumn(
+                                state = mainListState,
+                                modifier = Modifier.fillMaxSize().drawWithContent {
+                                    val exposed = size.width * progress
+                                    val left = if (edgeSign > 0f) 0f else size.width - exposed
+                                    clipRect(left = left, right = left + exposed) { this@drawWithContent.drawContent() }
+                                },
+                                userScrollEnabled = false,
+                                contentPadding = PaddingValues(
+                                    start = horizontalContentPadding, end = endContentPadding,
+                                    top = topHeight + 8.dp, bottom = 20.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                settingsMainHub(state, actions, isDejaVu) {}
+                            }
+                        }
                         AnimatedContent(
                             targetState = currentPage,
                             transitionSpec = {
-                                if (isDejaVu) {
+                                if (isDejaVu || skipPageTransition) {
                                     EnterTransition.None togetherWith ExitTransition.None
                                 } else {
                                     val forward = targetState != SettingsPage.MAIN
@@ -445,7 +533,9 @@ fun SettingsDialog(
                                 }
                             },
                             label = "settingsPageTransition",
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                if (movingPage) translationX = size.width * edgeSign * progress
+                            }
                         ) { page ->
                             if (page == SettingsPage.MAIN && (!isSearchActive || searchQuery.isBlank())) {
                                 val isDejaVuStyle = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
