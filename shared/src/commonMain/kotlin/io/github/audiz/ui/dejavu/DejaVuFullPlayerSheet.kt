@@ -664,6 +664,14 @@ fun DejaVuFullPlayerSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                DejaVuDeckMenu(
+                                    state = state,
+                                    actions = actions,
+                                    onOpenCover = { selectTab(DejaVuPlayerTab.ART) },
+                                    onOpenLyrics = { selectTab(DejaVuPlayerTab.TXT) }
+                                )
+                                Spacer(Modifier.weight(1f))
+
                                 WinampSilverButton(
                                     onClick = { actions.onPrev?.invoke() },
                                     enabled = actions.onPrev != null && !state.isPrevLoading,
@@ -741,13 +749,6 @@ fun DejaVuFullPlayerSheet(
                                         )
                                     }
                                 }
-                                Spacer(Modifier.weight(1f))
-                                DejaVuDeckMenu(
-                                    state = state,
-                                    actions = actions,
-                                    onOpenCover = { selectTab(DejaVuPlayerTab.ART) },
-                                    onOpenLyrics = { selectTab(DejaVuPlayerTab.TXT) }
-                                )
                             }
                         }
                     }
