@@ -29,7 +29,9 @@
 
 ---
 
-### 📜 Что нового в YamSync Omni
+<details>
+<summary><strong>📜 Что нового в YamSync Omni</strong></summary>
+
 - **❄️ Исправления свайпа возврата, снег на фоне плеера (v1.1.10).** Улучшено поведение свайпа назад. В полноэкранном плеере снежинки падают в шести слоях. При переключении трека их подхватывает ветер. Эффект включается в **Настройки → Внешний вид → Снег на фоне**.
 - **🚀 Оптимизация, пакетная загрузка (v1.1.9).** Добавлен Baseline Profile, оптимизация плейлистов, Liquid Glass и кеш обложек, добавлен интерфейс пакетных загрузок, улучшения стиля Deja Vu.
 - **📁 Локальные подмены (ЛОК) и интеграция FkCensorData (v1.1.8):** умный пропуск скачивания локальных треков в плейлистах, нормализация и нечёткое сопоставление (Fuzzy matching), чтение тегов FLAC/M4A, подмена треков/текстов/обложек через объединенную базу FkCensorData, индикаторы `ЛОК` / `FCK` / `ЯНД`, модальный диалог переопределения `TrackSourceDialog`, фоновый прогрев бейджей и O(1) скроллинг.
@@ -48,11 +50,14 @@
 
 Полный список изменений и историю всех версий смотрите в документе **[CHANGELOG.md](CHANGELOG.md)**.
 
+</details>
+
 ---
 
 ## 📸 Скриншоты
 
-### 📱 Мобильный интерфейс (Liquid Glass)
+<details>
+<summary><strong>📱 Мобильный интерфейс (Liquid Glass)</strong></summary>
 
 <p align="center">
   <table align="center">
@@ -95,7 +100,10 @@
   </table>
 </p>
 
-### 🚗 Android Auto и 🖥️ Desktop
+</details>
+
+<details>
+<summary><strong>🚗 Android Auto</strong></summary>
 
 <p align="center">
   <table align="center">
@@ -112,10 +120,17 @@
   </table>
 </p>
 
+</details>
+
+<details>
+<summary><strong>🖥️ Desktop</strong></summary>
+
 <p align="center">
   <img src="docs/screenshots/desktop.png?v=1.1.2" width="680" alt="YamSync Omni Desktop"><br>
   <sub><b>🖥️ Десктоп-приложение (Windows / Linux)</b></sub>
 </p>
+
+</details>
 
 ---
 
