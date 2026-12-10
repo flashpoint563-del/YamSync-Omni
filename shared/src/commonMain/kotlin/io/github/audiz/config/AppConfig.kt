@@ -9,6 +9,7 @@ object AppConfigKeys {
     const val DOWNLOAD_QUALITY = "download_quality"
     const val APP_THEME = "app_theme"
     const val APP_DESIGN_STYLE = "app_design_style"
+    const val PLAYER_SNOW = "player_snow"
     const val PLAYER_BACKGROUND_STYLE = "player_background_style"
     const val ACCENT_COLOR = "accent_color"
     const val UI_MODE = "ui_mode"

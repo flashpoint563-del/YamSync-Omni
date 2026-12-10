@@ -374,8 +374,7 @@ fun LiquidGlassFullPlayerSheet(
             val meshColor4 = ambilightPalette?.bottomRight ?: ambilightPalette?.center ?: ambilightPalette?.right
 
             // 🎨 Живой Liquid Mesh фон: стартует как продолжение 9 зон обложки и движется вместе с шторкой
-            Box(
-                modifier = Modifier
+            val backgroundPlacement = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val p = readProgress()
@@ -383,8 +382,7 @@ fun LiquidGlassFullPlayerSheet(
                         alpha = if (morphing) smoothStep01(0.04f, 0.48f, p) else 1f
                         translationY = if (morphing) dropletTopYProvider() else 0f
                     }
-                    .hazeSource(state = sheetBgHazeState)
-            ) {
+            Box(modifier = backgroundPlacement.hazeSource(state = sheetBgHazeState)) {
                 LiquidMeshBackground(
                     color1 = meshColor1,
                     color2 = meshColor2,
@@ -497,6 +495,7 @@ fun LiquidGlassFullPlayerSheet(
                             }
                     )
                 }
+                if (state.playerSnow) PlayerSnowBackground(state.lastTrackChange, Modifier.fillMaxSize())
             }
 
             // 💎 Полноэкранный интерфейс зафиксирован в полном размере, чтобы не пересчитывать лэйаут на каждом кадре
@@ -991,6 +990,13 @@ fun LiquidGlassFullPlayerSheet(
                             onClick = actions.onToggleFavorite,
                             modifier = Modifier
                                 .size(48.dp)
+                                .liquidGlassOpticalSurface(
+                                    cornerRadius = 100.dp,
+                                    variant = LiquidGlassVariant.CLEAR_GLASS,
+                                    isDarkTheme = isDark,
+                                    hazeState = sheetBgHazeState,
+                                    refractionScale = 1.15f
+                                )
                                 .clip(CircleShape)
                                 .background(if (state.isFavorite) accentPalette.tintContainer else Color.Transparent)
                         ) {

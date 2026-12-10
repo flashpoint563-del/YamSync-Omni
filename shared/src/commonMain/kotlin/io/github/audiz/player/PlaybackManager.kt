@@ -37,6 +37,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.concurrent.Volatile
 
+data class TrackChange(val trackId: String, val source: TrackPlaySource)
+
+
 /**
  * ⚡ Модель предзагруженного аудиотрека для мгновенного воспроизведения.
  */
@@ -329,6 +332,16 @@ class PlaybackManager(
         private set
     var trackId by mutableStateOf<String?>(null)
         private set
+    var lastTrackChange by mutableStateOf<TrackChange?>(null)
+        private set
+
+    private fun selectPlaybackTrack(id: String, source: TrackPlaySource) {
+        if (trackId != id) {
+            lastTrackChange = TrackChange(id, source)
+            trackId = id
+        }
+    }
+
     var albumId by mutableStateOf<Long?>(null)
         private set
     var trackTitle by mutableStateOf("")
@@ -1169,7 +1182,7 @@ class PlaybackManager(
                     isNextLoading = false
                     isPrevLoading = false
                     isPlayLoading = false
-                    trackId = targetTrackId
+                    selectPlaybackTrack(targetTrackId, source)
                     albumId = resolvedAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
@@ -1269,7 +1282,7 @@ class PlaybackManager(
 
                 // 🌐 Если нет готового аудио в памяти и работает локальный стриминг-прокси — запускаем воспроизведение мгновенно!
                 if (!isPreloadedInMemory && LocalStreamProxy.isRunning()) {
-                    trackId = targetTrackId
+                    selectPlaybackTrack(targetTrackId, source)
                     albumId = resolvedAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
@@ -1341,7 +1354,7 @@ class PlaybackManager(
                     "$cleanTitle.$extension"
                 })
 
-                trackId = targetTrackId
+                selectPlaybackTrack(targetTrackId, source)
                 albumId = resolvedAlbumId
                 trackTitle = cleanTitle
                 artistName = cleanArtist
@@ -1509,7 +1522,7 @@ class PlaybackManager(
                     isNextLoading = false
                     isPrevLoading = false
                     isPlayLoading = false
-                    trackId = targetTrackId
+                    selectPlaybackTrack(targetTrackId, source)
                     trackTitle = cleanTitle
                     artistName = cleanArtist
                     currentPlayingFilePath = existingFilePath
@@ -1535,7 +1548,7 @@ class PlaybackManager(
                 }
 
                 if (LocalStreamProxy.isRunning()) {
-                    trackId = targetTrackId
+                    selectPlaybackTrack(targetTrackId, source)
                     trackTitle = cleanTitle
                     artistName = cleanArtist
                     positionMs = 0L
@@ -1597,7 +1610,7 @@ class PlaybackManager(
                     "$cleanTitle.$extension"
                 })
 
-                trackId = targetTrackId
+                selectPlaybackTrack(targetTrackId, source)
                 trackTitle = cleanTitle
                 artistName = cleanArtist
                 val bitrateFromType = audioData.type.substringAfter("-").substringBefore("-").toIntOrNull()

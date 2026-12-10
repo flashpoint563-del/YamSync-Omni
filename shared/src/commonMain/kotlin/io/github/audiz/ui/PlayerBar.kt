@@ -67,6 +67,8 @@ data class PlayerBarState(
     val isQueueOpen: Boolean = false,
     val isDownloadedOrLocal: Boolean = false,
     val designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
+    val lastTrackChange: io.github.audiz.player.TrackChange? = null,
+    val playerSnow: Boolean = false,
     val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
     val isLyricsVisible: Boolean = false,
     val lyrics: TrackLyrics? = null,

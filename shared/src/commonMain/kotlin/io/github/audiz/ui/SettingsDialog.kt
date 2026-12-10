@@ -147,6 +147,7 @@ data class SettingsState(
     val selectedQuality: String = "2",
     val appTheme: String = "Dark",
     val appDesignStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
+    val playerSnow: Boolean = false,
     val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
     val accentColor: String = "none",
     val musicStoragePath: String = "",
@@ -183,6 +184,7 @@ data class SettingsActions(
     val onSaveQuality: (String) -> Unit = {},
     val onSaveTheme: (String) -> Unit = {},
     val onSaveDesignStyle: (AppDesignStyle) -> Unit = {},
+    val onSavePlayerSnow: (Boolean) -> Unit = {},
     val onSavePlayerBackgroundStyle: (PlayerBackgroundStyle) -> Unit = {},
     val onSaveAccentColor: (String) -> Unit = {},
     val onSaveMusicPath: (String) -> Unit = {},
@@ -1092,6 +1094,13 @@ private fun SettingsAppearancePage(
             }
         }
     }
+
+    SettingsToggleCardRow(
+        title = "Снег на фоне",
+        subtitle = "Снежинки падают за обложкой. При переключении трека их подхватывает ветер.",
+        checked = state.playerSnow,
+        onCheckedChange = actions.onSavePlayerSnow
+    )
 
     if (!isDejaVuStyle) {
         // Карточка 2: Стиль фона плеера

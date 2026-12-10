@@ -72,6 +72,14 @@ class SettingsManager(
         private set
 
     // 🌊 Стиль живого фона плеера (Шёлк, Жидкие краски с блёстками)
+    var playerSnow by mutableStateOf(loadAppConfig(AppConfigKeys.PLAYER_SNOW) == "true")
+        private set
+
+    fun savePlayerSnow(enabled: Boolean) {
+        playerSnow = enabled
+        saveAppConfig(AppConfigKeys.PLAYER_SNOW, enabled.toString())
+    }
+
     var playerBackgroundStyle by mutableStateOf(
         io.github.audiz.ui.PlayerBackgroundStyle.fromKey(loadAppConfig(AppConfigKeys.PLAYER_BACKGROUND_STYLE))
     )

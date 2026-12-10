@@ -278,6 +278,9 @@ class SearchViewModel(
         get() = settingsManager.appDesignStyle
 
     // 🌊 Стиль живого фона плеера
+    val playerSnow get() = settingsManager.playerSnow
+    fun savePlayerSnow(enabled: Boolean) = settingsManager.savePlayerSnow(enabled)
+
     val playerBackgroundStyle: io.github.audiz.ui.PlayerBackgroundStyle
         get() = settingsManager.playerBackgroundStyle
 
@@ -1307,6 +1310,7 @@ class SearchViewModel(
         playbackManager.startSleepTimer(minutes, finishAtEndOfTrack)
     fun cancelSleepTimer() = playbackManager.cancelSleepTimer()
 
+    val lastTrackChange get() = playbackManager.lastTrackChange
     val playerTrackId: String? get() = playbackManager.trackId
     val playerAlbumId: Long? get() = playbackManager.albumId
     val playerIsPlaying: Boolean get() = playbackManager.isPlaying
