@@ -1,5 +1,10 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -7,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -49,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.audiz.loadAppConfig
+import io.github.audiz.saveAppConfig
+import kotlin.math.roundToInt
 import io.github.audiz.SearchViewModel
 import io.github.audiz.currentTimeMillis
 import io.github.audiz.models.LrcParser
@@ -158,12 +167,20 @@ fun SyncedLyricsPanel(
     val isScrubbing by remember(scrubPositionProvider, isSynced) {
         derivedStateOf { isSynced && scrubPositionProvider?.invoke() != null }
     }
-    val activeLineIndex by remember(lines, isSynced, scrubPositionProvider) {
+    val route = if (isSynced) lyricsAudioRoute() else ""
+    val delayKey = "lyrics_output_delay_ms_$route"
+    var delayMs by remember(delayKey) {
+        mutableIntStateOf(loadAppConfig(delayKey)?.toIntOrNull()?.coerceIn(-1000, 1000) ?: 0)
+    }
+    val displayPosition = remember(lyrics?.trackKey, scrubPositionProvider, delayKey) {
+        derivedStateOf { scrubPositionProvider?.invoke() ?: (livePosMs - delayMs) }
+    }
+    val activeLineIndex by remember(lines, isSynced, displayPosition) {
         derivedStateOf {
             if (!isSynced) {
                 -1
             } else {
-                val pos = scrubPositionProvider?.invoke() ?: livePosMs
+                val pos = displayPosition.value
                 LrcParser.findActiveLineIndex(lines, pos)
             }
         }
@@ -384,85 +401,131 @@ fun SyncedLyricsPanel(
                     )
                 }
 
-                BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                    val bottomPad = if (isSynced) (maxHeight - 56.dp).coerceAtLeast(120.dp) else 24.dp
+                var delayControlsVisible by remember { mutableStateOf(false) }
+                BackHandler(enabled = delayControlsVisible) { delayControlsVisible = false }
 
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(
-                            top = 12.dp,
-                            bottom = bottomPad,
-                            start = 6.dp,
-                            end = 6.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(if (isSynced) 10.dp else 10.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(manualScrollDetector)
-                            .graphicsLayer {
-                                compositingStrategy = CompositingStrategy.Offscreen
+                Box(modifier = Modifier.fillMaxSize()) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
+                        val bottomPad = if (isSynced) (maxHeight - 56.dp).coerceAtLeast(120.dp) else 24.dp
+
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                top = 12.dp,
+                                bottom = bottomPad,
+                                start = 6.dp,
+                                end = 6.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(if (isSynced) 10.dp else 10.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(manualScrollDetector)
+                                .graphicsLayer {
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = edgeFadeBrush,
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                        ) {
+                            itemsIndexed(
+                                items = lines,
+                                key = { idx, line -> "${idx}_${line.timeMs}" }
+                            ) { index, line ->
+                                if (line.text.isEmpty()) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                } else {
+                                    val isActive = isSynced && index == activeLineIndex
+                                    val isPast = isSynced && activeLineIndex >= 0 && index < activeLineIndex
+                                    LyricLineRow(
+                                        line = line,
+                                        wordPosition = if (isActive && line.words.isNotEmpty()) displayPosition.value else null,
+                                        isSynced = isSynced,
+                                        isActive = isActive,
+                                        isPast = isPast,
+                                        contentColor = contentColor,
+                                        subtitleColor = subtitleColor,
+                                        centered = centeredText,
+                                        fontFamily = fontFamily,
+                                        syncedFontSize = syncedFontSize,
+                                        unsyncedFontSize = unsyncedFontSize,
+                                        onLongClick = if (isSynced) {
+                                            {
+                                                if (!delayControlsVisible) {
+                                                    delayControlsVisible = true
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                }
+                                            }
+                                        } else null,
+                                        onClick = if (isSynced && line.timeMs >= 0L) {
+                                            {
+                                                isUserDragging = false
+                                                manualScrollPauseUntilMs = 0L
+                                                livePosMs = line.timeMs
+                                                forceScrollNonce++
+                                                onSeek(line.timeMs)
+                                            }
+                                        } else null
+                                    )
+                                }
                             }
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    brush = edgeFadeBrush,
-                                    blendMode = BlendMode.DstIn
-                                )
-                            }
-                    ) {
-                        itemsIndexed(
-                            items = lines,
-                            key = { idx, line -> "${idx}_${line.timeMs}" }
-                        ) { index, line ->
-                            if (line.text.isEmpty()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                            } else {
-                                val isActive = isSynced && index == activeLineIndex
-                                val isPast = isSynced && activeLineIndex >= 0 && index < activeLineIndex
-                                LyricLineRow(
-                                    line = line,
-                                    wordPosition = if (isActive && line.words.isNotEmpty()) livePosMs else null,
-                                    isSynced = isSynced,
-                                    isActive = isActive,
-                                    isPast = isPast,
-                                    contentColor = contentColor,
-                                    subtitleColor = subtitleColor,
-                                    centered = centeredText,
-                                    fontFamily = fontFamily,
-                                    syncedFontSize = syncedFontSize,
-                                    unsyncedFontSize = unsyncedFontSize,
-                                    onClick = if (isSynced && line.timeMs >= 0L) {
-                                        {
-                                            isUserDragging = false
-                                            manualScrollPauseUntilMs = 0L
-                                            livePosMs = line.timeMs
-                                            forceScrollNonce++
-                                            onSeek(line.timeMs)
-                                        }
-                                    } else null
+
+                            item(key = "lyrics_footer_badge") {
+                                val badgeText = if (isSynced) {
+                                    "${lyrics.source.label} • Нажмите на строку для перемотки"
+                                } else {
+                                    "${lyrics.source.label} • Текст без таймингов"
+                                }
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = fontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = subtitleColor.copy(alpha = 0.65f),
+                                    textAlign = if (centeredText) TextAlign.Center else TextAlign.Start,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 14.dp)
                                 )
                             }
                         }
-
-                        item(key = "lyrics_footer_badge") {
-                            val badgeText = if (isSynced) {
-                                "${lyrics.source.label} • Нажмите на строку для перемотки"
-                            } else {
-                                "${lyrics.source.label} • Текст без таймингов"
+                    }
+                    AnimatedVisibility(
+                        visible = delayControlsVisible && isSynced,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                        enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 },
+                        exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 3 }
+                    ) {
+                        Surface(
+                            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(when {
+                                        delayMs < 0 -> "На ${-delayMs} мс раньше"
+                                        delayMs > 0 -> "На $delayMs мс позже"
+                                        else -> "Без сдвига"
+                                    })
+                                    TextButton(onClick = { delayControlsVisible = false }) { Text("Готово") }
+                                }
+                                Slider(
+                                    value = delayMs.toFloat(),
+                                    onValueChange = { delayMs = (it / 10).roundToInt() * 10 },
+                                    onValueChangeFinished = { saveAppConfig(delayKey, delayMs.toString()) },
+                                    valueRange = -1000f..1000f
+                                )
                             }
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = fontFamily,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = subtitleColor.copy(alpha = 0.65f),
-                                textAlign = if (centeredText) TextAlign.Center else TextAlign.Start,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 14.dp)
-                            )
                         }
                     }
                 }
@@ -484,6 +547,7 @@ private fun LyricLineRow(
     fontFamily: FontFamily?,
     syncedFontSize: TextUnit,
     unsyncedFontSize: TextUnit,
+    onLongClick: (() -> Unit)?,
     onClick: (() -> Unit)?
 ) {
     val targetColor = when {
@@ -509,9 +573,10 @@ private fun LyricLineRow(
         .then(
             if (onClick != null) {
                 Modifier
-                    .clickable(
+                    .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        onLongClick = onLongClick,
                         onClick = onClick
                     )
                     .pointerHoverIcon(PointerIcon.Hand)
