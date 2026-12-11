@@ -126,15 +126,15 @@ fun SyncedLyricsPanel(
         }
     }
 
-    // Лёгкий локальный тикер ~12 Гц для плавного караоке-подсвечивания строк
-    LaunchedEffect(isSynced, isPlaying, isPaused, lyrics?.trackKey) {
+    val hasWordTimings = remember(lyrics) { lyrics?.lines?.any { it.words.isNotEmpty() } == true }
+    LaunchedEffect(isSynced, isPlaying, isPaused, lyrics?.trackKey, hasWordTimings, livePositionProvider) {
         if (!isSynced || !isPlaying || isPaused || livePositionProvider == null) return@LaunchedEffect
         while (true) {
             val pos = livePositionProvider()
             if (pos >= 0L) {
                 livePosMs = pos
             }
-            delay(85L)
+            delay(if (hasWordTimings) 24L else 85L)
         }
     }
 
@@ -421,6 +421,7 @@ fun SyncedLyricsPanel(
                                 val isPast = isSynced && activeLineIndex >= 0 && index < activeLineIndex
                                 LyricLineRow(
                                     line = line,
+                                    wordPosition = if (isActive && line.words.isNotEmpty()) livePosMs else null,
                                     isSynced = isSynced,
                                     isActive = isActive,
                                     isPast = isPast,
@@ -473,6 +474,7 @@ fun SyncedLyricsPanel(
 @Composable
 private fun LyricLineRow(
     line: LyricLine,
+    wordPosition: Long?,
     isSynced: Boolean,
     isActive: Boolean,
     isPast: Boolean,
@@ -526,8 +528,38 @@ private fun LyricLineRow(
             }
         }
 
+    val wordHighlightColor = MaterialTheme.colorScheme.primary
+    val highlightedText = if (wordPosition == null || line.words.isEmpty()) {
+        androidx.compose.ui.text.AnnotatedString(line.text)
+    } else {
+        val highlights = line.words.mapIndexed { index, word ->
+            val end = word.endMs ?: line.words.getOrNull(index + 1)?.startMs ?: Long.MAX_VALUE
+            animateFloatAsState(
+                targetValue = if (wordPosition >= word.startMs && wordPosition < end) 1f else 0f,
+                animationSpec = tween(durationMillis = 65),
+                label = "wordHighlight"
+            ).value
+        }
+        androidx.compose.ui.text.buildAnnotatedString {
+            line.words.forEachIndexed { index, word ->
+                val highlight = highlights[index]
+                val start = length
+                append(word.text)
+                if (highlight > 0f) {
+                    addStyle(
+                        androidx.compose.ui.text.SpanStyle(
+                            color = androidx.compose.ui.graphics.lerp(animatedColor, wordHighlightColor, highlight)
+                        ),
+                        start,
+                        length
+                    )
+                }
+            }
+        }
+    }
+
     Text(
-        text = line.text,
+        text = highlightedText,
         style = MaterialTheme.typography.titleLarge.copy(
             fontFamily = fontFamily,
             fontSize = if (isSynced) syncedFontSize else unsyncedFontSize,

@@ -32,6 +32,8 @@ data class LrcLibRecord(
     val duration: Double? = null,
     val instrumental: Boolean = false,
     val plainLyrics: String? = null,
+    val hasWordSync: Boolean = false,
+    val lyricsfile: String? = null,
     val syncedLyrics: String? = null,
 )
 
@@ -97,12 +99,8 @@ private data class LyricsOvhResponse(
 
 /**
  * 🎤 Клиент загрузки текстов песен с каскадом резервных источников:
- * 1. Локальный .lrc-файл рядом с треком
- * 2. Яндекс Музыка (/tracks/{id}/lyrics?format=LRC) — официальная синхронизация
- * 3. LRCLIB (/api/get, /api/search и ?q=...) — синхронизированные LRC
- * 4. LrcMux / KPoe — синхронизированные тексты (YouTube Music / Deezer / Spotify)
- * 5. KuGou — синхронизированные LRC
- * 6. Фолбэк на обычный текст: Яндекс /lyrics?format=TEXT -> Яндекс /supplement -> LrcMux -> LRCLIB -> Lyrics.ovh
+ * Word-synced lyrics take precedence over line-synced network results.
+ * Local LRC is preferred over unsynchronized network lyrics.
  */
 class LyricsClient(
     private val context: ApiSessionContext,
@@ -120,31 +118,17 @@ class LyricsClient(
         durationMs: Long = 0L,
         localLrcText: String? = null
     ): TrackLyrics? {
-        // 1. Локальный LRC-файл рядом с аудиофайлом
-        if (!localLrcText.isNullOrBlank()) {
-            val lrcLines = LrcParser.parseLrc(localLrcText)
-            if (lrcLines.isNotEmpty()) {
-                return TrackLyrics(
-                    trackKey = trackKey,
-                    lines = lrcLines,
-                    isSynced = true,
-                    source = LyricsSource.LOCAL_LRC
-                )
-            }
-            val plainLines = LrcParser.parsePlainLyrics(localLrcText)
-            if (plainLines.isNotEmpty()) {
-                return TrackLyrics(
-                    trackKey = trackKey,
-                    lines = plainLines,
-                    isSynced = false,
-                    source = LyricsSource.LOCAL_LRC
-                )
-            }
+        var lineSyncedFallback: TrackLyrics? = null
+
+        fun preferWordSync(lyrics: TrackLyrics): TrackLyrics? {
+            if (lyrics.lines.any { it.words.isNotEmpty() }) return lyrics
+            if (lineSyncedFallback == null) lineSyncedFallback = lyrics
+            return null
         }
 
         val cleanTitle = title.trim()
         val cleanArtist = artist.trim()
-        if (cleanTitle.isBlank()) return null
+        if (cleanTitle.isBlank()) return localLyrics(trackKey, localLrcText)
 
         val cleanTrackId = trackId?.takeIf { !isLocalTrackId(it) }?.substringBefore(":")?.trim()
         val isSyntheticTrack = io.github.audiz.models.FckCensorDatabase.isSyntheticTrackId(cleanTrackId)
@@ -157,8 +141,11 @@ class LyricsClient(
         if (!fckLyricsUrl.isNullOrBlank()) {
             val fckLyrics = fetchFckCensorLyrics(trackKey, fckLyricsUrl)
             if (fckLyrics != null) {
-                if (fckLyrics.isSynced) return fckLyrics
-                fckPlainFallback = fckLyrics
+                if (fckLyrics.isSynced) {
+                    preferWordSync(fckLyrics)?.let { return it }
+                } else {
+                    fckPlainFallback = fckLyrics
+                }
             }
         }
 
@@ -169,14 +156,14 @@ class LyricsClient(
                 cleanTrackId = yandexTrackId,
                 durationMs = durationMs,
                 format = "LRC"
-            )?.let { return it }
+            )?.let(::preferWordSync)?.let { return it }
         }
 
         // 3. LRCLIB (/api/get и /api/search) — синхронизированный текст или plain-фолбэк
         var lrcLibPlainFallback: LrcLibRecord? = null
         val exactRecord = fetchLrcLibGet(cleanTitle, cleanArtist, album, durationSec)
         if (exactRecord != null) {
-            toSyncedTrackLyrics(trackKey, exactRecord)?.let { return it }
+            toSyncedTrackLyrics(trackKey, exactRecord)?.let(::preferWordSync)?.let { return it }
             if (!exactRecord.plainLyrics.isNullOrBlank() || exactRecord.instrumental) {
                 lrcLibPlainFallback = exactRecord
             }
@@ -196,9 +183,13 @@ class LyricsClient(
         for ((qTitle, qArtist) in searchQueries) {
             if (qTitle.isBlank()) continue
             val candidates = fetchLrcLibSearch(title = qTitle, artist = qArtist)
+            pickBestLrcLibMatch(candidates.filter { it.hasWordSync }, qTitle, qArtist, durationSec)
+                ?.let { toSyncedTrackLyrics(trackKey, it) }
+                ?.takeIf { it.lines.any { line -> line.words.isNotEmpty() } }
+                ?.let { return it }
             val best = pickBestLrcLibMatch(candidates, qTitle, qArtist, durationSec)
             if (best != null) {
-                toSyncedTrackLyrics(trackKey, best)?.let { return it }
+                toSyncedTrackLyrics(trackKey, best)?.let(::preferWordSync)?.let { return it }
                 if (lrcLibPlainFallback == null && (!best.plainLyrics.isNullOrBlank() || best.instrumental)) {
                     lrcLibPlainFallback = best
                 }
@@ -209,14 +200,25 @@ class LyricsClient(
         val broadQuery = listOf(primaryArtist, strippedTitle).filter { it.isNotBlank() }.joinToString(" ")
         if (broadQuery.isNotBlank()) {
             val broadCandidates = fetchLrcLibBroadSearch(broadQuery)
+            pickBestLrcLibMatch(broadCandidates.filter { it.hasWordSync }, strippedTitle, primaryArtist, durationSec)
+                ?.let { toSyncedTrackLyrics(trackKey, it) }
+                ?.takeIf { it.lines.any { line -> line.words.isNotEmpty() } }
+                ?.let { return it }
             val bestBroad = pickBestLrcLibMatch(broadCandidates, strippedTitle, primaryArtist, durationSec)
             if (bestBroad != null) {
-                toSyncedTrackLyrics(trackKey, bestBroad)?.let { return it }
+                toSyncedTrackLyrics(trackKey, bestBroad)?.let(::preferWordSync)?.let { return it }
                 if (lrcLibPlainFallback == null && (!bestBroad.plainLyrics.isNullOrBlank() || bestBroad.instrumental)) {
                     lrcLibPlainFallback = bestBroad
                 }
             }
         }
+
+        fetchLrcLibGet(cleanTitle, cleanArtist, album, null, "https://api.amll.dev/v1/lrclib/get")
+            ?.takeIf { it.trackName.equals(cleanTitle, true) && it.artistName.equals(cleanArtist, true) }
+            ?.let { toSyncedTrackLyrics(trackKey, it, LyricsSource.AMLL_SYNC) }
+            ?.let(::preferWordSync)?.let { return it }
+
+        lineSyncedFallback?.let { return it }
 
         // 4. LrcMux / KPoe (возвращает как синхронизированный, так и обычный текст, напр. из Deezer/YTM)
         var lrcMuxPlainFallback: TrackLyrics? = null
@@ -239,6 +241,8 @@ class LyricsClient(
             artist = primaryArtist,
             durationMs = durationMs
         )?.let { return it }
+
+        localLyrics(trackKey, localLrcText)?.let { return it }
 
         // 6a. Обычный текст из базы FkCensorData (.txt), если нигде не нашлась синхронизация
         if (fckPlainFallback != null) {
@@ -296,7 +300,34 @@ class LyricsClient(
         return null
     }
 
-    private fun toSyncedTrackLyrics(trackKey: String, record: LrcLibRecord): TrackLyrics? {
+    private fun localLyrics(trackKey: String, localLrcText: String?): TrackLyrics? {
+        if (!localLrcText.isNullOrBlank()) {
+            val lrcLines = LrcParser.parseLrc(localLrcText)
+            if (lrcLines.isNotEmpty()) {
+                return TrackLyrics(
+                    trackKey = trackKey,
+                    lines = lrcLines,
+                    isSynced = true,
+                    source = LyricsSource.LOCAL_LRC
+                )
+            }
+            val plainLines = LrcParser.parsePlainLyrics(localLrcText)
+            if (plainLines.isNotEmpty()) {
+                return TrackLyrics(
+                    trackKey = trackKey,
+                    lines = plainLines,
+                    isSynced = false,
+                    source = LyricsSource.LOCAL_LRC
+                )
+            }
+        }
+        return null
+    }
+
+    private fun toSyncedTrackLyrics(trackKey: String, record: LrcLibRecord, source: LyricsSource = LyricsSource.LRCLIB_SYNC): TrackLyrics? {
+        if (record.hasWordSync && record.lyricsfile != null) {
+            parseLyricsfile(record.lyricsfile)?.let { return TrackLyrics(trackKey, it, true, source) }
+        }
         val syncedRaw = record.syncedLyrics?.takeIf { it.isNotBlank() } ?: return null
         val lines = LrcParser.parseLrc(syncedRaw)
         if (lines.isEmpty()) return null
@@ -304,7 +335,7 @@ class LyricsClient(
             trackKey = trackKey,
             lines = lines,
             isSynced = true,
-            source = LyricsSource.LRCLIB_SYNC
+            source = source
         )
     }
 
@@ -312,11 +343,12 @@ class LyricsClient(
         title: String,
         artist: String,
         album: String?,
-        durationSec: Double?
+        durationSec: Double?,
+        endpoint: String = LRCLIB_GET_URL
     ): LrcLibRecord? {
         if (artist.isBlank()) return null
         return try {
-            val response: HttpResponse = client.get(LRCLIB_GET_URL) {
+            val response: HttpResponse = client.get(endpoint) {
                 header(HttpHeaders.UserAgent, EXTERNAL_USER_AGENT)
                 parameter("track_name", title)
                 parameter("artist_name", artist)

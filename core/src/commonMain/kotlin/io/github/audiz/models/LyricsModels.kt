@@ -4,15 +4,19 @@ package io.github.audiz.models
  * 🎤 Одна строка текста песни с необязательным таймкодом (в миллисекундах).
  * Для несинхронизированного текста [timeMs] равен -1L.
  */
+data class TimedWord(val text: String, val startMs: Long, val endMs: Long?)
+
 data class LyricLine(
     val timeMs: Long,
-    val text: String
+    val text: String,
+    val words: List<TimedWord> = emptyList()
 )
 
 enum class LyricsSource(val label: String) {
     LOCAL_LRC("Локальный LRC"),
     FCK_CENSOR_SYNC("FkCensorData · Синхронизация"),
     YANDEX_SYNC("Яндекс Музыка · Синхронизация"),
+    AMLL_SYNC("AMLL"),
     LRCLIB_SYNC("LRCLIB · Синхронизация"),
     LRCMUX_SYNC("LrcMux · Синхронизация"),
     KUGOU_SYNC("KuGou · Синхронизация"),
