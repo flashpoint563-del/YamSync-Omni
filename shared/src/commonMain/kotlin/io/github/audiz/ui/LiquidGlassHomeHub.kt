@@ -9,6 +9,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -21,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -40,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import io.github.audiz.DispatcherIO
+import kotlinx.coroutines.withContext
 import io.github.audiz.SearchViewModel
 import io.github.audiz.TracksListOrigin
 import io.github.audiz.isPlatformPickerSupported
@@ -69,7 +73,6 @@ fun LiquidGlassHomeHub(
     bottomPadding: Dp = 120.dp,
     modifier: Modifier = Modifier
 ) {
-    val scrollState = rememberScrollState()
     val backdropHazeState = remember { HazeState() }
     val isDarkTheme = isAppThemeDark()
     val accentPalette = LocalLiquidAccentPalette.current
@@ -81,8 +84,13 @@ fun LiquidGlassHomeHub(
         viewModel.playerCoverUri
     }
     val ambientCoverBitmap = rememberCoverBitmap(ambientCoverUri, size = 128)
-    val ambientPalette = remember(ambientCoverBitmap, ambientCoverUri) {
-        extractAmbilightPalette(ambientCoverBitmap, ambientCoverUri)
+    val ambientPalette by produceState(
+        initialValue = CoverImageLoader.getCachedPalette(ambientCoverUri),
+        ambientCoverBitmap,
+        ambientCoverUri
+    ) {
+        value = CoverImageLoader.getCachedPalette(ambientCoverUri)
+            ?: withContext(DispatcherIO) { extractAmbilightPalette(ambientCoverBitmap, ambientCoverUri) }
     }
 
     val targetPrimaryGlow = ambientPalette?.left?.takeIf { it != Color.Transparent }
@@ -125,96 +133,103 @@ fun LiquidGlassHomeHub(
         // ==================================================
         // 1. ОСНОВНОЙ ПРОКРУЧИВАЕМЫЙ BENTO-КОНТЕНТ
         // ==================================================
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(bottom = bottomPadding),
+        val columnModifier = Modifier.contentColumn(960.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            val columnModifier = Modifier.contentColumn(960.dp)
-
             // 1. Заголовок страницы (Large Title)
-            Row(
-                modifier = columnModifier
-                    .padding(top = topPadding)
-                    .padding(horizontal = 4.dp)
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Главная",
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.5).sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            item(key = "header") {
+                Row(
+                    modifier = columnModifier
+                        .padding(top = topPadding)
+                        .padding(horizontal = 4.dp)
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Главная",
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
 
             // 2. Асимметричная Bento-сетка: «Моя Волна» + «Быстрый доступ»
-            BentoHeroAndQuickSection(
-                viewModel = viewModel,
-                primaryGlow = primaryGlow,
-                secondaryGlow = secondaryGlow,
-                backdropHazeState = backdropHazeState,
-                isDarkTheme = isDarkTheme,
-                onOpenMediaLibrary = onOpenMediaLibrary,
-                onOpenDevices = onOpenDevices,
-                modifier = columnModifier
-            )
+            item(key = "hero") {
+                BentoHeroAndQuickSection(
+                    viewModel = viewModel,
+                    primaryGlow = primaryGlow,
+                    secondaryGlow = secondaryGlow,
+                    backdropHazeState = backdropHazeState,
+                    isDarkTheme = isDarkTheme,
+                    onOpenMediaLibrary = onOpenMediaLibrary,
+                    onOpenDevices = onOpenDevices,
+                    modifier = columnModifier
+                )
+            }
 
             // 3. Продолжить воспроизведение (поднято сразу под Bento-сетку)
             val lastSession = viewModel.playbackSessionManager.currentSession
             if (lastSession != null && !viewModel.playerIsPlaying) {
-                LiquidResumeSessionCard(
-                    session = lastSession,
-                    backdropHazeState = backdropHazeState,
-                    isDarkTheme = isDarkTheme,
-                    onResume = { viewModel.resumeLastSession(lastSession) },
-                    modifier = columnModifier
-                )
+                item(key = "resume") {
+                    LiquidResumeSessionCard(
+                        session = lastSession,
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onResume = { viewModel.resumeLastSession(lastSession) },
+                        modifier = columnModifier
+                    )
+                }
             }
 
             // 4. Персональные подборки
             if (viewModel.personalPlaylists.isNotEmpty()) {
-                LiquidPersonalPlaylistsSection(
-                    items = viewModel.personalPlaylists,
-                    onSelect = { item ->
-                        val playlist = item.playlist!!
-                        if (playlist.playlistUuid.isNotBlank()) {
-                            viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
-                        } else {
-                            viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
-                        }
-                    },
-                    modifier = columnModifier
-                )
+                item(key = "personal") {
+                    LiquidPersonalPlaylistsSection(
+                        items = viewModel.personalPlaylists,
+                        onSelect = { item ->
+                            val playlist = item.playlist!!
+                            if (playlist.playlistUuid.isNotBlank()) {
+                                viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
+                            } else {
+                                viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
+                            }
+                        },
+                        modifier = columnModifier
+                    )
+                }
             }
 
             // 5. Мои папки и локальные плейлисты
             if (viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() || isPlatformPickerSupported) {
-                LiquidLocalLibrarySection(
-                    localPlaylists = viewModel.localPlaylists,
-                    customSources = viewModel.customMediaSources,
-                    backdropHazeState = backdropHazeState,
-                    isDarkTheme = isDarkTheme,
-                    onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
-                    onOpenFolder = { path, name, src ->
-                        viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
-                    },
-                    onAddFolder = {
-                        val picked = pickDirectory()
-                        if (!picked.isNullOrBlank()) {
-                            viewModel.addCustomSource(picked)
-                        }
-                    },
-                    onOpenMediaLibrary = onOpenMediaLibrary,
-                    modifier = columnModifier
-                )
+                item(key = "local") {
+                    LiquidLocalLibrarySection(
+                        localPlaylists = viewModel.localPlaylists,
+                        customSources = viewModel.customMediaSources,
+                        backdropHazeState = backdropHazeState,
+                        isDarkTheme = isDarkTheme,
+                        onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
+                        onOpenFolder = { path, name, src ->
+                            viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
+                        },
+                        onAddFolder = {
+                            val picked = pickDirectory()
+                            if (!picked.isNullOrBlank()) {
+                                viewModel.addCustomSource(picked)
+                            }
+                        },
+                        onOpenMediaLibrary = onOpenMediaLibrary,
+                        modifier = columnModifier
+                    )
+                }
             }
         }
     }
@@ -236,55 +251,34 @@ private fun LiquidHomeAmbientBackdrop(
     val secondaryAlpha = if (isDarkTheme) 0.22f else 0.14f
     val accentAlpha = if (isDarkTheme) 0.14f else 0.09f
 
-    Canvas(modifier = modifier) {
+    Spacer(modifier.drawWithCache {
         val w = size.width
         val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
+        if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
 
-        val radiusPrimary = max(w * 0.62f, 220f)
-        val radiusSecondary = max(w * 0.56f, 200f)
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    primaryGlow.copy(alpha = primaryAlpha),
-                    primaryGlow.copy(alpha = primaryAlpha * 0.35f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.24f, h * 0.18f),
-                radius = radiusPrimary
-            ),
-            radius = radiusPrimary,
-            center = Offset(w * 0.24f, h * 0.18f)
+        val primaryCenter = Offset(w * 0.24f, h * 0.18f)
+        val secondaryCenter = Offset(w * 0.78f, h * 0.24f)
+        val accentCenter = Offset(w * 0.50f, h * 0.44f)
+        val primaryRadius = max(w * 0.62f, 220f)
+        val secondaryRadius = max(w * 0.56f, 200f)
+        val accentRadius = w * 0.55f
+        val primary = Brush.radialGradient(
+            listOf(primaryGlow.copy(alpha = primaryAlpha), primaryGlow.copy(alpha = primaryAlpha * 0.35f), Color.Transparent),
+            primaryCenter, primaryRadius
         )
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    secondaryGlow.copy(alpha = secondaryAlpha),
-                    secondaryGlow.copy(alpha = secondaryAlpha * 0.3f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.78f, h * 0.24f),
-                radius = radiusSecondary
-            ),
-            radius = radiusSecondary,
-            center = Offset(w * 0.78f, h * 0.24f)
+        val secondary = Brush.radialGradient(
+            listOf(secondaryGlow.copy(alpha = secondaryAlpha), secondaryGlow.copy(alpha = secondaryAlpha * 0.3f), Color.Transparent),
+            secondaryCenter, secondaryRadius
         )
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    tertiaryGlow.copy(alpha = accentAlpha),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.50f, h * 0.44f),
-                radius = w * 0.55f
-            ),
-            radius = w * 0.55f,
-            center = Offset(w * 0.50f, h * 0.44f)
+        val accent = Brush.radialGradient(
+            listOf(tertiaryGlow.copy(alpha = accentAlpha), Color.Transparent), accentCenter, accentRadius
         )
-    }
+        onDrawBehind {
+            drawCircle(primary, primaryRadius, primaryCenter)
+            drawCircle(secondary, secondaryRadius, secondaryCenter)
+            drawCircle(accent, accentRadius, accentCenter)
+        }
+    })
 }
 
 // ============================================================================
