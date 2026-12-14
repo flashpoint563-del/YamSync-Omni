@@ -117,6 +117,18 @@ class WaveManager(
             ThematicWavePreset("Синти-поп", listOf("genre:synthpop")),
             ThematicWavePreset("Фанк", listOf("genre:funk"))
         )
+        val MOOD_PRESETS = listOf(
+            ThematicWavePreset("Спокойное", listOf("mood:calm")),
+            ThematicWavePreset("Энергичное", listOf("mood:energetic")),
+            ThematicWavePreset("Радостное", listOf("mood:happy")),
+            ThematicWavePreset("Грустное", listOf("mood:sad"))
+        )
+        val ACTIVITY_PRESETS = listOf(
+            ThematicWavePreset("Для концентрации", listOf("activity:study-background")),
+            ThematicWavePreset("Тренировка", listOf("activity:workout")),
+            ThematicWavePreset("В дороге", listOf("activity:road-trip")),
+            ThematicWavePreset("Перед сном", listOf("activity:fall-asleep"))
+        )
         private const val AI_CHECK_TIMEOUT_MS = 1800L
         private const val MAX_CONSECUTIVE_AI_BATCH_SKIPS = 3
     }

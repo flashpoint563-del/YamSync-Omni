@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -281,6 +282,7 @@ fun LiquidGlassMiniPlayerBar(
                         scaleY = scale
                         alpha = capsuleAlpha
                     }
+                    .widthIn(max = 137.5.dp)
                     .wrapContentWidth()
                     .liquidGlassOpticalSurface(
                         cornerRadius = 100.dp,
@@ -319,8 +321,7 @@ fun LiquidGlassMiniPlayerBar(
                             color = contentColor
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 220.dp)
+                        modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE, velocity = 24.dp)
                     )
                     if (isThematicWave && actions.onResetWave != null) {
                         Box(

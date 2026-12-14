@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -488,7 +489,10 @@ fun DejaVuFullPlayerSheet(
                                         style = DejaVuTypography.LcdBadge,
                                         color = if (state.isWave) DejaVuColors.LcdAmber else DejaVuColors.TextSecondary,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = if (state.isWave) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                        modifier = Modifier.then(
+                                            if (state.isWave) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 24.dp) else Modifier
+                                        )
                                     )
                                 }
 

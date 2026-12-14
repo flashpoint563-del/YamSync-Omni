@@ -2,6 +2,7 @@ package io.github.audiz.ui
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -654,8 +655,10 @@ fun LiquidGlassFullPlayerSheet(
                                         ),
                                         color = contentColor.copy(alpha = 0.92f),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                                        overflow = if (state.isWave) TextOverflow.Clip else TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false).then(
+                                            if (state.isWave) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = 24.dp) else Modifier
+                                        )
                                     )
                                     if (isThematicWave && actions.onResetWave != null) {
                                         Box(
