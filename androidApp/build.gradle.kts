@@ -11,6 +11,11 @@ val appVersion: String = providers.environmentVariable("APP_VERSION").orNull
     ?.removePrefix("v")?.takeIf { Regex("""\d+(\.\d+){1,2}(-[a-zA-Z0-9.-]+)?""").matches(it) }
     ?: providers.gradleProperty("appVersion").get()
 
+val signingFile = providers.environmentVariable("OMNI_KEYSTORE").orNull
+    ?: File(gradle.gradleUserHomeDir, "omni-release/omni.p12").absolutePath
+val signingPassword = providers.environmentVariable("OMNI_STORE_PASSWORD").orNull
+    ?: File(gradle.gradleUserHomeDir, "omni-release/password").takeIf { it.isFile }?.readText()?.trim()
+
 android {
     namespace = "io.github.audiz.android"
     compileSdk = 37
@@ -19,8 +24,21 @@ android {
         applicationId = "io.github.audiz.yandexdownloader"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
+        val parts = appVersion.substringBefore('-').split('.').map { it.toInt() }
+        val minor = parts[1]
+        val patch = parts.getOrElse(2) { 0 }
+        require(parts[0] in 0..2099 && minor in 0..999 && patch in 0..999)
+        versionCode = parts[0] * 1_000_000 + minor * 1000 + patch
         versionName = appVersion
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(signingFile)
+            storePassword = signingPassword
+            keyAlias = "omni"
+            keyPassword = signingPassword
+        }
     }
 
     buildTypes {
@@ -29,7 +47,7 @@ android {
                 enable = true
             }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

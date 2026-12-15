@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,14 +37,8 @@ fun UpdateBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val uriHandler = LocalUriHandler.current
+    val openUpdate = io.github.audiz.update.rememberUpdateAction(update)
     val accent = MaterialTheme.colorScheme.primary
-    val openUpdate = {
-        try {
-            uriHandler.openUri(update.url)
-        } catch (_: Throwable) {
-        }
-    }
 
     if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
         WinampPanel(
@@ -104,7 +97,7 @@ fun UpdateBanner(
                     minHeight = 36.dp,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Text("ОТКРЫТЬ")
+                    Text("Обновить")
                     Spacer(modifier = Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -225,7 +218,7 @@ fun UpdateBanner(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Открыть",
+                        text = "Обновить",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp

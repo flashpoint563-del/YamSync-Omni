@@ -2252,11 +2252,12 @@ private fun SettingsAboutPage(
 
         val update = state.availableUpdate
         if (update != null) {
+            val installUpdate = io.github.audiz.update.rememberUpdateAction(update)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { openUrl(update.url) }
+                    .clickable(onClick = installUpdate)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2274,7 +2275,7 @@ private fun SettingsAboutPage(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Доступно обновление ${update.version}",
+                        text = "Обновить до ${update.version}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary

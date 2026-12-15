@@ -23,6 +23,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+@androidx.compose.runtime.Composable
+internal expect fun rememberUpdateAction(update: UpdateInfo): () -> Unit
+
 data class UpdateInfo(val version: String, val url: String)
 
 /**
@@ -123,7 +126,7 @@ class UpdateManager(
 
     companion object {
         const val RELEASES_PAGE = "https://github.com/flashpoint563-del/YamSync-Omni/releases/latest"
-        private const val LATEST_RELEASE_API = "https://api.github.com/repos/flashpoint563-del/YamSync-Omni/releases/latest"
+        internal const val LATEST_RELEASE_API = "https://api.github.com/repos/flashpoint563-del/YamSync-Omni/releases/latest"
         internal const val CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
         private const val RETRY_INTERVAL_MS = 60 * 60 * 1000L
         private const val REQUEST_TIMEOUT_MS = 8_000L
