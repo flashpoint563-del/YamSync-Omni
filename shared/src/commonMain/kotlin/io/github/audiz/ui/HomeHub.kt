@@ -19,23 +19,25 @@ fun HomeHub(
     bottomPadding: Dp = 120.dp,
     modifier: Modifier = Modifier
 ) {
-    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
-        DejaVuHomeHub(
-            viewModel = viewModel,
-            onOpenMediaLibrary = onOpenMediaLibrary,
-            onOpenDevices = onOpenDevices,
-            topPadding = topPadding,
-            bottomPadding = bottomPadding,
-            modifier = modifier
-        )
-    } else {
-        LiquidGlassHomeHub(
-            viewModel = viewModel,
-            onOpenMediaLibrary = onOpenMediaLibrary,
-            onOpenDevices = onOpenDevices,
-            topPadding = topPadding,
-            bottomPadding = bottomPadding,
-            modifier = modifier
-        )
+    HomeEditSurface(viewModel.homeOrder, modifier) {
+        if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
+            DejaVuHomeHub(
+                viewModel = viewModel,
+                onOpenMediaLibrary = onOpenMediaLibrary,
+                onOpenDevices = onOpenDevices,
+                topPadding = topPadding,
+                bottomPadding = bottomPadding,
+                modifier = Modifier
+            )
+        } else {
+            LiquidGlassHomeHub(
+                viewModel = viewModel,
+                onOpenMediaLibrary = onOpenMediaLibrary,
+                onOpenDevices = onOpenDevices,
+                topPadding = topPadding,
+                bottomPadding = bottomPadding,
+                modifier = Modifier
+            )
+        }
     }
 }

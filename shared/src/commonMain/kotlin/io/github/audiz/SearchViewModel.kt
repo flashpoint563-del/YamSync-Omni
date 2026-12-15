@@ -872,6 +872,8 @@ class SearchViewModel(
     }
 
     // ⚙️ МЕНЕДЖЕР НАСТРОЕК И ТОКЕНОВ:
+    internal val homeOrder by lazy { io.github.audiz.ui.HomeOrder() }
+
     val settingsManager: SettingsManager = SettingsManager(
         repository = repository,
         onTokenUpdated = { _ ->

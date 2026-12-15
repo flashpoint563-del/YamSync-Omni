@@ -1248,7 +1248,9 @@ fun App() {
                                                 )
                                             }
                                         )
-                                        Row(
+                                        if (searchViewModel.homeOrder.draft != null) {
+                                            io.github.audiz.ui.HomeOrderActions(searchViewModel.homeOrder)
+                                        } else Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(6.dp),
@@ -1305,7 +1307,9 @@ fun App() {
                                                 .fillMaxWidth()
                                                 .padding(top = totalTopMargin, start = 16.dp, end = 16.dp)
                                         ) {
-                                            Row(
+                                            if (searchViewModel.homeOrder.draft != null) {
+                                                io.github.audiz.ui.HomeOrderActions(searchViewModel.homeOrder)
+                                            } else Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)

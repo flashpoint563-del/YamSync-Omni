@@ -1,5 +1,12 @@
 package io.github.audiz.ui.dejavu
 
+import io.github.audiz.ui.HomeDragScroll
+import io.github.audiz.ui.HomeEditItem
+import io.github.audiz.ui.HomeTileGrid
+import androidx.compose.runtime.key
+import io.github.audiz.ui.homeSections
+import io.github.audiz.ui.homeTiles
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,7 +77,14 @@ fun DejaVuHomeHub(
     bottomPadding: Dp = 120.dp,
     modifier: Modifier = Modifier
 ) {
+    val order = viewModel.homeOrder
+    val layout = order.draft ?: order.saved
+    val visible = layout.filterNot { it in order.hidden }
+    val sections = visible.filterIndexed { index, id ->
+        id !in homeTiles || visible.getOrNull(index - 1) !in homeTiles
+    }
     val scrollState = rememberScrollState()
+    HomeDragScroll(order, scrollState, topPadding, bottomPadding)
     var showThemes by remember { mutableStateOf(false) }
 
     Column(
@@ -81,60 +95,86 @@ fun DejaVuHomeHub(
             .padding(top = topPadding, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Модуль «Моя Волна» + сетка быстрого доступа
-        DejaVuWaveAndQuickSection(
-            viewModel = viewModel,
-            onOpenMediaLibrary = onOpenMediaLibrary,
-            onOpenDevices = onOpenDevices,
-            onOpenThemes = { showThemes = true },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // 3. Модуль «Продолжить воспроизведение»
-        val lastSession = viewModel.playbackSessionManager.currentSession
-        if (lastSession != null && !viewModel.playerIsPlaying) {
-            DejaVuResumeSessionCard(
-                session = lastSession,
-                onResume = { viewModel.resumeLastSession(lastSession) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // 4. Персональные подборки «Для вас сегодня»
-        if (viewModel.personalPlaylists.isNotEmpty()) {
-            DejaVuPersonalPlaylistsSection(
-                items = viewModel.personalPlaylists,
-                onSelect = { item ->
-                    val playlist = item.playlist!!
-                    if (playlist.playlistUuid.isNotBlank()) {
-                        viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
-                    } else {
-                        viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
+        for (section in sections) {
+            when (section) {
+                in homeTiles -> {
+                        val preceding = visible.take(visible.indexOf(section)).lastOrNull { it in homeSections }
+                    key("tiles-${preceding.orEmpty()}") {
+                        Box(Modifier.fillMaxWidth()) {
+                            DejaVuWaveAndQuickSection(
+                                tiles = visible.drop(visible.indexOf(section)).takeWhile { it in homeTiles },
+                                viewModel = viewModel,
+                                onOpenMediaLibrary = onOpenMediaLibrary,
+                                onOpenDevices = onOpenDevices,
+                                onOpenThemes = { showThemes = true },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // 5. Мои папки и локальные плейлисты
-        if (viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() || isPlatformPickerSupported) {
-            DejaVuLocalLibrarySection(
-                localPlaylists = viewModel.localPlaylists,
-                customSources = viewModel.customMediaSources,
-                onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
-                onOpenFolder = { path, name, src ->
-                    viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
-                },
-                onAddFolder = {
-                    val picked = pickDirectory()
-                    if (!picked.isNullOrBlank()) {
-                        viewModel.addCustomSource(picked)
+                }
+                "resume" -> {
+                    val lastSession = viewModel.playbackSessionManager.currentSession
+                    if (lastSession != null && !viewModel.playerIsPlaying) {
+                        key(section) {
+                            HomeEditItem(section, order, Modifier.fillMaxWidth()) {
+                                DejaVuResumeSessionCard(
+                                    session = lastSession,
+                                    onResume = { viewModel.resumeLastSession(lastSession) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
-                },
-                onOpenMediaLibrary = onOpenMediaLibrary,
-                modifier = Modifier.fillMaxWidth()
-            )
+                }
+                "personal" -> {
+                    if (viewModel.personalPlaylists.isNotEmpty()) {
+                        key(section) {
+                            HomeEditItem(section, order, Modifier.fillMaxWidth()) {
+                                DejaVuPersonalPlaylistsSection(
+                                    items = viewModel.personalPlaylists,
+                                    onSelect = { item ->
+                                        val playlist = item.playlist!!
+                                        if (playlist.playlistUuid.isNotBlank()) {
+                                            viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
+                                        } else {
+                                            viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+                "local" -> {
+                    if (viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() || isPlatformPickerSupported) {
+                        key(section) {
+                            HomeEditItem(section, order, Modifier.fillMaxWidth()) {
+                                DejaVuLocalLibrarySection(
+                                    localPlaylists = viewModel.localPlaylists,
+                                    customSources = viewModel.customMediaSources,
+                                    onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
+                                    onOpenFolder = { path, name, src ->
+                                        viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
+                                    },
+                                    onAddFolder = {
+                                        val picked = pickDirectory()
+                                        if (!picked.isNullOrBlank()) {
+                                            viewModel.addCustomSource(picked)
+                                        }
+                                    },
+                                    onOpenMediaLibrary = onOpenMediaLibrary,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
+        io.github.audiz.ui.HomeAddMenu(order)
+        TextButton(onClick = if (order.draft == null) order::begin else order::reset, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(if (order.draft == null) "Настроить порядок" else "Восстановить порядок") }
+
     }
 
     if (showThemes) {
@@ -144,6 +184,7 @@ fun DejaVuHomeHub(
 
 @Composable
 private fun DejaVuWaveAndQuickSection(
+    tiles: List<String>,
     viewModel: SearchViewModel,
     onOpenMediaLibrary: () -> Unit,
     onOpenDevices: () -> Unit,
@@ -162,148 +203,52 @@ private fun DejaVuWaveAndQuickSection(
     val likesCount = viewModel.likedTrackIds.size
     val likesSubtitle = if (likesCount > 0) "$likesCount треков" else "Любимые"
 
+    val tile: @Composable (String, Boolean, Modifier) -> Unit = { id, compact, mod ->
+        val title = homeTiles.getValue(id).uppercase()
+        val icon = when (id) {
+            "downloads" -> Icons.Filled.Download
+            "likes" -> Icons.Filled.Favorite
+            "library" -> Icons.Filled.LibraryMusic
+            "history" -> Icons.Filled.History
+            else -> Icons.Filled.Devices
+        }
+        val accent = when (id) {
+            "downloads" -> DejaVuColors.LcdGreenBright
+            "likes" -> DejaVuColors.LcdRed
+            "history" -> DejaVuColors.LcdAmber
+            else -> DejaVuColors.LcdCyan
+        }
+        val click: () -> Unit = when (id) {
+            "downloads" -> { -> viewModel.loadDownloadedTracksPlaylist() }
+            "likes" -> { -> viewModel.loadLikesPlaylist() }
+            "history" -> { -> viewModel.loadHistory() }
+            "library" -> onOpenMediaLibrary
+            else -> onOpenDevices
+        }
+        val subtitle = when (id) {
+            "downloads" -> "Офлайн-треки"
+            "likes" -> likesSubtitle
+            "devices" -> devicesSubtitle
+            else -> ""
+        }
+        val led = devicesLedActive.takeIf { id == "devices" }
+        val size = viewModel.homeOrder.size(id)
+        if (size.width >= 12 || size.height > 1) {
+            io.github.audiz.ui.ExpandedHomeTile(viewModel, id, icon, accent, subtitle, click, mod, true)
+        } else if (compact) DejaVuQuickCompactTile(title = title, icon = icon, accentColor = accent, onClick = click,
+            modifier = mod, subtitle = subtitle.takeIf { it.isNotBlank() && (id != "devices" || syncState !is YamSyncConnectionState.Disconnected) }, ledActive = led, ledColor = devicesLedColor)
+        else DejaVuQuickActionTile(title, subtitle, icon, accent, click, mod, led, devicesLedColor)
+    }
     BoxWithConstraints(modifier = modifier) {
         val isWide = maxWidth >= 680.dp
 
-        if (isWide) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DejaVuWaveHeroModule(
-                    viewModel = viewModel,
-                    onOpenThemes = onOpenThemes,
-                    modifier = Modifier
-                        .weight(1.38f)
-                        .fillMaxHeight()
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DejaVuQuickActionTile(
-                        title = "СКАЧАННОЕ",
-                        subtitle = "Офлайн-треки",
-                        icon = Icons.Filled.Download,
-                        accentColor = DejaVuColors.LcdGreenBright,
-                        onClick = { viewModel.loadDownloadedTracksPlaylist() },
-                        modifier = Modifier.fillMaxWidth().weight(1f)
-                    )
-                    DejaVuQuickActionTile(
-                        title = "МНЕ НРАВИТСЯ",
-                        subtitle = likesSubtitle,
-                        icon = Icons.Filled.Favorite,
-                        accentColor = DejaVuColors.LcdRed,
-                        onClick = { viewModel.loadLikesPlaylist() },
-                        modifier = Modifier.fillMaxWidth().weight(1f)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DejaVuQuickCompactTile(
-                            title = "МЕДИАТЕКА",
-                            icon = Icons.Filled.LibraryMusic,
-                            accentColor = DejaVuColors.LcdCyan,
-                            onClick = onOpenMediaLibrary,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
-                        DejaVuQuickCompactTile(
-                            title = "ИСТОРИЯ",
-                            icon = Icons.Filled.History,
-                            accentColor = DejaVuColors.LcdAmber,
-                            onClick = { viewModel.loadHistory() },
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        )
-                    }
-                    DejaVuQuickActionTile(
-                        title = "УСТРОЙСТВА",
-                        subtitle = devicesSubtitle,
-                        icon = Icons.Filled.Devices,
-                        accentColor = DejaVuColors.LcdCyan,
-                        ledActive = devicesLedActive,
-                        ledColor = devicesLedColor,
-                        onClick = onOpenDevices,
-                        modifier = Modifier.fillMaxWidth().weight(1f)
-                    )
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DejaVuWaveHeroModule(
-                    viewModel = viewModel,
-                    onOpenThemes = onOpenThemes,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DejaVuQuickActionTile(
-                        title = "СКАЧАННОЕ",
-                        subtitle = "Офлайн-треки",
-                        icon = Icons.Filled.Download,
-                        accentColor = DejaVuColors.LcdGreenBright,
-                        onClick = { viewModel.loadDownloadedTracksPlaylist() },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DejaVuQuickActionTile(
-                        title = "МНЕ НРАВИТСЯ",
-                        subtitle = likesSubtitle,
-                        icon = Icons.Filled.Favorite,
-                        accentColor = DejaVuColors.LcdRed,
-                        onClick = { viewModel.loadLikesPlaylist() },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DejaVuQuickCompactTile(
-                        title = "МЕДИАТЕКА",
-                        icon = Icons.Filled.LibraryMusic,
-                        accentColor = DejaVuColors.LcdCyan,
-                        onClick = onOpenMediaLibrary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    DejaVuQuickCompactTile(
-                        title = "ИСТОРИЯ",
-                        icon = Icons.Filled.History,
-                        accentColor = DejaVuColors.LcdAmber,
-                        onClick = { viewModel.loadHistory() },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DejaVuQuickCompactTile(
-                        title = "УСТРОЙСТВА",
-                        subtitle = if (syncState !is YamSyncConnectionState.Disconnected) devicesSubtitle else null,
-                        icon = Icons.Filled.Devices,
-                        accentColor = DejaVuColors.LcdCyan,
-                        ledActive = devicesLedActive,
-                        ledColor = devicesLedColor,
-                        onClick = onOpenDevices,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+        HomeTileGrid(viewModel.homeOrder, tiles, isWide) { id, compact, tileModifier ->
+            val size = viewModel.homeOrder.size(id)
+            if (id == "wave" && (size.width != 12 || size.height != 2)) {
+                io.github.audiz.ui.HomeWaveTile(viewModel, tileModifier, onOpenThemes, true)
+            } else if (id == "wave") {
+                DejaVuWaveHeroModule(viewModel, onOpenThemes, tileModifier)
+            } else tile(id, compact, tileModifier)
         }
     }
 }

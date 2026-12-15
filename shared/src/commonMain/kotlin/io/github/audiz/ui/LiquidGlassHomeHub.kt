@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +74,12 @@ fun LiquidGlassHomeHub(
     bottomPadding: Dp = 120.dp,
     modifier: Modifier = Modifier
 ) {
+    val order = viewModel.homeOrder
+    val layout = order.draft ?: order.saved
+    val visible = layout.filterNot { it in order.hidden }
+    val sections = visible.filterIndexed { index, id ->
+        id !in homeTiles || visible.getOrNull(index - 1) !in homeTiles
+    }
     val backdropHazeState = remember { HazeState() }
     val isDarkTheme = isAppThemeDark()
     val accentPalette = LocalLiquidAccentPalette.current
@@ -120,7 +127,9 @@ fun LiquidGlassHomeHub(
         // ==================================================
         // 0. ОПТИЧЕСКАЯ ПОДЛОЖКА (ИСТОЧНИК ДЛЯ HAZE / AGSL ПРЕЛОМЛЕНИЯ)
         // ==================================================
+        val waveAnchor = remember { WaveAnchor() }
         LiquidHomeAmbientBackdrop(
+            anchor = waveAnchor,
             primaryGlow = primaryGlow,
             secondaryGlow = secondaryGlow,
             tertiaryGlow = tertiaryGlow,
@@ -134,7 +143,10 @@ fun LiquidGlassHomeHub(
         // 1. ОСНОВНОЙ ПРОКРУЧИВАЕМЫЙ BENTO-КОНТЕНТ
         // ==================================================
         val columnModifier = Modifier.contentColumn(960.dp)
+        val homeScroll = rememberLazyListState()
+        HomeDragScroll(order, homeScroll, topPadding, bottomPadding)
         LazyColumn(
+            state = homeScroll,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = bottomPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -162,74 +174,94 @@ fun LiquidGlassHomeHub(
                 }
             }
 
-            // 2. Асимметричная Bento-сетка: «Моя Волна» + «Быстрый доступ»
-            item(key = "hero") {
-                BentoHeroAndQuickSection(
-                    viewModel = viewModel,
-                    primaryGlow = primaryGlow,
-                    secondaryGlow = secondaryGlow,
-                    backdropHazeState = backdropHazeState,
-                    isDarkTheme = isDarkTheme,
-                    onOpenMediaLibrary = onOpenMediaLibrary,
-                    onOpenDevices = onOpenDevices,
-                    modifier = columnModifier
-                )
-            }
-
-            // 3. Продолжить воспроизведение (поднято сразу под Bento-сетку)
-            val lastSession = viewModel.playbackSessionManager.currentSession
-            if (lastSession != null && !viewModel.playerIsPlaying) {
-                item(key = "resume") {
-                    LiquidResumeSessionCard(
-                        session = lastSession,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onResume = { viewModel.resumeLastSession(lastSession) },
-                        modifier = columnModifier
-                    )
-                }
-            }
-
-            // 4. Персональные подборки
-            if (viewModel.personalPlaylists.isNotEmpty()) {
-                item(key = "personal") {
-                    LiquidPersonalPlaylistsSection(
-                        items = viewModel.personalPlaylists,
-                        onSelect = { item ->
-                            val playlist = item.playlist!!
-                            if (playlist.playlistUuid.isNotBlank()) {
-                                viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
-                            } else {
-                                viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
+            for (section in sections) {
+                when (section) {
+                    in homeTiles -> {
+                        val preceding = visible.take(visible.indexOf(section)).lastOrNull { it in homeSections }
+                        item(key = "tiles-${preceding.orEmpty()}") {
+                            Box(columnModifier.animateItem()) {
+                                BentoHeroAndQuickSection(
+                                    viewModel = viewModel,
+                                    waveAnchor = waveAnchor,
+                                    primaryGlow = primaryGlow,
+                                    secondaryGlow = secondaryGlow,
+                                    backdropHazeState = backdropHazeState,
+                                    isDarkTheme = isDarkTheme,
+                                    onOpenMediaLibrary = onOpenMediaLibrary,
+                                    onOpenDevices = onOpenDevices,
+                                    tiles = visible.drop(visible.indexOf(section)).takeWhile { it in homeTiles },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
-                        },
-                        modifier = columnModifier
-                    )
+                        }
+                    }
+                    "resume" -> {
+                        val lastSession = viewModel.playbackSessionManager.currentSession
+                        if (lastSession != null && !viewModel.playerIsPlaying) {
+                            item(key = "resume") {
+                                HomeEditItem(section, order, columnModifier.animateItem()) {
+                                    LiquidResumeSessionCard(
+                                        session = lastSession,
+                                        backdropHazeState = backdropHazeState,
+                                        isDarkTheme = isDarkTheme,
+                                        onResume = { viewModel.resumeLastSession(lastSession) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    "personal" -> {
+                        if (viewModel.personalPlaylists.isNotEmpty()) {
+                            item(key = "personal") {
+                                HomeEditItem(section, order, columnModifier.animateItem()) {
+                                    LiquidPersonalPlaylistsSection(
+                                        items = viewModel.personalPlaylists,
+                                        onSelect = { item ->
+                                            val playlist = item.playlist!!
+                                            if (playlist.playlistUuid.isNotBlank()) {
+                                                viewModel.loadPlaylistByUuid(playlist.playlistUuid, item.displayTitle)
+                                            } else {
+                                                viewModel.loadPlaylistTracks(playlist.uid, playlist.kind, item.displayTitle)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    "local" -> {
+                        if (viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() || isPlatformPickerSupported) {
+                            item(key = "local") {
+                                HomeEditItem(section, order, columnModifier.animateItem()) {
+                                    LiquidLocalLibrarySection(
+                                        localPlaylists = viewModel.localPlaylists,
+                                        customSources = viewModel.customMediaSources,
+                                        backdropHazeState = backdropHazeState,
+                                        isDarkTheme = isDarkTheme,
+                                        onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
+                                        onOpenFolder = { path, name, src ->
+                                            viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
+                                        },
+                                        onAddFolder = {
+                                            val picked = pickDirectory()
+                                            if (!picked.isNullOrBlank()) {
+                                                viewModel.addCustomSource(picked)
+                                            }
+                                        },
+                                        onOpenMediaLibrary = onOpenMediaLibrary,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
-
-            // 5. Мои папки и локальные плейлисты
-            if (viewModel.localPlaylists.isNotEmpty() || viewModel.customMediaSources.isNotEmpty() || isPlatformPickerSupported) {
-                item(key = "local") {
-                    LiquidLocalLibrarySection(
-                        localPlaylists = viewModel.localPlaylists,
-                        customSources = viewModel.customMediaSources,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onOpenLocalPlaylist = { viewModel.openLocalPlaylist(it) },
-                        onOpenFolder = { path, name, src ->
-                            viewModel.openFolderPlaylist(path, name, src, isRecursive = true, origin = TracksListOrigin.HOME)
-                        },
-                        onAddFolder = {
-                            val picked = pickDirectory()
-                            if (!picked.isNullOrBlank()) {
-                                viewModel.addCustomSource(picked)
-                            }
-                        },
-                        onOpenMediaLibrary = onOpenMediaLibrary,
-                        modifier = columnModifier
-                    )
-                }
+            item(key = "configure") {
+                io.github.audiz.ui.HomeAddMenu(order)
+        TextButton(onClick = if (order.draft == null) order::begin else order::reset) { Text(if (order.draft == null) "Настроить порядок" else "Восстановить порядок") }
             }
         }
     }
@@ -239,8 +271,14 @@ fun LiquidGlassHomeHub(
 // 🌌 ЖИВОЕ АМБИЕНТ-СВЕЧЕНИЕ ЗА СТЕКЛЯННОЙ BENTO-СЕТКОЙ
 // ============================================================================
 
+private class WaveAnchor {
+    var center by mutableStateOf<Offset?>(null)
+    var owner: Any? = null
+}
+
 @Composable
 private fun LiquidHomeAmbientBackdrop(
+    anchor: WaveAnchor,
     primaryGlow: Color,
     secondaryGlow: Color,
     tertiaryGlow: Color,
@@ -251,14 +289,17 @@ private fun LiquidHomeAmbientBackdrop(
     val secondaryAlpha = if (isDarkTheme) 0.22f else 0.14f
     val accentAlpha = if (isDarkTheme) 0.14f else 0.09f
 
-    Spacer(modifier.drawWithCache {
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val dragCenter = rememberWaveDragCenter()
+    Spacer(modifier.onGloballyPositioned { origin = it.localToRoot(Offset.Zero) }.drawWithCache {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
 
-        val primaryCenter = Offset(w * 0.24f, h * 0.18f)
-        val secondaryCenter = Offset(w * 0.78f, h * 0.24f)
-        val accentCenter = Offset(w * 0.50f, h * 0.44f)
+        val center = (dragCenter() ?: anchor.center ?: return@drawWithCache onDrawBehind {}) - origin
+        val primaryCenter = center - Offset(w * 0.13f, w * 0.08f)
+        val secondaryCenter = center + Offset(w * 0.16f, 0f)
+        val accentCenter = center + Offset(0f, w * 0.16f)
         val primaryRadius = max(w * 0.62f, 220f)
         val secondaryRadius = max(w * 0.56f, 200f)
         val accentRadius = w * 0.55f
@@ -354,6 +395,7 @@ private fun BentoGlassTile(
 
 @Composable
 private fun BentoHeroAndQuickSection(
+    waveAnchor: WaveAnchor,
     viewModel: SearchViewModel,
     primaryGlow: Color,
     secondaryGlow: Color,
@@ -361,6 +403,7 @@ private fun BentoHeroAndQuickSection(
     isDarkTheme: Boolean,
     onOpenMediaLibrary: () -> Unit,
     onOpenDevices: () -> Unit,
+    tiles: List<String>,
     modifier: Modifier = Modifier
 ) {
     var showThemes by remember { mutableStateOf(false) }
@@ -377,216 +420,71 @@ private fun BentoHeroAndQuickSection(
     val likesCount = viewModel.likedTrackIds.size
     val likesSubtitle = if (likesCount > 0) "$likesCount треков" else "Любимые треки"
 
+    val palette = LocalLiquidAccentPalette.current
+    val tile: @Composable (String, Boolean, Modifier) -> Unit = { id, compact, tileModifier ->
+        val title = homeTiles.getValue(id)
+        val icon = when (id) {
+            "downloads" -> Icons.Filled.Download
+            "likes" -> Icons.Filled.Favorite
+            "library" -> Icons.Filled.LibraryMusic
+            "history" -> Icons.Filled.History
+            else -> Icons.Filled.Devices
+        }
+        val accent = when (id) {
+            "downloads" -> palette.offlineAccent
+            "likes" -> palette.favoriteAccent
+            "library" -> palette.libraryAccent
+            "history" -> palette.historyAccent
+            else -> palette.syncAccent
+        }
+        val subtitle = when (id) {
+            "downloads" -> "Офлайн-треки"
+            "likes" -> likesSubtitle
+            "devices" -> devicesSubtitle
+            else -> ""
+        }
+        val onClick: () -> Unit = when (id) {
+            "downloads" -> { -> viewModel.loadDownloadedTracksPlaylist() }
+            "likes" -> { -> viewModel.loadLikesPlaylist() }
+            "library" -> onOpenMediaLibrary
+            "history" -> { -> viewModel.loadHistory() }
+            else -> onOpenDevices
+        }
+        val dot = devicesStatusColor.takeIf { id == "devices" }
+        val size = viewModel.homeOrder.size(id)
+        if (size.width >= 12 || size.height > 1) {
+            io.github.audiz.ui.ExpandedHomeTile(viewModel, id, icon, accent, subtitle, onClick, tileModifier, false)
+        } else if (compact) {
+            BentoCompactTile(title, icon, accent, backdropHazeState, isDarkTheme, onClick, tileModifier,
+                subtitle.takeIf { it.isNotBlank() && (id != "devices" || syncState !is YamSyncConnectionState.Disconnected) }, dot)
+        } else {
+            BentoPrimaryActionTile(title = title, subtitle = subtitle, icon = icon, accentColor = accent,
+                backdropHazeState = backdropHazeState, isDarkTheme = isDarkTheme, onClick = onClick,
+                modifier = tileModifier, statusDotColor = dot)
+        }
+    }
+
     BoxWithConstraints(modifier = modifier) {
         val isWide = maxWidth >= 680.dp
 
-        if (isWide) {
-            // 💻 Десктоп / Планшет: 3-колоночная Bento-композиция
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(210.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                BentoWaveHeroCard(
-                    viewModel = viewModel,
-                    primaryGlow = primaryGlow,
-                    secondaryGlow = secondaryGlow,
-                    backdropHazeState = backdropHazeState,
-                    isDarkTheme = isDarkTheme,
-                    onOpenThemes = { showThemes = true },
-                    modifier = Modifier
-                        .weight(1.42f)
-                        .fillMaxHeight()
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    val accentPalette = LocalLiquidAccentPalette.current
-                    BentoPrimaryActionTile(
-                        title = "Скачанное",
-                        subtitle = "Офлайн-треки",
-                        icon = Icons.Filled.Download,
-                        accentColor = accentPalette.offlineAccent,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onClick = { viewModel.loadDownloadedTracksPlaylist() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                    BentoPrimaryActionTile(
-                        title = "Мне нравится",
-                        subtitle = likesSubtitle,
-                        icon = Icons.Filled.Favorite,
-                        accentColor = accentPalette.favoriteAccent,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onClick = { viewModel.loadLikesPlaylist() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1.12f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    val accentPalette = LocalLiquidAccentPalette.current
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        BentoCompactTile(
-                            title = "Медиатека",
-                            icon = Icons.Filled.LibraryMusic,
-                            accentColor = accentPalette.libraryAccent,
-                            backdropHazeState = backdropHazeState,
-                            isDarkTheme = isDarkTheme,
-                            onClick = onOpenMediaLibrary,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                        BentoCompactTile(
-                            title = "История",
-                            icon = Icons.Filled.History,
-                            accentColor = accentPalette.historyAccent,
-                            backdropHazeState = backdropHazeState,
-                            isDarkTheme = isDarkTheme,
-                            onClick = { viewModel.loadHistory() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                    }
-
-                    BentoPrimaryActionTile(
-                        title = "Устройства",
-                        subtitle = devicesSubtitle,
-                        icon = Icons.Filled.Devices,
-                        accentColor = accentPalette.syncAccent,
-                        statusDotColor = devicesStatusColor,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onClick = onOpenDevices,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
-                }
-            }
-        } else {
-            // 📱 Мобильный экран: асимметричный верх (Волна + 2 плитки) и сбалансированный нижний док из 3 плиток
-            val accentPalette = LocalLiquidAccentPalette.current
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(216.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    BentoWaveHeroCard(
-                        viewModel = viewModel,
-                        primaryGlow = primaryGlow,
-                        secondaryGlow = secondaryGlow,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onOpenThemes = { showThemes = true },
-                        modifier = Modifier
-                            .weight(1.22f)
-                            .fillMaxHeight()
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        BentoPrimaryActionTile(
-                            title = "Скачанное",
-                            subtitle = "Офлайн-треки",
-                            icon = Icons.Filled.Download,
-                            accentColor = accentPalette.offlineAccent,
-                            backdropHazeState = backdropHazeState,
-                            isDarkTheme = isDarkTheme,
-                            onClick = { viewModel.loadDownloadedTracksPlaylist() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        )
-                        BentoPrimaryActionTile(
-                            title = "Мне нравится",
-                            subtitle = likesSubtitle,
-                            icon = Icons.Filled.Favorite,
-                            accentColor = accentPalette.favoriteAccent,
-                            backdropHazeState = backdropHazeState,
-                            isDarkTheme = isDarkTheme,
-                            onClick = { viewModel.loadLikesPlaylist() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        )
+        HomeTileGrid(viewModel.homeOrder, tiles, isWide) { id, compact, tileModifier ->
+            if (id == "wave") {
+                val owner = remember { Any() }
+                DisposableEffect(waveAnchor, owner) {
+                    onDispose {
+                        if (waveAnchor.owner === owner) {
+                            waveAnchor.owner = null
+                            waveAnchor.center = null
+                        }
                     }
                 }
-
-                // Нижний ряд из 3 стеклянных плиток — без одиноких висячих кнопок
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(92.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    BentoCompactTile(
-                        title = "Медиатека",
-                        icon = Icons.Filled.LibraryMusic,
-                        accentColor = accentPalette.libraryAccent,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onClick = onOpenMediaLibrary,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                    BentoCompactTile(
-                        title = "История",
-                        icon = Icons.Filled.History,
-                        accentColor = accentPalette.historyAccent,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onClick = { viewModel.loadHistory() },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                    BentoCompactTile(
-                        title = "Устройства",
-                        subtitle = if (syncState !is YamSyncConnectionState.Disconnected) devicesSubtitle else null,
-                        icon = Icons.Filled.Devices,
-                        accentColor = accentPalette.syncAccent,
-                        statusDotColor = devicesStatusColor,
-                        backdropHazeState = backdropHazeState,
-                        isDarkTheme = isDarkTheme,
-                        onClick = onOpenDevices,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    )
-                }
-            }
+                BentoWaveHeroCard(viewModel = viewModel, primaryGlow = primaryGlow, secondaryGlow = secondaryGlow,
+                backdropHazeState = backdropHazeState, isDarkTheme = isDarkTheme, onOpenThemes = { showThemes = true },
+                modifier = tileModifier.onGloballyPositioned {
+                    waveAnchor.owner = owner
+                    waveAnchor.center = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f))
+                })
+            } else tile(id, compact, tileModifier)
         }
     }
 
@@ -674,7 +572,7 @@ private fun BentoWaveHeroCard(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .graphicsLayer {
                 scaleX = pressScale
@@ -743,14 +641,19 @@ private fun BentoWaveHeroCard(
             Shadow(color = Color.Black.copy(alpha = 0.28f), offset = Offset(0f, 1.5f), blurRadius = 5f)
         } else null
 
+        val dimensions = viewModel.homeOrder.size("wave")
+        val mini = dimensions.width == 6 && dimensions.height == 1
+        val short = maxHeight < 130.dp
+        val narrow = maxWidth < 155.dp
+        val dense = short || narrow || maxHeight < 200.dp
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(if (dense) 8.dp else 16.dp),
+            verticalArrangement = if (mini) Arrangement.Center else Arrangement.SpaceBetween
         ) {
             // Верхний ряд: бейдж «МОЯ ВОЛНА» и индикатор загрузки
-            Row(
+            if (!mini) Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -762,7 +665,7 @@ private fun BentoWaveHeroCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = if (narrow) 5.dp else 9.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
@@ -784,7 +687,7 @@ private fun BentoWaveHeroCard(
                     }
                 }
 
-                if (viewModel.isWaveLoading) {
+                if (viewModel.isWaveLoading && !narrow) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         color = contrast.primaryContent,
@@ -794,18 +697,18 @@ private fun BentoWaveHeroCard(
             }
 
             // Нижний блок: заголовок, активный трек/описание и панель управления
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (dense) 4.dp else 10.dp)) {
+                if (!short) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = heroTitle,
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 19.sp,
-                            lineHeight = 22.sp,
+                            fontSize = if (dense) 14.sp else 19.sp,
+                            lineHeight = if (dense) 16.sp else 22.sp,
                             color = contrast.primaryContent,
                             shadow = titleShadow
                         ),
-                        maxLines = 2,
+                        maxLines = if (dense) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -815,7 +718,7 @@ private fun BentoWaveHeroCard(
                             fontSize = 11.5.sp,
                             lineHeight = 14.sp
                         ),
-                        maxLines = 2,
+                        maxLines = if (dense) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -823,10 +726,10 @@ private fun BentoWaveHeroCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = if (mini) Arrangement.Center else Arrangement.SpaceBetween
                 ) {
                     // Стеклянная кнопка выбора темы волны
-                    Surface(
+                    if (!mini) Surface(
                         color = contrast.badgeBackground,
                         shape = RoundedCornerShape(100.dp),
                         border = BorderStroke(0.75.dp, contrast.badgeBorder),
@@ -838,17 +741,17 @@ private fun BentoWaveHeroCard(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = if (narrow) 5.dp else 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "Все темы",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
+                                    fontSize = if (narrow) 10.sp else 11.sp
                                 ),
                                 color = contrast.primaryContent
                             )
-                            Icon(
+                            if (!narrow) Icon(
                                 imageVector = Icons.Filled.ChevronRight,
                                 contentDescription = null,
                                 tint = contrast.primaryContent,
@@ -870,7 +773,7 @@ private fun BentoWaveHeroCard(
                     )
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(if (dense && !mini) 32.dp else 44.dp)
                             .graphicsLayer {
                                 scaleX = playScale
                                 scaleY = playScale
@@ -894,7 +797,7 @@ private fun BentoWaveHeroCard(
                             imageVector = if (isPlayingWave) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = "Слушать",
                             tint = Color.Black,
-                            modifier = Modifier.size(25.dp)
+                            modifier = Modifier.size(if (dense && !mini) 20.dp else 25.dp)
                         )
                     }
                 }
