@@ -224,11 +224,16 @@ internal fun PlayerStyleChoice(
     Box(Modifier.fillMaxWidth().clip(SettingsTokens.group).background(colors.surface)) {
         if (selected) {
             val dark = isAppThemeDark()
+            val ink = style == PlayerBackgroundStyle.FLUID_GLITTER
             LiquidMeshBackground(
-                color1 = Color(0xFF6354FF), color2 = Color(0xFFFF537C), color3 = Color(0xFF25C6CA),
-                color4 = Color(0xFFFFA547), isPlaying = true, isDark = dark,
-                backgroundStyle = style, resetKey = style.key,
-                modifier = Modifier.matchParentSize().alpha(if (dark) .38f else .27f)
+                color1 = if (ink) Color(0xFF04CEE2) else Color(0xFF6354FF),
+                color2 = if (ink) Color(0xFF093896) else Color(0xFFFF537C),
+                color3 = if (ink) Color(0xFF0053BA) else Color(0xFF25C6CA),
+                color4 = if (ink) Color(0xFF00D6CB) else Color(0xFFFFA547),
+                isPlaying = true,
+                isDark = dark,
+                backgroundStyle = style, resetKey = style.key, preview = true,
+                modifier = Modifier.matchParentSize().alpha(if (!dark) .27f else if (ink) .48f else .38f)
             )
             if (showSnow) {
                 PlayerSnowBackground(

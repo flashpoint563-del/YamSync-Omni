@@ -127,7 +127,7 @@ internal val SETTINGS_SEARCH_CATALOG: List<SettingsSearchEntry> = listOf(
         id = "player_background",
         title = "Стиль фона плеера",
         subtitle = "Живой градиент и перетекание цветов обложки",
-        keywords = "фон плеер шейдер обложка шелк градиент silk",
+        keywords = "фон плеер шейдер обложка шелк градиент silk жидкие краски частота кадров fps 30 60 качество фона сбалансированный экономичный",
         page = SettingsPage.APPEARANCE
     ),
     SettingsSearchEntry(

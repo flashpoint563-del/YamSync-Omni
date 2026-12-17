@@ -1,5 +1,7 @@
 package io.github.audiz
 
+import io.github.audiz.ui.InkFrameRate
+import io.github.audiz.ui.InkQuality
 import kotlin.concurrent.Volatile
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
@@ -280,6 +282,12 @@ class SearchViewModel(
     // 🌊 Стиль живого фона плеера
     val playerSnow get() = settingsManager.playerSnow
     fun savePlayerSnow(enabled: Boolean) = settingsManager.savePlayerSnow(enabled)
+
+    val inkFrameRate get() = settingsManager.inkFrameRate
+    fun saveInkFrameRate(value: InkFrameRate) = settingsManager.saveInkFrameRate(value)
+
+    val inkQuality get() = settingsManager.inkQuality
+    fun saveInkQuality(value: InkQuality) = settingsManager.saveInkQuality(value)
 
     val playerBackgroundStyle: io.github.audiz.ui.PlayerBackgroundStyle
         get() = settingsManager.playerBackgroundStyle

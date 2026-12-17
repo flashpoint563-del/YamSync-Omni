@@ -367,6 +367,7 @@ fun LiquidGlassFullPlayerSheet(
                 isPlaying = isTrackPlaying,
                 isActiveProvider = { !isMorphing || readProgress() > 0.04f },
                 resetKey = state.coverUri,
+                inkFrameRate = state.inkFrameRate,
                 backgroundStyle = state.playerBackgroundStyle
             )
             val meshColor1 = ambilightPalette?.topLeft ?: ambilightPalette?.dominant1 ?: ambilightPalette?.left
@@ -396,7 +397,9 @@ fun LiquidGlassFullPlayerSheet(
                     fluidAccents = ambilightPalette?.fluidAccents.orEmpty(),
                     resetKey = state.coverUri,
                     patternSeedKey = Triple(state.coverUri, state.trackTitle, state.artistName),
+                    reversePour = state.lastTrackChange?.source == io.github.audiz.TrackPlaySource.PREV,
                     motionState = meshMotionState,
+                    inkQuality = state.inkQuality,
                     intensityProvider = { 1f - lyricsProgress * 0.24f },
                     lyricsProgressProvider = { lyricsProgress },
                     backgroundStyle = state.playerBackgroundStyle,

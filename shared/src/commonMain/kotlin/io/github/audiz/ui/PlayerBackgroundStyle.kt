@@ -25,3 +25,13 @@ enum class PlayerBackgroundStyle(
         }
     }
 }
+
+enum class InkFrameRate(val fps: Int) {
+    FPS_30(30), FPS_60(60)
+}
+
+enum class InkQuality(val key: String, val title: String, val pixels: Int, val meshWidth: Int) {
+    HIGH("high", "Высокое качество", 225_000, 36),
+    BALANCED("balanced", "Сбалансированный", 150_000, 30),
+    ECONOMY("economy", "Экономичный", 110_000, 25)
+}

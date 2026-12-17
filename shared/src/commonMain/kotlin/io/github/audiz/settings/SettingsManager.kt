@@ -1,5 +1,7 @@
 package io.github.audiz.settings
 
+import io.github.audiz.ui.InkFrameRate
+import io.github.audiz.ui.InkQuality
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -78,6 +80,30 @@ class SettingsManager(
     fun savePlayerSnow(enabled: Boolean) {
         playerSnow = enabled
         saveAppConfig(AppConfigKeys.PLAYER_SNOW, enabled.toString())
+    }
+
+    var inkFrameRate by mutableStateOf(
+        loadAppConfig(AppConfigKeys.INK_FRAME_RATE)?.let { stored ->
+            InkFrameRate.entries.firstOrNull { it.fps.toString() == stored }
+        } ?: InkFrameRate.FPS_60
+    )
+        private set
+
+    fun saveInkFrameRate(value: InkFrameRate) {
+        inkFrameRate = value
+        saveAppConfig(AppConfigKeys.INK_FRAME_RATE, value.fps.toString())
+    }
+
+    var inkQuality by mutableStateOf(
+        loadAppConfig(AppConfigKeys.INK_QUALITY)?.let { stored ->
+            InkQuality.entries.firstOrNull { it.key == stored }
+        } ?: InkQuality.HIGH
+    )
+        private set
+
+    fun saveInkQuality(value: InkQuality) {
+        inkQuality = value
+        saveAppConfig(AppConfigKeys.INK_QUALITY, value.key)
     }
 
     var playerBackgroundStyle by mutableStateOf(

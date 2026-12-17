@@ -2,7 +2,6 @@ package io.github.audiz.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
-import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RenderNode
@@ -12,7 +11,14 @@ import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -21,6 +27,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val LIQUID_MESH_AGSL = """
 uniform float2 uSize;
@@ -181,7 +189,6 @@ half4 main(float2 fragCoord) {
 
 private const val FLUID_PAINT_AGSL = """
 uniform float2 uSize;
-uniform float uTime;
 uniform half4 uColor0;
 uniform half4 uColor1;
 uniform half4 uColor2;
@@ -198,173 +205,133 @@ uniform float uEnergy;
 uniform float uFlowBlend;
 uniform float uIntensity;
 uniform float uIsDark;
-uniform float4 uSeed;
-uniform float uSwirlPresence;
-uniform float uBass;
+uniform shader previousInk;
+uniform shader currentInk;
+uniform float2 uGrid;
+uniform float uTreble;
+uniform float uPearl;
+uniform half4 uOld0;
+uniform half4 uOld1;
+uniform half4 uOld2;
+uniform half4 uOld3;
+uniform half4 uOld4;
+uniform half4 uOld5;
+uniform half4 uOld6;
+uniform half4 uOld7;
+uniform half4 uOld8;
+uniform float uBlend;
 
-float3 hash23(float2 n) {
-    float3 p3 = fract(float3(n.xyx) * float3(0.1031, 0.1030, 0.0973));
-    p3 += dot(p3, p3.yxz + 33.33);
-    return fract((p3.xxy + p3.yxx) * p3.zyx);
+
+// The three dye triplets occupy consecutive rows of the same atlas.
+half3 dyeAt(float2 coord) {
+    return mix(previousInk.eval(coord).rgb, currentInk.eval(coord).rgb, half(uBlend));
 }
 
-float3 mod289_3(float3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-float2 mod289_2(float2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-float3 permute3(float3 x) { return mod289_3(((x * 34.0) + 1.0) * x); }
-
-// 2D Simplex Noise: треугольная радиальная решётка и C2-гладкость без квадратных граней
-float snoise(float2 v) {
-    float4 C = float4(
-        0.211324865405187,
-        0.366025403784439,
-       -0.577350269189626,
-        0.024390243902439
-    );
-    float2 i  = floor(v + dot(v, C.yy));
-    float2 x0 = v - i + dot(i, C.xx);
-    float2 i1 = (x0.x > x0.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
-    float4 x12 = x0.xyxy + C.xxzz;
-    x12.xy -= i1;
-    i = mod289_2(i);
-    float3 p = permute3(permute3(i.y + float3(0.0, i1.y, 1.0)) + i.x + float3(0.0, i1.x, 1.0));
-    float3 m = max(0.5 - float3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
-    m = m * m;
-    m = m * m;
-    float3 x = 2.0 * fract(p * C.www) - 1.0;
-    float3 h = abs(x) - 0.5;
-    float3 ox = floor(x + 0.5);
-    float3 a0 = x - ox;
-    m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
-    float3 g;
-    g.x = a0.x * x0.x + h.x * x0.y;
-    g.y = a0.y * x12.x + h.y * x12.y;
-    g.z = a0.z * x12.z + h.z * x12.w;
-    return 130.0 * dot(m, g);
+float hashInk(float2 p) {
+    float3 q = fract(p.xyx * float3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
 }
 
-float2 rotStep(float2 x) {
-    return float2(0.80 * x.x - 0.60 * x.y, 0.60 * x.x + 0.80 * x.y) * 1.55;
-}
-
-float fbm2(float2 x) {
-    float v = 0.0;
-    v += 0.78 * snoise(x);
-    x = rotStep(x) + float2(7.3, 13.1);
-    v += 0.22 * snoise(x);
-    return v;
-}
-
-half3 samplePaintGrid(float2 sampleUv, float2 aspectScale, float k, float baseW, float flowT, float fb) {
-    float2 c0 = mix(float2(0.14, 0.13), float2(0.16 + 0.15 * sin(flowT * 0.42), 0.14 + 0.12 * (1.0 - cos(flowT * 0.35))), fb);
-    float2 c1 = mix(float2(0.50, 0.12), float2(0.50 + 0.15 * sin(flowT * 0.38), 0.14 + 0.12 * (1.0 - cos(flowT * 0.31))), fb);
-    float2 c2 = mix(float2(0.86, 0.13), float2(0.84 - 0.15 * sin(flowT * 0.40), 0.14 + 0.12 * (1.0 - cos(flowT * 0.33))), fb);
-    float2 c3 = mix(float2(0.11, 0.37), float2(0.14 + 0.16 * (1.0 - cos(flowT * 0.36)), 0.38 + 0.12 * sin(flowT * 0.30)), fb);
-    float2 c4 = mix(float2(0.50, 0.37), float2(0.50 + 0.16 * sin(flowT * 0.44), 0.38 + 0.12 * cos(flowT * 0.34)), fb);
-    float2 c5 = mix(float2(0.89, 0.37), float2(0.86 - 0.16 * (1.0 - cos(flowT * 0.39)), 0.38 - 0.12 * sin(flowT * 0.32)), fb);
-    float2 c6 = mix(float2(0.14, 0.67), float2(0.16 + 0.16 * (1.0 - cos(flowT * 0.37)), 0.65 - 0.12 * (1.0 - cos(flowT * 0.29))), fb);
-    float2 c7 = mix(float2(0.50, 0.69), float2(0.50 - 0.15 * sin(flowT * 0.41), 0.66 - 0.12 * (1.0 - cos(flowT * 0.34))), fb);
-    float2 c8 = mix(float2(0.86, 0.67), float2(0.84 - 0.16 * (1.0 - cos(flowT * 0.35)), 0.65 - 0.12 * (1.0 - cos(flowT * 0.31))), fb);
-
-    float2 p0 = (sampleUv - c0) * aspectScale;
-    float2 p1 = (sampleUv - c1) * aspectScale;
-    float2 p2 = (sampleUv - c2) * aspectScale;
-    float2 p3 = (sampleUv - c3) * aspectScale;
-    float2 p4 = (sampleUv - c4) * aspectScale;
-    float2 p5 = (sampleUv - c5) * aspectScale;
-    float2 p6 = (sampleUv - c6) * aspectScale;
-    float2 p7 = (sampleUv - c7) * aspectScale;
-    float2 p8 = (sampleUv - c8) * aspectScale;
-
-    float w0 = exp(-dot(p0, p0) * k);
-    float w1 = exp(-dot(p1, p1) * k);
-    float w2 = exp(-dot(p2, p2) * k);
-    float w3 = exp(-dot(p3, p3) * k);
-    float w4 = exp(-dot(p4, p4) * (k * 0.85));
-    float w5 = exp(-dot(p5, p5) * k);
-    float w6 = exp(-dot(p6, p6) * k);
-    float w7 = exp(-dot(p7, p7) * k);
-    float w8 = exp(-dot(p8, p8) * k);
-
-    float totalW = w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + baseW;
-    return (
-        uColor0.rgb * half(w0) +
-        uColor1.rgb * half(w1) +
-        uColor2.rgb * half(w2) +
-        uColor3.rgb * half(w3) +
-        uColor4.rgb * half(w4) +
-        uColor5.rgb * half(w5) +
-        uColor6.rgb * half(w6) +
-        uColor7.rgb * half(w7) +
-        uColor8.rgb * half(w8) +
-        uBaseColor.rgb * half(baseW)
-    ) / half(totalW);
+float inkNoise(float2 p) {
+    float2 tile = floor(p);
+    float2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hashInk(tile), hashInk(tile + float2(1.0, 0.0)), f.x),
+               mix(hashInk(tile + float2(0.0, 1.0)), hashInk(tile + 1.0), f.x), f.y);
 }
 
 half4 main(float2 fragCoord) {
-    float2 res = max(uSize, float2(1.0, 1.0));
-    float2 uv = fragCoord / res;
-    float aspect = res.x / res.y;
-
-    float flowT = uTime;
-    float fb = clamp(uFlowBlend, 0.0, 1.0);
+    float2 uv = fragCoord / max(uSize, float2(1.0));
+    float fb = uFlowBlend;
     float liveMix = clamp((uVibrancy - 0.86) / 0.14, 0.0, 1.0);
-    float swirlPresence = clamp(uSwirlPresence, 0.0, 1.0);
-    float swirlFb = clamp(mix(0.58, 1.0, fb) * swirlPresence, 0.0, 1.0);
-    float gridFb = clamp(mix(0.42, 1.0, fb) * swirlPresence, 0.0, 1.0);
-    float bass = clamp(uBass, 0.0, 1.0) * fb;
-    // Вязкое монотонное течение с чётким и явным откликом на удары баса
-    float drift = flowT * 0.24;
+    float detail = 1.0 - 0.64 * smoothstep(0.50, 0.88, uv.y);
 
-    float2 p = (uv - 0.5) * float2(aspect, 1.0);
-    float ca = cos(uSeed.x);
-    float sa = sin(uSeed.x);
-    float2 pRot = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
-    float2 pFlow = pRot * 0.46 + float2(pRot.y * 0.18, -pRot.x * 0.14) + uSeed.yz * 0.18;
+    float2 coord = uv * (uGrid - 3.0) + 1.5;
+    half3 material = dyeAt(coord + float2(0.0, uGrid.y * 3.0));
+    half3 layers = dyeAt(coord + float2(0.0, uGrid.y * 4.0));
+    float under = float(layers.r) - 0.5;
+    float veil = float(layers.g) - 0.5;
+    float strain = float(layers.b);
+    float tracer = float(material.r) - 0.5;
+    float cell = smoothstep(0.055, 0.30, float(material.g));
+    half fresh = material.b;
+    float2 p = (uv - 0.5) * float2(1.0, clamp(uSize.y / uSize.x, 0.38, 2.08));
+    // Anchor the fine structure in transported material coordinates.
+    float2 fold = p * 0.32 + float2(tracer + 0.48 * under, veil - 0.37 * tracer);
+    fold += float2(0.10, -0.16) * strain;
+    float bend = inkNoise(fold * 2.75) - 0.5;
+    float grain = inkNoise(fold * float2(12.0, 6.5)) - 0.5;
+    half3 a = dyeAt(coord);
+    half3 b = dyeAt(coord + float2(0.0, uGrid.y));
+    half3 c = dyeAt(coord + float2(0.0, uGrid.y * 2.0));
+    half mass = dot(a + b + c, half3(1.0));
+    half contrast = half(0.54 + 0.46 * strain);
+    half3 wa = mix(a, a * a, contrast);
+    half3 wb = mix(b, b * b, contrast);
+    half3 wc = mix(c, c * c, contrast);
+    half sharp = half(smoothstep(0.26, 0.82, strain) * 0.65);
+    wa *= mix(half3(1.0), a, sharp);
+    wb *= mix(half3(1.0), b, sharp);
+    wc *= mix(half3(1.0), c, sharp);
+    half total = dot(wa + wb + wc, half3(1.0));
+    half3 ink0 = mix(uOld0.rgb, uColor0.rgb, fresh);
+    half3 ink1 = mix(uOld1.rgb, uColor1.rgb, fresh);
+    half3 ink2 = mix(uOld2.rgb, uColor2.rgb, fresh);
+    half3 ink3 = mix(uOld3.rgb, uColor3.rgb, fresh);
+    half3 ink4 = mix(uOld4.rgb, uColor4.rgb, fresh);
+    half3 ink5 = mix(uOld5.rgb, uColor5.rgb, fresh);
+    half3 ink6 = mix(uOld6.rgb, uColor6.rgb, fresh);
+    half3 ink7 = mix(uOld7.rgb, uColor7.rgb, fresh);
+    half3 ink8 = mix(uOld8.rgb, uColor8.rgb, fresh);
+    half3 carrier = mix(mix(ink0, ink2, half(uv.x)),
+        mix(ink6, ink8, half(uv.x)), half(uv.y));
+    half3 mesh = (wa.r * ink0 + wa.g * ink1 + wa.b * ink2 +
+        wb.r * ink3 + wb.g * ink4 + wb.b * ink5 +
+        wc.r * ink6 + wc.g * ink7 + wc.b * ink8 + carrier * half(0.045)) /
+        (total + half(0.045));
 
-    float2 q = float2(
-        snoise(pFlow * 0.92 + float2(drift * 0.50 + uSeed.y * 0.43, -drift * 0.34 + uSeed.z * 0.37)),
-        snoise(pFlow * 0.92 + float2(-drift * 0.38 + 4.2 + uSeed.z * 0.31, drift * 0.42 + 1.8 + uSeed.y * 0.47))
-    );
-    float2 r = float2(
-        snoise(pFlow * 0.95 + 0.95 * q + float2(1.9 + drift * 0.54 + uSeed.z * 0.29, 6.4 - drift * 0.38 + uSeed.y * 0.41)),
-        snoise(pFlow * 0.95 + 0.95 * q + float2(5.1 - drift * 0.44 + uSeed.y * 0.35, 2.7 + drift * 0.46 + uSeed.z * 0.33))
-    );
-
-    float warpAmp = (0.16 + 0.11 * bass + 0.03 * uEnergy * fb) * swirlFb;
-    float2 wuv = clamp(uv + r * warpAmp + q * (warpAmp * 0.38), float2(0.01), float2(0.99));
-
-    float field = fbm2(pFlow * 0.72 + 0.78 * r + float2(drift * 0.22 + uSeed.y * 0.21, -drift * 0.16 + uSeed.z * 0.27));
-
-    float2 aspectScale = float2(mix(0.82, max(aspect, 0.62), gridFb), 1.0);
-    float k = mix(8.6, 6.2 - 0.55 * bass, gridFb);
-
-    float gridTime = flowT + uSeed.w;
-    half3 paintA = samplePaintGrid(wuv, aspectScale, k, 0.03, gridTime, gridFb);
-    float2 layerShift = (r * (0.10 + 0.05 * bass) + float2(field * 0.06, -field * 0.05)) * swirlFb;
-    half3 paintB = samplePaintGrid(clamp(wuv + layerShift, float2(0.02), float2(0.98)), aspectScale, k * 0.92, 0.03, gridTime + 1.4, gridFb);
-
-    float layerMix = smoothstep(-0.35, 0.42, field) * swirlFb;
-    half3 mesh = mix(paintA, paintB, half(layerMix * (0.26 + 0.08 * bass)));
-
-    // Плавная глубина, контраст и переливы без грязного усреднения противоположных оттенков
-    float depthShade = smoothstep(-0.52, 0.18, -field) * (0.36 + 0.08 * bass) * swirlFb;
-    mesh = mix(mesh, mesh * half3(0.58, 0.60, 0.68), half(depthShade));
-
-    float crestHighlight = (smoothstep(0.10, 0.74, field) * 0.28 + bass * 0.16) * swirlFb;
-    mesh = mix(mesh, clamp(mesh * half(1.26 + 0.14 * bass) + half3(0.04 + 0.03 * bass), half3(0.0), half3(1.0)), half(crestHighlight));
-
-    float ribbonCoord = field + r.x * 0.22 - q.y * 0.12;
-    float shimmerBand = exp(-pow((ribbonCoord - 0.12) / (0.30 + 0.06 * bass), 2.0)) * swirlFb;
-    float shimmerHalo = exp(-pow((ribbonCoord - 0.12) / (0.58 + 0.08 * bass), 2.0)) * swirlFb;
-    float shimmerMask = clamp(shimmerBand * 0.82 + shimmerHalo * 0.36, 0.0, 1.0);
-
-    half3 localCrestTint = clamp(mesh * half(1.22 + 0.14 * bass) + uShimmerAccent.rgb * half(0.14 + 0.10 * bass), half3(0.0), half3(1.0));
-    mesh = mix(mesh, localCrestTint, half(shimmerBand * (0.20 + 0.14 * bass) * mix(0.88, 1.0, liveMix)));
-
+    // The local composition traces ribbons even when two pigments have
+    // similar colours. Only a few of the folds collect metallic sediment.
+    float strand = float(dot(a - c, half3(0.32, -0.26, 0.14)) +
+        dot(b, half3(-0.19, 0.23, -0.33)));
+    float across = 0.55 * tracer + 0.31 * veil + 0.41 * strand + 0.16 * under
+        + 0.13 * strain + 0.037 * grain;
+    float clouds = inkNoise(float2(under, tracer) * 4.7 + fold * 0.8);
+    half3 lower = mix(ink1, ink7, half(under + 0.5));
+    half3 upper = mix(ink3, ink5, half(veil + 0.5));
+    mesh = mix(mesh, lower, half(0.06 + 0.14 * clouds));
+    mesh = mix(mesh, upper, half(0.055 + 0.14 * abs(veil) + 0.07 * strain));
+    float concentration = clamp(float(mass), 0.0, 1.65);
+    mesh *= half(1.08 - 0.08 * concentration - 0.06 * strain);
+    mesh += half3(0.045, 0.052, 0.056) * half((1.0 - smoothstep(0.15, 1.0, concentration)) * clouds);
+    float mineral = inkNoise(float2(across * 5.3, fold.y * 2.0));
+    float fiber = inkNoise(float2(across * 24.0, fold.y * 3.6));
+    float silk = inkNoise(float2(across * 43.0, fold.y * 6.5));
+    float band = abs(fract(across * 2.12 + 0.37 * bend + 0.17 * mineral) - 0.5);
+    float dust = 1.0 - smoothstep(0.006, 0.079, band);
+    float aa = clamp(2.12 / max(uSize.x, 1.0), 0.003, 0.030);
+    float thread = (1.0 - smoothstep(0.001, 0.018 + aa, band)) * (0.018 / (0.018 + aa));
+    float deposit = (dust * (0.14 + 0.50 * fiber) + thread * 0.32)
+        * smoothstep(0.14, 0.75, mineral + 0.14 * silk);
+    float shadow = 1.0 - smoothstep(0.0, 0.064, abs(band - 0.093));
+    float powder = inkNoise(float2(tracer + veil, under - tracer) * 32.0) - 0.5;
+    float light = 0.25 * strand + 0.095 * powder + 0.15 * grain + 0.102 * (fiber - 0.5)
+                + 0.050 * (silk - 0.5) - 0.11 * shadow;
+    mesh *= half(1.0 + detail * light);
+    half3 metal = mix(half3(1.0, 0.76, 0.36), uShimmerAccent.rgb, half(0.19));
+    float edge = clamp(1.0 - float(dot(a,a) + dot(b,b) + dot(c,c)) /
+        max(0.01, float(mass * mass)), 0.0, 1.0);
+    float suspension = smoothstep(0.46, 0.93, mineral) * (0.21 + 0.55 * grain + 0.30 * clouds);
+    float seams = deposit * (0.55 + 1.25 * strain) + edge * strain * fiber;
+    float pearl = smoothstep(0.40, 0.94, silk) * strain * (0.45 + veil);
+    mesh = mix(mesh, metal, half(detail * (0.50 * suspension * 0.31 + 0.35 * seams * 1.28)));
+    mesh += half3(0.065, 0.082, 0.088) * half(detail * pearl);
+    float rim = 4.0 * cell * (1.0 - cell);
+    mesh = mix(mesh, mix(ink2, ink6, half(0.5 + tracer)), half(0.57 * cell));
+    mesh += metal * half(detail * (0.20 * rim + deposit * (0.065 * uTreble + 0.08 * cell + 0.36 * uPearl)));
     half luma = dot(mesh, half3(0.299, 0.587, 0.114));
-    float satBoost = mix(1.08, 1.24, liveMix) + 0.14 * bass + 0.06 * uEnergy * fb;
-    mesh = clamp(mix(half3(luma), mesh, half(satBoost)), half3(0.0), half3(1.0));
-    mesh = clamp((mesh - half3(0.46)) * half(1.10 + 0.07 * bass) + half3(0.46), half3(0.0), half3(1.0));
+    mesh = clamp(mix(half3(luma), mesh, half(1.04 + 0.065 * liveMix)), 0.0, 1.0);
 
     if (uIsDark > 0.5) {
         float topBoost = 1.0 - smoothstep(0.0, 0.94, uv.y) * 0.12;
@@ -379,43 +346,6 @@ half4 main(float2 fragCoord) {
         float bottomScrim = smoothstep(0.60, 0.99, uv.y) * 0.28;
         mesh = mix(mesh, half3(0.955, 0.96, 0.98), half(bottomScrim));
     }
-
-    // Мелкие, деликатные блёстки слюды, плывущие вместе с вязким потоком
-    float2 sparkP = p + (r * 0.14 + q * 0.08) * swirlFb;
-
-    float2 g1 = sparkP * 230.0;
-    float2 id1 = floor(g1);
-    float2 lc1 = fract(g1);
-    float3 h1 = hash23(id1);
-    float d1 = length(lc1 - (0.20 + 0.60 * h1.xy));
-    float dot1 = smoothstep(0.155, 0.016, d1);
-    float thr1 = mix(0.90, 0.40, shimmerMask);
-    float mask1 = smoothstep(thr1, min(thr1 + 0.14, 0.999), h1.z);
-    float tw1 = 0.50 + 0.50 * sin(h1.z * 42.0 + flowT * 1.15 + r.x * 3.5);
-    float spark1 = dot1 * mask1 * tw1;
-
-    float2 sparkP2 = float2(0.84 * sparkP.x - 0.54 * sparkP.y, 0.54 * sparkP.x + 0.84 * sparkP.y);
-    float2 g2 = sparkP2 * 145.0 + float2(13.7, 7.1);
-    float2 id2 = floor(g2);
-    float2 lc2 = fract(g2);
-    float3 h2 = hash23(id2);
-    float d2 = length(lc2 - (0.22 + 0.56 * h2.xy));
-    float dot2 = smoothstep(0.13, 0.012, d2);
-    float thr2 = mix(0.952, 0.62, shimmerMask);
-    float mask2 = smoothstep(thr2, min(thr2 + 0.10, 0.999), h2.z);
-    float tw2 = 0.45 + 0.55 * sin(h2.z * 37.0 - flowT * 0.95 + q.y * 3.2);
-    float spark2 = dot2 * mask2 * tw2;
-
-    float glitterFadeBottom = 1.0 - smoothstep(0.62, 0.98, uv.y) * 0.55;
-    float glitterPresence = mix(0.45, 1.0, fb) * swirlPresence;
-    float glitterIntensity = (spark1 * 0.72 + spark2 * 0.98) * glitterPresence * glitterFadeBottom * uIntensity * mix(0.86, 1.0, liveMix) * (1.0 + 0.65 * bass);
-    half3 glitterColor = mix(
-        mix(mesh, half3(1.0), half(0.80)),
-        mix(localCrestTint, half3(1.0), half(0.55)),
-        half(shimmerBand)
-    );
-    float glitterGain = (uIsDark > 0.5) ? 0.86 : 0.65;
-    mesh += glitterColor * half(glitterIntensity * glitterGain);
 
     return half4(clamp(mesh, 0.0, 1.0), 1.0);
 }
@@ -443,31 +373,6 @@ private fun computeShimmerAccent(colors: List<Color>, baseColor: Color): Color {
     return lerp(lifted, Color.White, 0.25f)
 }
 
-private fun createFilmGrainPaint(): Paint {
-    val size = 128
-    val pixels = IntArray(size * size)
-    var rng = 0x517CC1B7
-    for (i in pixels.indices) {
-        rng = rng xor (rng shl 13)
-        rng = rng xor (rng ushr 17)
-        rng = rng xor (rng shl 5)
-        val u1 = (rng and 0xFF) / 255f
-        val u2 = ((rng ushr 8) and 0xFF) / 255f
-        val tri = (u1 + u2) - 1f
-        val alpha = (abs(tri) * 20f).roundToInt().coerceIn(0, 255)
-        pixels[i] = if (tri >= 0f) {
-            AndroidColor.argb(alpha, 255, 255, 255)
-        } else {
-            AndroidColor.argb(alpha, 0, 0, 0)
-        }
-    }
-    val bitmap = Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
-    return Paint().apply {
-        shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        isFilterBitmap = false
-    }
-}
-
 @Composable
 internal actual fun LiquidMeshSurface(
     colors: List<Color>,
@@ -478,19 +383,28 @@ internal actual fun LiquidMeshSurface(
     flowBlendProvider: () -> Float,
     intensityProvider: () -> Float,
     lyricsProgressProvider: () -> Float,
-    seedParams: FloatArray,
-    swirlPresenceProvider: () -> Float,
+    inkSeed: Int,
+    inkQuality: InkQuality,
+    palette: InkPalette,
     bassProvider: () -> Float,
+    trebleProvider: () -> Float,
+    preview: Boolean,
     isDark: Boolean,
     backgroundStyle: PlayerBackgroundStyle,
     modifier: Modifier,
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val density = LocalDensity.current
-        val silkShader = remember { RuntimeShader(LIQUID_MESH_AGSL) }
-        val fluidShader = remember { RuntimeShader(FLUID_PAINT_AGSL) }
+        val activeShader = remember(backgroundStyle) {
+            RuntimeShader(when (backgroundStyle) {
+                PlayerBackgroundStyle.SILK -> LIQUID_MESH_AGSL
+                PlayerBackgroundStyle.FLUID_GLITTER -> FLUID_PAINT_AGSL
+            })
+        }
+        val fluid = if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
+            rememberPaintTextures(phaseProvider, bassProvider, energyProvider, inkSeed, palette, preview)
+        } else null
         val paint = remember { Paint() }
-        val grainPaint = remember { createFilmGrainPaint() }
         val renderNode = remember { RenderNode("LiquidMeshBg") }
         val blurState = remember { floatArrayOf(-1f) }
         val shimmerAccent = remember(colors, baseColor) { computeShimmerAccent(colors, baseColor) }
@@ -498,22 +412,20 @@ internal actual fun LiquidMeshSurface(
         Canvas(modifier = modifier.fillMaxSize()) {
             val w = size.width.coerceAtLeast(1f)
             val h = size.height.coerceAtLeast(1f)
-            val currentPhase = phaseProvider()
             val currentVibrancy = vibrancyProvider()
             val currentEnergy = energyProvider()
             val currentFlowBlend = flowBlendProvider()
             val currentIntensity = intensityProvider()
             val currentLyricsT = lyricsProgressProvider().coerceIn(0f, 1f)
-            val currentSwirlPresence = swirlPresenceProvider().coerceIn(0f, 1f)
-            val activeShader = when (backgroundStyle) {
-                PlayerBackgroundStyle.SILK -> silkShader
-                PlayerBackgroundStyle.FLUID_GLITTER -> fluidShader
-            }
-
             val nativeCanvas = drawContext.canvas.nativeCanvas
             val hwAccelerated = nativeCanvas.isHardwareAccelerated
             val downscale = if (hwAccelerated) {
-                (440f / minOf(w, h)).coerceIn(0.25f, 1f)
+                if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
+                    val pixelScale = kotlin.math.sqrt((if (preview) 58000f else inkQuality.pixels.toFloat()) / (w * h))
+                    minOf(pixelScale, 350f * kotlin.math.sqrt(inkQuality.pixels.toFloat() / InkQuality.HIGH.pixels) / minOf(w, h), 1f)
+                } else {
+                    (440f / minOf(w, h)).coerceIn(0.25f, 1f)
+                }
             } else {
                 1f
             }
@@ -521,7 +433,7 @@ internal actual fun LiquidMeshSurface(
             val targetH = if (hwAccelerated) (h * downscale).roundToInt().coerceAtLeast(1) else h.roundToInt().coerceAtLeast(1)
 
             activeShader.setFloatUniform("uSize", targetW.toFloat(), targetH.toFloat())
-            activeShader.setFloatUniform("uTime", currentPhase)
+            if (fluid == null) activeShader.setFloatUniform("uTime", phaseProvider())
             for (i in 0 until 9) {
                 val c = colors.getOrElse(i) { baseColor }
                 activeShader.setFloatUniform("uColor$i", c.red, c.green, c.blue, 1f)
@@ -535,15 +447,12 @@ internal actual fun LiquidMeshSurface(
                     shimmerAccent.blue,
                     1f
                 )
-                activeShader.setFloatUniform(
-                    "uSeed",
-                    seedParams.getOrElse(0) { 0f },
-                    seedParams.getOrElse(1) { 0f },
-                    seedParams.getOrElse(2) { 0f },
-                    seedParams.getOrElse(3) { 0f }
-                )
-                activeShader.setFloatUniform("uSwirlPresence", currentSwirlPresence)
-                activeShader.setFloatUniform("uBass", bassProvider().coerceIn(0f, 1f))
+                for (i in 0 until 9) {
+                    val old = palette.previous[i]
+                    activeShader.setFloatUniform("uOld$i", old.red, old.green, old.blue, 1f)
+                }
+                requireNotNull(fluid).bind(activeShader)
+                activeShader.setFloatUniform("uTreble", trebleProvider())
             }
             activeShader.setFloatUniform("uVibrancy", currentVibrancy)
             activeShader.setFloatUniform("uEnergy", currentEnergy)
@@ -554,16 +463,15 @@ internal actual fun LiquidMeshSurface(
             // Сброс и повторное назначение гарантирует обновление native SkShader uniform-ов на Android HWUI
             paint.shader = null
             paint.shader = activeShader
-            grainPaint.alpha = if (isDark) 235 else 185
 
             val isFluidStyle = backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 if (nc.isHardwareAccelerated) {
                     if (isFluidStyle) {
-                        val targetBlurScreenDp = 1.5f + (4.0f - 1.5f) * currentLyricsT
+                        val targetBlurScreenDp = 0.34f + 3.66f * currentLyricsT
                         val targetBlurScreenPx = targetBlurScreenDp * density.density
-                        val nodeBlurPx = (targetBlurScreenPx * (targetW.toFloat() / w)).coerceIn(0.8f, 12f)
+                        val nodeBlurPx = (targetBlurScreenPx * (targetW.toFloat() / w)).coerceIn(0.45f, 12f)
                         if (abs(blurState[0] - nodeBlurPx) > 0.06f) {
                             blurState[0] = nodeBlurPx
                             renderNode.setRenderEffect(
@@ -587,16 +495,10 @@ internal actual fun LiquidMeshSurface(
                     nc.scale(w / targetW.toFloat(), h / targetH.toFloat())
                     nc.drawRenderNode(renderNode)
                     nc.restore()
-
-                    if (isFluidStyle) {
-                        nc.drawRect(0f, 0f, w, h, grainPaint)
-                    }
                 } else {
                     nc.drawRect(0f, 0f, w, h, paint)
-                    if (isFluidStyle) {
-                        nc.drawRect(0f, 0f, w, h, grainPaint)
-                    }
                 }
+                fluid?.drawGrains(nc, w, h, trebleProvider(), currentIntensity)
             }
         }
     } else {
@@ -609,12 +511,162 @@ internal actual fun LiquidMeshSurface(
             flowBlendProvider = flowBlendProvider,
             intensityProvider = intensityProvider,
             lyricsProgressProvider = lyricsProgressProvider,
-            seedParams = seedParams,
-            swirlPresenceProvider = swirlPresenceProvider,
+            inkSeed = inkSeed,
+            inkQuality = inkQuality,
+            palette = palette,
+            preview = preview,
             bassProvider = bassProvider,
+            trebleProvider = trebleProvider,
             isDark = isDark,
             backgroundStyle = backgroundStyle,
             modifier = modifier
         )
     }
+}
+
+
+// Three triplets of concentrations per atlas. Only the worker touches the
+// numerical buffers. Two completed states are sampled together by the GPU.
+@androidx.annotation.RequiresApi(33)
+private class PaintTextures(val width: Int, val height: Int, seed: Int) {
+    val fluid = PaintFluid(width, height, seed)
+    private val pixels = IntArray(width * height * 5)
+    private val maps = Array(2) { Bitmap.createBitmap(width, height * 5, Bitmap.Config.ARGB_8888) }
+    private val shaders = maps.map {
+        BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+        }
+    }
+    private var current by mutableIntStateOf(0)
+    private val pearl = FloatArray(2)
+    private val grains = Array(2) { fluid.flecks.copyOf() }
+    private val points = Array(8) { FloatArray(fluid.flecks.size) }
+    private val counts = IntArray(points.size)
+    private val detail = FloatArray(2) { 1f }
+    private val gold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xffffce82.toInt()
+        strokeCap = Paint.Cap.ROUND
+    }
+    var blend by mutableFloatStateOf(1f)
+        private set
+    fun position(fraction: Float) {
+        blend = fraction
+    }
+
+    init {
+        pack()
+        for (map in maps) map.setPixels(pixels, 0, width, 0, 0, width, height * 5)
+    }
+
+    fun pack() {
+        for (k in 0..2) {
+            val r = fluid.pigments[k * 3]
+            val g = fluid.pigments[k * 3 + 1]
+            val b = fluid.pigments[k * 3 + 2]
+            val offset = k * width * height
+            for (i in r.indices) {
+                pixels[offset + i] = (255 shl 24) or ((r[i] * 255f).roundToInt() shl 16) or
+                    ((g[i] * 255f).roundToInt() shl 8) or (b[i] * 255f).roundToInt()
+            }
+        }
+        for (i in fluid.fibers.indices) {
+            pixels[4 * width * height + i] = (255 shl 24) or ((fluid.deep[i] * 255f).roundToInt() shl 16) or
+                ((fluid.surface[i] * 255f).roundToInt() shl 8) or (fluid.folds[i] * 255f).roundToInt()
+            pixels[3 * width * height + i] = (255 shl 24) or ((fluid.fibers[i] * 255f).roundToInt() shl 16) or
+                ((fluid.cells[i] * 255f).roundToInt() shl 8) or (fluid.fresh[i] * 255f).roundToInt()
+        }
+    }
+
+    fun drawGrains(canvas: android.graphics.Canvas, w: Float, h: Float, treble: Float, intensity: Float) {
+        val old = grains[1 - current]
+        val next = grains[current]
+        val t = blend
+        counts.fill(0)
+        for (i in next.indices step 2) {
+            val dx = next[i] - old[i]
+            val dy = next[i + 1] - old[i + 1]
+            val fraction = if (dx * dx + dy * dy > .04f) 1f else t
+            val x = old[i] + dx * fraction
+            val y = old[i + 1] + dy * fraction
+            val opacity = when (i / 2 % 20) {
+                in 0..9 -> .36f
+                in 10..16 -> .65f
+                else -> 1f
+            }
+            val bucket = (opacity * inkFleckFade(x, y) * counts.size).roundToInt() - 1
+            if (bucket < 0) continue
+            val offset = counts[bucket]
+            points[bucket][offset] = x * w
+            points[bucket][offset + 1] = y * h
+            counts[bucket] += 2
+        }
+        val activity = detail[1 - current] + (detail[current] - detail[1 - current]) * t
+        gold.strokeWidth = (w * .0025f).coerceIn(1f, 4f)
+        for (k in counts.indices) {
+            if (counts[k] == 0) continue
+            gold.alpha = ((130f + 36f * treble) * intensity * activity * (k + 1) / counts.size)
+                .toInt().coerceIn(0, 255)
+            canvas.drawPoints(points[k], 0, counts[k], gold)
+        }
+    }
+
+    fun publish() {
+        current = 1 - current
+        maps[current].setPixels(pixels, 0, width, 0, 0, width, height * 5)
+        fluid.flecks.copyInto(grains[current])
+        pearl[current] = fluid.release
+        detail[current] = fluid.current.detail
+    }
+
+    fun bind(shader: RuntimeShader) {
+        shader.setFloatUniform("uGrid", width.toFloat(), height.toFloat())
+        val pulse = pearl[1 - current] + (pearl[current] - pearl[1 - current]) * blend
+        shader.setFloatUniform("uPearl", 4f * pulse * (1f - pulse))
+        shader.setFloatUniform("uBlend", blend)
+        shader.setInputShader("previousInk", shaders[1 - current])
+        shader.setInputShader("currentInk", shaders[current])
+    }
+}
+
+@androidx.annotation.RequiresApi(33)
+@Composable
+private fun rememberPaintTextures(
+    phaseProvider: () -> Float,
+    bassProvider: () -> Float,
+    energyProvider: () -> Float,
+    inkSeed: Int,
+    palette: InkPalette,
+    preview: Boolean
+): PaintTextures {
+    val phase by rememberUpdatedState(phaseProvider)
+    val bass by rememberUpdatedState(bassProvider)
+    val energy by rememberUpdatedState(energyProvider)
+    val textures = remember(preview, inkSeed) {
+        if (preview) PaintTextures(28, 48, inkSeed) else PaintTextures(48, 96, inkSeed)
+    }
+    val history by rememberUpdatedState(palette)
+    LaunchedEffect(textures) {
+        textures.fluid.palette(history.key)
+        var previousPhase = phase()
+        snapshotFlow { phase() }.collect { currentPhase ->
+            val seconds = inkElapsed(currentPhase - previousPhase)
+            previousPhase = currentPhase
+            if (seconds <= 0f) return@collect
+            val impulse = bass()
+            val motion = energy()
+            val track = history.key
+            val advanced = withContext(Dispatchers.Default) {
+                textures.fluid.palette(track)
+                val before = textures.fluid.travel
+                textures.fluid.advance(seconds, impulse, motion)
+                if (textures.fluid.travel == before) return@withContext false
+                textures.pack()
+                true
+            }
+            if (advanced) textures.publish()
+            // Render the residual simulated time, even between very distant steps on pause.
+            textures.position(textures.fluid.fraction)
+        }
+    }
+    return textures
 }

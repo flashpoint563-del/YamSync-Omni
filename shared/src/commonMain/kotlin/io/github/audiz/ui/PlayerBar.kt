@@ -69,6 +69,8 @@ data class PlayerBarState(
     val designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     val lastTrackChange: io.github.audiz.player.TrackChange? = null,
     val playerSnow: Boolean = false,
+    val inkFrameRate: InkFrameRate = InkFrameRate.FPS_60,
+    val inkQuality: InkQuality = InkQuality.HIGH,
     val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
     val isLyricsVisible: Boolean = false,
     val lyrics: TrackLyrics? = null,

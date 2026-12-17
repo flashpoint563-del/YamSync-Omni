@@ -144,6 +144,8 @@ data class SettingsState(
     val appTheme: String = "Dark",
     val appDesignStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     val playerSnow: Boolean = false,
+    val inkFrameRate: InkFrameRate = InkFrameRate.FPS_60,
+    val inkQuality: InkQuality = InkQuality.HIGH,
     val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
     val accentColor: String = "none",
     val musicStoragePath: String = "",
@@ -181,6 +183,8 @@ data class SettingsActions(
     val onSaveTheme: (String) -> Unit = {},
     val onSaveDesignStyle: (AppDesignStyle) -> Unit = {},
     val onSavePlayerSnow: (Boolean) -> Unit = {},
+    val onSaveInkFrameRate: (InkFrameRate) -> Unit = {},
+    val onSaveInkQuality: (InkQuality) -> Unit = {},
     val onSavePlayerBackgroundStyle: (PlayerBackgroundStyle) -> Unit = {},
     val onSaveAccentColor: (String) -> Unit = {},
     val onSaveMusicPath: (String) -> Unit = {},
@@ -569,6 +573,26 @@ private fun SettingsAppearancePage(
                     showSnow = state.playerSnow
                 ) {
                     actions.onSavePlayerBackgroundStyle(style)
+                }
+            }
+        }
+        if (state.playerBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
+            SettingsSection("Частота кадров")
+            SettingsGroup {
+                InkFrameRate.entries.forEachIndexed { index, rate ->
+                    if (index > 0) SettingsDivider()
+                    SettingsChoice("${rate.fps} FPS", state.inkFrameRate == rate) {
+                        actions.onSaveInkFrameRate(rate)
+                    }
+                }
+            }
+            SettingsSection("Качество фона")
+            SettingsGroup {
+                InkQuality.entries.forEachIndexed { index, quality ->
+                    if (index > 0) SettingsDivider()
+                    SettingsChoice(quality.title, state.inkQuality == quality) {
+                        actions.onSaveInkQuality(quality)
+                    }
                 }
             }
         }
