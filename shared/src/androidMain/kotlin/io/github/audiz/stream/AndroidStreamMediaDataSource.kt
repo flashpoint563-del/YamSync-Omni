@@ -153,6 +153,7 @@ class AndroidStreamMediaDataSource(
                     val endByte = minOf(startByte + chunkSize - 1L, m.totalSizeBytes - 1L)
                     val enc = repository.fetchEncryptedRange(m.directUrl, startByte, endByte)
                     val dec = if (m.aesKey.isEmpty()) enc else decryptAesCtrChunk(enc, m.aesKey, startByte)
+                    if (startByte == 0L) reportHeader(trackId, dec, m.totalSizeBytes)
                     chunkCache[chunkIndex] = dec
                     dec
                 }
@@ -174,6 +175,7 @@ class AndroidStreamMediaDataSource(
                 val enc = repository.fetchEncryptedRange(m.directUrl, startByte, endByte)
                 if (isActive && !isClosed.get()) {
                     val dec = if (m.aesKey.isEmpty()) enc else decryptAesCtrChunk(enc, m.aesKey, startByte)
+                    if (startByte == 0L) reportHeader(trackId, dec, m.totalSizeBytes)
                     chunkCache[chunkIndex] = dec
                 }
             } catch (_: Exception) {

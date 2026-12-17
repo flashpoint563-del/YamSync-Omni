@@ -17,6 +17,8 @@ import platform.Foundation.*
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 actual object LocalStreamProxy {
+    @Volatile internal actual var onAudioHeader: ((String, io.github.audiz.player.TrackBitrate) -> Unit)? = null
+
     private val stateLock = NSLock()
     @Volatile private var isStarted: Boolean = false
     @Volatile private var repository: MusicRepository? = null
@@ -198,6 +200,7 @@ actual object LocalStreamProxy {
                     val end = minOf(pos + chunkSize - 1L, totalSize - 1L)
                     val enc = repo.fetchEncryptedRange(meta.directUrl, pos, end)
                     val dec = if (meta.aesKey.isEmpty()) enc else decryptAesCtrChunk(enc, meta.aesKey, pos)
+                    if (pos == 0L) reportHeader(trackId, dec, meta.totalSizeBytes)
 
                     dec.usePinned { pinned ->
                         val chunkData = NSData.create(bytes = pinned.addressOf(0), length = dec.size.toULong())

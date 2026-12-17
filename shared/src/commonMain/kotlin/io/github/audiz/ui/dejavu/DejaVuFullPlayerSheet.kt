@@ -531,7 +531,7 @@ fun DejaVuFullPlayerSheet(
                                     .joinToString(" — ")
                                 val durationText = state.durationMs.takeIf { it > 0L }?.let { formatWinampTime(it) }
                                 val trackLine = if (durationText == null) tickerText else "$tickerText ($durationText)"
-                                val kbps = state.bitrate?.takeIf { it > 0 }?.toString() ?: "---"
+                                val kbps = state.bitrate?.takeIf { it > 0 }?.toString()
                                 val khz = state.sampleRateHz?.takeIf { it > 0 }
                                     ?.let { (it / 1000.0).toString().removeSuffix(".0") } ?: "--"
                                 val formatText = state.audioFormat?.trim()?.uppercase()
@@ -617,7 +617,7 @@ fun DejaVuFullPlayerSheet(
                                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                                     itemVerticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    DejaVuAudioMetadata(kbps, unit = "kbps", minWidth = 22.dp)
+                                                    if (kbps != null) DejaVuAudioMetadata(kbps, unit = "kbps", minWidth = 22.dp)
                                                     DejaVuAudioMetadata(khz, unit = "kHz", minWidth = 24.dp)
                                                     DejaVuAudioMetadata(formatText, minWidth = 26.dp)
                                                 }

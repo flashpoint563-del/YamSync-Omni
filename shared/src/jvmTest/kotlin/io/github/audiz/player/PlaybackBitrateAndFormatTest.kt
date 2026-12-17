@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import java.nio.ByteBuffer
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.io.path.createTempDirectory
@@ -15,6 +16,60 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class PlaybackBitrateAndFormatTest {
+
+    @Test
+    fun priorityAndRounding() {
+        val info = TrackBitrate(319_500, 24_000, 1000.0, 128)
+        assertEquals(320, info.resolve(40_000, 2000))
+        assertEquals(192, info.copy(averageBps = null).resolve(40_000, 2000))
+        assertEquals(128, TrackBitrate(apiKbps = 128).resolve(40_000, 2000))
+        assertEquals(320, TrackBitrate().resolve(39_999, 1000))
+        assertNull(TrackBitrate().resolve(40_000, 0))
+        assertNull(TrackBitrate().resolve(null, 1000))
+    }
+
+    @Test
+    fun flacSkipsArtworkAndUsesSampleCount() {
+        val header = ByteBuffer.allocate(46)
+        header.put("fLaC".toByteArray()).putInt(34)
+        header.position(18)
+        header.putLong((44100L shl 44) or 44100L)
+        header.position(42)
+        header.putInt(0x86010000.toInt())
+        val size = 46L + 65536 + 100000
+        assertEquals(800, parseTrackHeader(header.array(), size)?.resolve(size, 900))
+        assertNull(parseTrackHeader(header.array()))
+        val file = kotlin.io.path.createTempFile(suffix = ".flac").toFile()
+        try {
+            RandomAccessFile(file, "rw").use {
+                it.write(header.array())
+                it.setLength(size)
+            }
+            assertEquals(800, readTrackHeader(file.path)?.resolve(size, 900))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun mp4UsesOnlyAudioPayloadAndRejectsSharedMediaData() {
+        fun box(type: String, data: ByteArray) = ByteBuffer.allocate(8 + data.size)
+            .putInt(8 + data.size).put(type.toByteArray()).put(data).array()
+        val mdhd = box("mdhd", ByteBuffer.allocate(20).put(ByteArray(12)).putInt(48000).putInt(48000).array())
+        val hdlr = box("hdlr", ByteArray(8) + "soun".toByteArray())
+        val track = box("trak", box("mdia", mdhd + hdlr))
+        val data = box("ftyp", ByteArray(8)) + box("mdat", ByteArray(24000))
+        assertEquals(192, parseTrackHeader(data + box("moov", track))?.resolve(null, 0))
+        assertNull(parseTrackHeader(data + box("moov", track + track)))
+    }
+
+    @Test
+    fun mp3UsesXingFrameAndByteCounts() {
+        val header = ByteBuffer.allocate(52).putInt(0xfffb9000.toInt())
+        header.position(36)
+        header.put("Xing".toByteArray()).putInt(3).putInt(100).putInt(64000)
+        assertEquals(196, parseTrackHeader(header.array(), 66000)?.resolve(null, 0))
+    }
 
     @Test
     fun formatHelpersExtractExpectedAudioFormats() {

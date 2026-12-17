@@ -439,7 +439,7 @@ class MediaStreamClient(
             if (contentRange != null && contentRange.contains("/")) {
                 totalSizeBytes = contentRange.substringAfterLast("/").trim().toLongOrNull() ?: 0L
             }
-            if (totalSizeBytes <= 0L) {
+            if (totalSizeBytes <= 0L && headResponse.status.value == 200) {
                 totalSizeBytes = headResponse.headers["Content-Length"]?.toLongOrNull() ?: 0L
             }
         } catch (e: Exception) {
@@ -715,10 +715,7 @@ class MediaStreamClient(
             }
         }
 
-        internal fun estimateBitrateKbps(sizeBytes: Long, durationMs: Long?): Int? {
-            if (sizeBytes <= 0L || durationMs == null || durationMs <= 0L) return null
-            val kbps = ((sizeBytes * 8L) / durationMs).toInt()
-            return if (kbps in 32..5000) kbps else null
-        }
+        internal fun estimateBitrateKbps(sizeBytes: Long, durationMs: Long?): Int? =
+            averageBitrateKbps(sizeBytes, durationMs?.toDouble())
     }
 }

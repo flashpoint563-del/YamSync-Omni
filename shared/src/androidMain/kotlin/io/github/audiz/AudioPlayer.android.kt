@@ -631,6 +631,8 @@ actual class AudioPlayer actual constructor() {
         onNearEndListener = listener
     }
 
+    actual fun averageBitrateBps(): Long? = exoPlayer?.audioFormat?.averageBitrate?.takeIf { it > 0 }?.toLong()
+
     actual fun setOnStreamFormatListener(listener: ((sampleRateHz: Int, channelCount: Int) -> Unit)?) {
         onStreamFormatListener = listener
     }

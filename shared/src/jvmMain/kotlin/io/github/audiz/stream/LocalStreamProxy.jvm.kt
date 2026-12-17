@@ -29,6 +29,8 @@ import java.util.concurrent.Executors
  * 4. Нативное TCP Backpressure: темп отдачи согласуется со скоростью воспроизведения плеера.
  */
 actual object LocalStreamProxy {
+    @Volatile internal actual var onAudioHeader: ((String, io.github.audiz.player.TrackBitrate) -> Unit)? = null
+
     private val stateLock = Any()
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var assignedPort: Int = 0
@@ -106,6 +108,7 @@ actual object LocalStreamProxy {
                     }
                     chunkCache[chunkIndex] = decrypted
                     if (chunkIndex == 0) {
+                        reportHeader(trackId, decrypted, totalSize)
                         val extHint = meta.codec.substringBefore('-')
                         io.github.audiz.util.AudioHeaderParser.extractAudioStreamFormat(decrypted, extHint)?.let { fmt ->
                             onStreamFormatCallback?.invoke(trackId, fmt.sampleRateHz, fmt.channelCount)
@@ -402,6 +405,7 @@ actual object LocalStreamProxy {
                 send500(socket, "Failed to initialize track session")
                 return
             }
+            session.chunkCache[0]?.let { reportHeader(trackId, it, session.meta.totalSizeBytes) }
             onStreamMetaCallback?.invoke(
                 trackId,
                 session.meta.codec,

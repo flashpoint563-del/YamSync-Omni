@@ -14,6 +14,8 @@ import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 actual object LocalStreamProxy {
+    @Volatile internal actual var onAudioHeader: ((String, io.github.audiz.player.TrackBitrate) -> Unit)? = null
+
     @Volatile private var isStarted: Boolean = false
     @Volatile private var repository: MusicRepository? = null
     @Volatile private var getMusicStoragePathFunc: (() -> String)? = null

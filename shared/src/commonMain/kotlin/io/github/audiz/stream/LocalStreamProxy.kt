@@ -15,6 +15,8 @@ class AudioTagMetadata(
  * аудиопоток по кусочкам (HTTP Range Requests).
  */
 expect object LocalStreamProxy {
+    internal var onAudioHeader: ((String, io.github.audiz.player.TrackBitrate) -> Unit)?
+
     fun start(
         repository: MusicRepository,
         getMusicStoragePath: () -> String,
@@ -30,4 +32,10 @@ expect object LocalStreamProxy {
     suspend fun preloadTrack(trackId: String, quality: String): String
     fun onTrackCompleted(trackId: String, quality: String)
     fun invalidateTrackSession(trackId: String)
+}
+
+internal fun reportHeader(trackId: String, bytes: ByteArray, totalSize: Long) {
+    io.github.audiz.player.parseTrackHeader(bytes, totalSize)?.let {
+        LocalStreamProxy.onAudioHeader?.invoke(trackId, it)
+    }
 }

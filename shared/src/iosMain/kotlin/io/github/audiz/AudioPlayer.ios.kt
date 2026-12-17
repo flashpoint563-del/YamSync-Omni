@@ -497,6 +497,8 @@ actual class AudioPlayer actual constructor() {
         onPlaybackStartedListener = listener
     }
 
+    actual fun averageBitrateBps(): Long? = null
+
     actual fun setOnStreamFormatListener(listener: ((sampleRateHz: Int, channelCount: Int) -> Unit)?) {
         onStreamFormatListener = listener
         IosSpectrumFeed.onStreamFormat = listener

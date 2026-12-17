@@ -311,8 +311,7 @@ class PlaybackManager(
         }
 
         internal fun calculateBitrateKbps(sizeBytes: Long?, durationMs: Long): Int? {
-            if (sizeBytes == null || sizeBytes <= 0L || durationMs <= 0L) return null
-            return ((sizeBytes * 8L) / durationMs).toInt().takeIf { it > 0 }
+            return io.github.audiz.api.averageBitrateKbps(sizeBytes, durationMs.toDouble())
         }
     }
 
@@ -336,6 +335,7 @@ class PlaybackManager(
         private set
 
     private fun selectPlaybackTrack(id: String, source: TrackPlaySource) {
+        resetBitrate()
         if (trackId != id) {
             lastTrackChange = TrackChange(id, source)
             trackId = id
@@ -354,6 +354,30 @@ class PlaybackManager(
         private set
     var bitrate by mutableStateOf<Int?>(null)
         private set
+    private var sources = TrackBitrate()
+    private var bitrateSession = 0L
+
+    private fun resetBitrate() {
+        bitrateSession++
+        sources = TrackBitrate()
+        currentPlayingSizeBytes = null
+        bitrate = null
+    }
+
+    private fun refreshBitrate(duration: Long = durationMs) {
+        bitrate = sources.resolve(currentPlayingSizeBytes, duration)
+    }
+
+    private fun inspectFile(path: String) {
+        val session = bitrateSession
+        scope.launch {
+            val header = withContext(DispatcherIO) { readTrackHeader(path) } ?: return@launch
+            if (session == bitrateSession && currentPlayingFilePath == path) {
+                sources = sources.withHeader(header)
+                refreshBitrate()
+            }
+        }
+    }
     var audioFormat by mutableStateOf<String?>(null)
         private set
     var sampleRateHz by mutableStateOf<Int?>(null)
@@ -465,6 +489,10 @@ class PlaybackManager(
 
         audioPlayer.setOnPlaybackStartedListener {
             scope.launch {
+                audioPlayer.averageBitrateBps()?.let {
+                    sources = sources.copy(averageBps = it)
+                    refreshBitrate()
+                }
                 transitionLead.onPlaybackStarted()
                 val pendingSeek = pendingStartPositionMs
                 if (pendingSeek > 0L) {
@@ -524,6 +552,14 @@ class PlaybackManager(
 
         // 🌐 Запуск локального HTTP стриминг-прокси (Zero-Latency Audio Streaming)
         try {
+            LocalStreamProxy.onAudioHeader = { id, header ->
+                scope.launch {
+                    if (trackId?.removePrefix("local:") == id.removePrefix("local:")) {
+                        sources = sources.withHeader(header)
+                        refreshBitrate()
+                    }
+                }
+            }
             LocalStreamProxy.start(
                 repository = repository,
                 getMusicStoragePath = localTrackResolver.getMusicStoragePath,
@@ -535,15 +571,15 @@ class PlaybackManager(
                         if (cleanActiveId != null && cleanActiveId == cleanSavedId) {
                             currentPlayingFilePath = filePath
                             val savedSize = withContext(DispatcherIO) { getFileSize(filePath).takeIf { it > 0 } }
+                            if (currentPlayingFilePath != filePath || trackId?.removePrefix("local:") != cleanSavedId) return@launch
                             if (savedSize != null) {
                                 currentPlayingSizeBytes = savedSize
                             }
                             formatFromFilePath(filePath)?.let { audioFormat = it }
                             val effectiveDuration = durationMs.takeIf { it > 0L }
                                 ?: audioPlayer.getDurationMs().takeIf { it > 0L } ?: 0L
-                            calculateBitrateKbps(savedSize ?: currentPlayingSizeBytes, effectiveDuration)?.let {
-                                bitrate = it
-                            }
+                            refreshBitrate(effectiveDuration)
+                            inspectFile(filePath)
                         }
                         onTrackSavedToDisk?.invoke()
                     }
@@ -559,11 +595,8 @@ class PlaybackManager(
                             }
                             val effectiveDuration = durationMs.takeIf { it > 0L }
                                 ?: audioPlayer.getDurationMs().takeIf { it > 0L } ?: 0L
-                            val resolvedBitrate = metaBitrate?.takeIf { it > 0 }
-                                ?: calculateBitrateKbps(totalSizeBytes.takeIf { it > 0L } ?: currentPlayingSizeBytes, effectiveDuration)
-                            if (resolvedBitrate != null) {
-                                bitrate = resolvedBitrate
-                            }
+                            if (metaBitrate != null && metaBitrate > 0) sources = sources.copy(apiKbps = metaBitrate)
+                            refreshBitrate(effectiveDuration)
                         }
                     }
                 },
@@ -631,7 +664,8 @@ class PlaybackManager(
                     currentPlayingSizeBytes = size
                     val effectiveDuration = durationMs.takeIf { it > 0L }
                         ?: audioPlayer.getDurationMs().takeIf { it > 0L } ?: 0L
-                    calculateBitrateKbps(size, effectiveDuration)?.let { bitrate = it }
+                    refreshBitrate(effectiveDuration)
+                    inspectFile(path)
                 }
             }
         }
@@ -746,7 +780,7 @@ class PlaybackManager(
         durationMs = 0L
         trackTitle = ""
         artistName = ""
-        bitrate = null
+        resetBitrate()
         audioFormat = null
         sampleRateHz = null
         channelCount = null
@@ -849,7 +883,7 @@ class PlaybackManager(
         durationMs = track.durationMs
         positionMs = 0L
         coverUri = track.coverUri
-        bitrate = null
+        resetBitrate()
         audioFormat = formatFromFilePath(track.id)
         sampleRateHz = null
         channelCount = null
@@ -1196,8 +1230,8 @@ class PlaybackManager(
                     pendingStartPositionMs = seekTarget
                     positionMs = seekTarget
                     durationMs = knownDuration
-                    bitrate = calculateBitrateKbps(resolvedSize, knownDuration)
-                        ?: if (knownDuration > 0L) (if (isCurrentTrackHQ) 320 else 192) else null
+                    refreshBitrate()
+                    inspectFile(existingFilePath)
                     sampleRateHz = null
                     channelCount = null
                     audioPlayer.setLeadingSilenceSkipArmed(skipTrackSilence && seekTarget == 0L)
@@ -1249,8 +1283,7 @@ class PlaybackManager(
                                 } catch (_: Exception) {}
                             }
                             if (trackId == targetTrackId && durationMs > 0L) {
-                                bitrate = calculateBitrateKbps(currentPlayingSizeBytes, durationMs)
-                                    ?: if (isCurrentTrackHQ) 320 else 192
+                                refreshBitrate()
                                 systemMediaControls.updateMetadata(
                                     cleanTitle,
                                     cleanArtist,
@@ -1290,8 +1323,7 @@ class PlaybackManager(
                     pendingStartPositionMs = seekTarget
                     positionMs = seekTarget
                     durationMs = knownDuration
-                    val defaultBitrate = if (selectedQuality == "2") 320 else 192
-                    bitrate = defaultBitrate
+
                     audioFormat = if (selectedQuality == "2") "FLAC" else "M4A"
                     isCurrentTrackHQ = (selectedQuality == "2")
                     currentPlayingFilePath = null
@@ -1358,16 +1390,14 @@ class PlaybackManager(
                 albumId = resolvedAlbumId
                 trackTitle = cleanTitle
                 artistName = cleanArtist
-                val bitrateFromType = audioData.type.substringAfter("-").substringBefore("-").toIntOrNull()
-                val parsedBitrate = audioData.bitrate ?: (if (bitrateFromType != null && bitrateFromType in 32..1000) bitrateFromType else null)
+
                 val seekTarget = startPositionMs.coerceAtLeast(0L)
                 pendingStartPositionMs = seekTarget
                 positionMs = seekTarget
                 durationMs = knownDuration
                 currentPlayingSizeBytes = audioData.result.size.toLong()
-                val calculatedBitrate = parsedBitrate ?: calculateBitrateKbps(currentPlayingSizeBytes, durationMs)
-                val defaultBitrate = if (selectedQuality == "2") 320 else 192
-                bitrate = calculatedBitrate ?: if (durationMs > 0L) defaultBitrate else null
+                sources = (parseTrackHeader(audioData.result) ?: TrackBitrate()).copy(apiKbps = audioData.bitrate)
+                refreshBitrate()
                 audioFormat = formatFromCodec(rawExtension) ?: formatFromFilePath("track.$extension")
                 isCurrentTrackHQ = (selectedQuality == "2")
 
@@ -1532,8 +1562,8 @@ class PlaybackManager(
                     isCurrentTrackHQ = false
                     audioFormat = formatFromFilePath(existingFilePath)
                     currentPlayingSizeBytes = withContext(DispatcherIO) { getFileSize(existingFilePath).takeIf { it > 0 } }
-                    val calculatedBitrate = calculateBitrateKbps(currentPlayingSizeBytes, durationMs)
-                    bitrate = calculatedBitrate ?: if (durationMs > 0L) 192 else null
+                    refreshBitrate()
+                    inspectFile(existingFilePath)
                     sampleRateHz = null
                     channelCount = null
                     audioPlayer.setLeadingSilenceSkipArmed(skipTrackSilence)
@@ -1553,7 +1583,7 @@ class PlaybackManager(
                     artistName = cleanArtist
                     positionMs = 0L
                     durationMs = knownDuration
-                    bitrate = 192
+
                     audioFormat = "M4A"
                     sampleRateHz = null
                     channelCount = null
@@ -1613,13 +1643,12 @@ class PlaybackManager(
                 selectPlaybackTrack(targetTrackId, source)
                 trackTitle = cleanTitle
                 artistName = cleanArtist
-                val bitrateFromType = audioData.type.substringAfter("-").substringBefore("-").toIntOrNull()
-                val parsedBitrate = audioData.bitrate ?: (if (bitrateFromType != null && bitrateFromType in 32..1000) bitrateFromType else null)
+
                 positionMs = 0L
                 durationMs = knownDuration
                 currentPlayingSizeBytes = audioData.result.size.toLong()
-                val calculatedBitrate = parsedBitrate ?: calculateBitrateKbps(currentPlayingSizeBytes, durationMs)
-                bitrate = calculatedBitrate ?: if (durationMs > 0L) 192 else null
+                sources = (parseTrackHeader(audioData.result) ?: TrackBitrate()).copy(apiKbps = audioData.bitrate)
+                refreshBitrate()
                 audioFormat = formatFromCodec(rawExtension) ?: formatFromFilePath("track.$extension")
                 isCurrentTrackHQ = false
 
@@ -1736,16 +1765,7 @@ class PlaybackManager(
                         hasTriggeredAutoAdvance = false
                     }
 
-                    val sizeBytes = currentPlayingSizeBytes
-                        ?: currentPlayingFilePath?.let { getFileSize(it) }?.takeIf { it > 0 }
-                    if ((bitrate == null || bitrate == 0 || (durationChanged && sizeBytes != null && sizeBytes > 0)) && durationMs > 0) {
-                        val calculated = calculateBitrateKbps(sizeBytes, durationMs)
-                        if (calculated != null) {
-                            bitrate = calculated
-                        } else if (bitrate == null || bitrate == 0) {
-                            bitrate = if (isCurrentTrackHQ) 320 else 192
-                        }
-                    }
+                    if (durationChanged) refreshBitrate()
 
                     // 📻 Радио-стык / Кроссфейд: автопереход к следующему треку заранее
                     val crossfadeMs = crossfadeSeconds * 1000L
@@ -1865,14 +1885,13 @@ class PlaybackManager(
                 val sanitizedArtist = sanitizeKeepSpaces(cleanArtist.ifBlank { "Unknown Artist" })
 
                 val knownDuration = findTrackInfo(currentId)?.durationMs?.takeIf { it > 0 } ?: 0L
-                val bitrateFromType = audioData.type.substringAfter("-").substringBefore("-").toIntOrNull()
-                val parsedBitrate = audioData.bitrate ?: (if (bitrateFromType != null && bitrateFromType in 32..1000) bitrateFromType else null)
+
                 positionMs = 0L
                 durationMs = knownDuration
+                resetBitrate()
                 currentPlayingSizeBytes = audioData.result.size.toLong()
-                val calculatedBitrate = parsedBitrate ?: calculateBitrateKbps(currentPlayingSizeBytes, durationMs)
-                val defaultBitrate = if (selectedQuality == "2") 320 else 192
-                bitrate = calculatedBitrate ?: if (durationMs > 0L) defaultBitrate else null
+                sources = (parseTrackHeader(audioData.result) ?: TrackBitrate()).copy(apiKbps = audioData.bitrate)
+                refreshBitrate()
                 audioFormat = formatFromCodec(rawExtension) ?: formatFromFilePath("track.$extension")
                 isCurrentTrackHQ = (selectedQuality == "2")
 
