@@ -9,7 +9,8 @@ import io.github.audiz.update.UpdateManager
 internal enum class SettingsPage(val title: String) {
     MAIN("Настройки"),
     APPEARANCE("Внешний вид"),
-    PLAYBACK("Воспроизведение и звук"),
+    PLAYBACK("Воспроизведение"),
+    DSP("Эквалайзер и ViPER DSP"),
     STORAGE("Загрузки и память"),
     ACCOUNT("Аккаунт и Ynison"),
     DEBUG("Отладка и логи"),
@@ -148,7 +149,7 @@ internal val SETTINGS_SEARCH_CATALOG: List<SettingsSearchEntry> = listOf(
         title = "Сохранение лайков",
         subtitle = "Автоматически скачивать треки при добавлении в «Мне нравится»",
         keywords = "лайки автоскачивание мне нравится диск сохранение",
-        page = SettingsPage.PLAYBACK
+        page = SettingsPage.STORAGE
     ),
     SettingsSearchEntry(
         id = "ai_labels",
@@ -211,7 +212,7 @@ internal val SETTINGS_SEARCH_CATALOG: List<SettingsSearchEntry> = listOf(
         title = "Эквалайзер, срезы и ViPER DSP",
         subtitle = "10 полос EQ, фильтры HPF/LPF, ViPER Bass и Limiter",
         keywords = "эквалайзер eq частоты срезы hpf lpf viper dsp бас лимитер звук",
-        page = SettingsPage.PLAYBACK
+        page = SettingsPage.DSP
     ),
     SettingsSearchEntry(
         id = "download_quality",

@@ -15,7 +15,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -24,8 +23,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.paneTitle
 import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.dsp.EqualizerEngine
 import io.github.audiz.ui.dejavu.DejaVuColors
@@ -38,74 +40,54 @@ import kotlin.math.roundToInt
 @Composable
 fun EqualizerDialog(
     initialTab: Int = 0,
+    accent: String = AppAccentColor.MULTICOLOR.key,
     @Suppress("UNUSED_PARAMETER") designStyle: AppDesignStyle = AppDesignStyle.LIQUID_GLASS,
     onDismissRequest: () -> Unit
 ) {
     val eqState by EqualizerEngine.state.collectAsState()
-    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
     var presetsMenuExpanded by remember { mutableStateOf(false) }
     var latencyAuto by remember { mutableStateOf(AudioVisualizer.isLatencyAuto) }
     var latencyMs by remember { mutableStateOf(AudioVisualizer.effectiveLatencyMs.toFloat()) }
 
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        val isDarkTheme = isAppThemeDark()
-        val eqScrollState = rememberScrollState()
-        val containerContent: @Composable () -> Unit = {
-            val headerBackdrop = remember { HeaderBackdropState() }
-            val hpfActive = eqState.hpfHz > 21f
-            val lpfActive = eqState.lpfHz < 19900f
-            CompositionLocalProvider(LocalHeaderBackdrop provides headerBackdrop) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    FloatingBarsLayout(
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                        wrapContentHeight = true,
-                        topBar = {
-                            GlassFloatingDialogHeader(
-                                title = "Эквалайзер",
-                                subtitle = if (eqState.isEnabled) "Включен" else "Выключен (Bypass)",
-                                subtitleColor = if (eqState.isEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.60f),
-                                icon = if (selectedTab == 0) Icons.Default.Tune else if (selectedTab == 1) Icons.Default.GraphicEq else Icons.Default.Waves,
-                                iconTint = if (eqState.isEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.60f),
-                                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
-                                trailingContent = {
-                                    GlassToggle(
-                                        checked = eqState.isEnabled,
-                                        onCheckedChange = { EqualizerEngine.setEnabled(it) }
-                                    )
-                                },
-                                onDismiss = onDismissRequest
-                            ) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                GlassSegmentedControl(
-                                    options = listOf(
-                                        GlassSegmentOption("10 полос", icon = Icons.Default.Tune),
-                                        GlassSegmentOption("Срезы", icon = Icons.Default.GraphicEq, showDot = hpfActive || lpfActive),
-                                        GlassSegmentOption("ViPER DSP", icon = Icons.Default.Waves, showDot = eqState.viperBassEnabled || eqState.dynBassEnabled)
-                                    ),
-                                    selectedIndex = selectedTab,
-                                    onSelect = { selectedTab = it }
-                                )
-                            }
-                        }
-                    ) { topHeight, _ ->
-                        // ==================== 3. СКРОЛЛИРУЕМАЯ ОБЛАСТЬ ====================
-                        TrackHeaderBackdrop(eqScrollState)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(eqScrollState)
-                                .padding(start = 14.dp, end = 14.dp, top = topHeight + 8.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+
+    BackHandler(enabled = !presetsMenuExpanded, onBack = onDismissRequest)
+    val colors = SettingsTokens.colors(isAppThemeDark(), accent)
+    val tabs = listOf("10 полос", "Срезы", "ViPER DSP")
+    val activeFilters = eqState.hpfHz > 21f || eqState.lpfHz < 19900f
+    val activeBass = eqState.viperBassEnabled || eqState.dynBassEnabled
+    val scrolls = List(3) { rememberScrollState() }
+
+    MaterialTheme(colorScheme = colors) {
+        Box(Modifier.fillMaxSize().background(colors.background)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .semantics { paneTitle = "Эквалайзер" }
+            .safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = SettingsTokens.inset)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Эквалайзер", Modifier.weight(1f), fontSize = SettingsTokens.title,
+                        lineHeight = 40.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+                    IconButton(onClick = onDismissRequest,
+                        modifier = Modifier.background(colors.surfaceVariant, CircleShape)) {
+                        Icon(Icons.Default.Close, "Закрыть", tint = colors.onSurface)
+                    }
+                }
+                DspSegments(tabs, selectedTab, { selectedTab = it },
+                    marked = setOfNotNull(if (activeFilters) 1 else null, if (activeBass) 2 else null))
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scrolls[selectedTab])
+                    .padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsToggleCardRow(
+                        title = "Обработка звука",
+                        subtitle = if (eqState.isEnabled) null else "Выключена · Bypass",
+                        checked = eqState.isEnabled,
+                        onCheckedChange = { EqualizerEngine.setEnabled(it) }
+                    )
                     if (selectedTab == 0) {
                         // ===== ВКЛАДКА 0: 10 ПОЛОС ЭКВАЛАЙЗЕРА =====
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .alpha(if (eqState.isEnabled) 1f else 0.42f),
+                                .fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -166,10 +148,9 @@ fun EqualizerDialog(
                         }
 
                         // 10 Полос
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                            modifier = Modifier.alpha(if (eqState.isEnabled) 1f else 0.42f)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
@@ -216,7 +197,7 @@ fun EqualizerDialog(
                         }
 
                         // Быстрая панель перехода к срезам
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                         ) {
@@ -268,12 +249,9 @@ fun EqualizerDialog(
                         }
                     } else if (selectedTab == 1) {
                         // ===== ВКЛАДКА 1: СРЕЗЫ ЧАСТОТ (HPF И LPF) =====
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
-                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier.alpha(if (eqState.isEnabled) 1f else 0.42f)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -286,7 +264,7 @@ fun EqualizerDialog(
                                     Text(
                                         text = "Диапазон частот",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.72f)
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                                     )
                                     Text(
                                         text = "$hpfText  ➔  $lpfText",
@@ -308,10 +286,9 @@ fun EqualizerDialog(
                         }
 
                         // 1. Срез НЧ (Low-Cut / HPF)
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
-                            contentPadding = PaddingValues(12.dp),
-                            modifier = Modifier.alpha(if (eqState.isEnabled) 1f else 0.42f)
+                            contentPadding = PaddingValues(12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
@@ -338,7 +315,7 @@ fun EqualizerDialog(
                                     )
                                 }
 
-                                GlassSlider(
+                                Slider(
                                     value = eqState.hpfHz,
                                     onValueChange = { EqualizerEngine.setHpfCutoff(it) },
                                     valueRange = 20f..250f,
@@ -370,10 +347,9 @@ fun EqualizerDialog(
                         }
 
                         // 2. Срез ВЧ (High-Cut / LPF)
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
-                            contentPadding = PaddingValues(12.dp),
-                            modifier = Modifier.alpha(if (eqState.isEnabled) 1f else 0.42f)
+                            contentPadding = PaddingValues(12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
@@ -400,7 +376,7 @@ fun EqualizerDialog(
                                     )
                                 }
 
-                                GlassSlider(
+                                Slider(
                                     value = eqState.lpfHz,
                                     onValueChange = { EqualizerEngine.setLpfCutoff(it) },
                                     valueRange = 4000f..20000f,
@@ -432,7 +408,7 @@ fun EqualizerDialog(
                         }
 
                         // 3. Синхронизация спектра (Audio-Visual Sync)
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
                             contentPadding = PaddingValues(12.dp)
                         ) {
@@ -465,7 +441,7 @@ fun EqualizerDialog(
                                     )
                                 }
 
-                                GlassSlider(
+                                Slider(
                                     value = latencyMs.coerceIn(0f, 600f),
                                     onValueChange = {
                                         val snapped = (it / 10f).roundToInt() * 10f
@@ -529,12 +505,12 @@ fun EqualizerDialog(
                     } else if (selectedTab == 2) {
                         // ===== ВКЛАДКА 2: ViPER DSP =====
                         // 1. ViPER Bass
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
                             contentPadding = PaddingValues(12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GlassToggleRow(
+                                SettingsToggleCardRow(
                                     title = "ViPER Bass",
                                     subtitle = "Bass Exciter (психоакустическая обработка)",
                                     checked = eqState.viperBassEnabled,
@@ -543,11 +519,10 @@ fun EqualizerDialog(
 
                                 ListRowFold(visible = eqState.viperBassEnabled) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        GlassSegmentedControl(
+                                        DspSegments(
                                             labels = listOf("Natural", "Pure", "Subwoofer"),
                                             selectedIndex = eqState.viperBassMode.coerceIn(0, 2),
                                             onSelect = { EqualizerEngine.setViperBassMode(it) },
-                                            height = 36.dp
                                         )
 
                                         Row(
@@ -567,7 +542,7 @@ fun EqualizerDialog(
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
-                                        GlassSlider(
+                                        Slider(
                                             value = eqState.viperBassCutoffHz,
                                             onValueChange = { EqualizerEngine.setViperBassCutoff(it) },
                                             valueRange = 30f..120f
@@ -590,7 +565,7 @@ fun EqualizerDialog(
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
-                                        GlassSlider(
+                                        Slider(
                                             value = eqState.viperBassGainDb,
                                             onValueChange = { EqualizerEngine.setViperBassGain(it) },
                                             valueRange = 0f..15f
@@ -601,12 +576,12 @@ fun EqualizerDialog(
                         }
 
                         // 2. Dynamic Bass
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
                             contentPadding = PaddingValues(12.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GlassToggleRow(
+                                SettingsToggleCardRow(
                                     title = "Dynamic Bass",
                                     subtitle = "Динамическое усиление низких частот",
                                     checked = eqState.dynBassEnabled,
@@ -615,11 +590,10 @@ fun EqualizerDialog(
 
                                 ListRowFold(visible = eqState.dynBassEnabled) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        GlassSegmentedControl(
+                                        DspSegments(
                                             labels = listOf("1", "2", "3", "4", "5"),
                                             selectedIndex = eqState.dynBassPreset.coerceIn(0, 4),
                                             onSelect = { EqualizerEngine.setDynBassPreset(it) },
-                                            height = 36.dp
                                         )
 
                                         Row(
@@ -639,7 +613,7 @@ fun EqualizerDialog(
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
-                                        GlassSlider(
+                                        Slider(
                                             value = eqState.dynBassGainPct,
                                             onValueChange = { EqualizerEngine.setDynBassGain(it) },
                                             valueRange = 0f..100f
@@ -650,11 +624,11 @@ fun EqualizerDialog(
                         }
 
                         // 3. Защита от перегруза (Peak Limiter)
-                        GlassSectionCard(
+                        SettingsMatteCard(
                             cornerRadius = 16.dp,
                             contentPadding = PaddingValues(12.dp)
                         ) {
-                            GlassToggleRow(
+                            SettingsToggleCardRow(
                                 title = "Защита от перегруза (Limiter)",
                                 subtitle = "Предотвращает клипинг и искажения динамиков",
                                 checked = eqState.limiterEnabled,
@@ -662,32 +636,33 @@ fun EqualizerDialog(
                             )
                         }
                     }
-                }
-                }
 
-                // ==================== 4. КНОПКА ЗАКРЫТИЯ (STICKY FOOTER) ====================
-                GlassDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    GlassPrimaryButton(
-                        onClick = onDismissRequest,
-                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 9.dp)
-                    ) {
-                        Text("Готово")
-                    }
-                }
                 }
             }
         }
-        AppDialogSurface(
-            modifier = Modifier
-                .contentColumn(LiquidGlassTokens.DialogMaxWidth)
-                .padding(horizontal = 10.dp, vertical = 12.dp),
-            isDarkTheme = isDarkTheme
-        ) {
-            containerContent()
+    }
+}
+
+@Composable
+private fun DspSegments(
+    labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit,
+    marked: Set<Int> = emptySet()
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+        .background(colors.surfaceVariant).padding(3.dp)) {
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                .background(if (selected) colors.surface else Color.Transparent)
+                .selectable(selected, role = Role.Tab) { onSelect(index) }
+                .heightIn(min = 46.dp).padding(4.dp), contentAlignment = Alignment.Center) {
+                Text(label, fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center,
+                    color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+                if (index in marked) Box(Modifier.align(Alignment.TopEnd).size(5.dp)
+                    .background(colors.primary, CircleShape))
+            }
         }
     }
 }
@@ -712,7 +687,7 @@ private fun ValueBadgePill(
     }
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f)
+        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     ) {
         Text(
             text = text,
@@ -720,7 +695,7 @@ private fun ValueBadgePill(
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
-            color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
@@ -766,7 +741,7 @@ private fun VerticalBandSlider(
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
             fontWeight = if (kotlin.math.abs(gainDb) > 0.5f) FontWeight.Bold else FontWeight.Normal,
-            color = if (kotlin.math.abs(gainDb) > 0.5f) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.65f),
+            color = if (kotlin.math.abs(gainDb) > 0.5f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
             textAlign = TextAlign.Center,
             maxLines = 1
         )
@@ -799,14 +774,14 @@ private fun VerticalBandSlider(
                     .fillMaxHeight()
                     .width(trackWidth)
                     .clip(RoundedCornerShape(trackWidth / 2))
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f))
             )
 
             Box(
                 modifier = Modifier
                     .width(14.dp)
                     .height(2.dp)
-                    .background(Color.White.copy(alpha = 0.28f))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f))
             )
 
             val normalizedGain = ((gainDb + 12f) / 24f).coerceIn(0f, 1f)
@@ -837,7 +812,7 @@ private fun VerticalBandSlider(
                     .offset(y = thumbOffsetY)
                     .size(thumbSize)
                     .clip(CircleShape)
-                    .background(if (kotlin.math.abs(gainDb) > 0.5f) MaterialTheme.colorScheme.primary else Color.White)
+                    .background(if (kotlin.math.abs(gainDb) > 0.5f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             )
         }
 
@@ -845,7 +820,7 @@ private fun VerticalBandSlider(
             text = freqLabel,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.sp,
-            color = Color.White.copy(alpha = 0.72f),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
             textAlign = TextAlign.Center,
             maxLines = 1
         )

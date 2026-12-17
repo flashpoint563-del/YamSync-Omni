@@ -253,7 +253,7 @@ fun App() {
                 isAlbumScreen = searchViewModel.trackListCoordinator.currentAlbumDetails != null,
                 hasArtistProfileError = searchViewModel.trackListCoordinator.artistProfileError != null
             )
-            var settingsExpanded by remember { mutableStateOf(false) }
+            var settingsExpanded by rememberSaveable { mutableStateOf(false) }
             var isMobilePlayerExpanded by remember {
                 mutableStateOf(loadAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED) == "true")
             }
@@ -293,8 +293,8 @@ fun App() {
                 }
             }
 
-            var showEqualizerDialog by remember { mutableStateOf(false) }
-            var equalizerInitialTab by remember { mutableStateOf(0) }
+            var showEqualizerDialog by rememberSaveable { mutableStateOf(false) }
+            var equalizerInitialTab by rememberSaveable { mutableStateOf(0) }
             var showPlaylistsDialog by remember { mutableStateOf(false) }
             fun updateShowPlaylistsDialog(show: Boolean) {
                 showPlaylistsDialog = show
@@ -1668,7 +1668,6 @@ fun App() {
                     onClearPlaylistsCache = { searchViewModel.clearPlaylistsCache() },
                     onClearAllDownloadedMusic = { searchViewModel.clearAllDownloadedMusic() },
                     onOpenEqualizer = { tab ->
-                        settingsExpanded = false
                         equalizerInitialTab = tab
                         showEqualizerDialog = true
                     },
@@ -1694,6 +1693,7 @@ fun App() {
             if (showEqualizerDialog) {
                 EqualizerDialog(
                     initialTab = equalizerInitialTab,
+                    accent = searchViewModel.accentColor,
                     designStyle = searchViewModel.appDesignStyle,
                     onDismissRequest = { showEqualizerDialog = false }
                 )

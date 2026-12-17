@@ -1,22 +1,38 @@
 package io.github.audiz.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,24 +48,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -84,15 +92,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,10 +105,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -115,14 +117,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.audiz.YandexCookieService
@@ -130,11 +130,7 @@ import io.github.audiz.core.BuildInfo
 import io.github.audiz.isPlatformPickerSupported
 import io.github.audiz.launchDirectoryPicker
 import io.github.audiz.ui.dejavu.DejaVuColors
-import io.github.audiz.ui.dejavu.DejaVuShapes
-import io.github.audiz.ui.dejavu.DejaVuTypography
 import io.github.audiz.ui.dejavu.WinampLcdBox
-import io.github.audiz.ui.dejavu.WinampLedDot
-import io.github.audiz.ui.dejavu.winampOutsetBevel
 import io.github.audiz.update.UpdateInfo
 import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
@@ -210,15 +206,10 @@ data class SettingsActions(
     val onProjectOpened: () -> Unit = {},
 )
 
-private val SettingsMatteCardBg = Color.White.copy(alpha = 0.085f)
-private val SettingsMatteCardPressedBg = Color.White.copy(alpha = 0.145f)
-private val SettingsMatteButtonBg = Color.White.copy(alpha = 0.11f)
-private val SettingsMatteBorder = Color.White.copy(alpha = 0.16f)
-private val SettingsMatteSubtitleColor = Color.White.copy(alpha = 0.76f)
-private val SettingsMatteIconMutedColor = Color.White.copy(alpha = 0.76f)
-
-private fun settingsMatteSelectedBg(accent: Color): Color =
-    accent.copy(alpha = 0.24f)
+private val SettingsMatteCardBg @Composable get() = MaterialTheme.colorScheme.surface
+private val SettingsMatteButtonBg @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+private val SettingsMatteBorder get() = Color.Transparent
+private val SettingsMatteSubtitleColor @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
 /**
  * ⚙️ Модальная панель настроек приложения со структурированным хабом разделов и подразделов
@@ -230,13 +221,23 @@ fun SettingsDialog(
     actions: SettingsActions,
     modifier: Modifier = Modifier,
 ) {
+    AnimatedVisibility(visible, modifier = modifier.fillMaxSize(),
+        enter = EnterTransition.None, exit = ExitTransition.None) {
+        SettingsContent(visible, state, actions)
+    }
+}
+
+@Composable
+private fun AnimatedVisibilityScope.SettingsContent(
+    visible: Boolean, state: SettingsState, actions: SettingsActions
+) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val uriHandler = LocalUriHandler.current
 
-    var currentPage by remember { mutableStateOf(SettingsPage.MAIN) }
-    var isSearchActive by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var currentPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    var isSearchActive by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
     fun dismissAll() {
         focusManager.clearFocus()
@@ -250,10 +251,6 @@ fun SettingsDialog(
         skipPageTransition = false
         focusManager.clearFocus()
         keyboardController?.hide()
-        if (page != SettingsPage.MAIN) {
-            isSearchActive = false
-            searchQuery = ""
-        }
         currentPage = page
     }
 
@@ -279,7 +276,6 @@ fun SettingsDialog(
     var settling by remember { mutableStateOf<Job?>(null) }
     var gestureStarted by remember(visible) { mutableStateOf(false) }
     var committing by remember { mutableStateOf(false) }
-    val rootPage = currentPage == SettingsPage.MAIN && !isSearchActive
 
     PredictiveBackHandler(
         enabled = visible,
@@ -289,7 +285,8 @@ fun SettingsDialog(
                 gestureStarted = true
                 edgeSign = if (event.isFromLeftEdge) 1f else -1f
                 progress = event.progress / 3f
-            } else if (!committing && event.progress == 0f && progress > 0f) {
+            } else if (!committing && event.progress == 0f && gestureStarted) {
+                gestureStarted = false
                 settling?.cancel()
                 settling = backScope.launch {
                     animate(progress, 0f, animationSpec = spring(dampingRatio = 1f)) { value, _ ->
@@ -307,7 +304,7 @@ fun SettingsDialog(
                     gestureStarted = false
                     committing = true
                     settling = backScope.launch {
-                        animate(progress, 1f, animationSpec = tween(180)) { value, _ ->
+                        animate(progress, 1f, animationSpec = tween(260)) { value, _ ->
                             progress = value
                         }
                         val wasSection = currentPage != SettingsPage.MAIN
@@ -327,509 +324,151 @@ fun SettingsDialog(
         onDispose { settling?.cancel() }
     }
 
-    val mainScrollState = rememberScrollState()
-    val mainListState = rememberLazyListState()
-
-    androidx.compose.animation.AnimatedVisibility(
-        visible = visible,
-        enter = FluidMotion.fadeIn,
-        exit = FluidMotion.fadeOut,
-        modifier = modifier.fillMaxSize()
-    ) {
-        var dragOffsetY by remember { mutableStateOf(0f) }
-        val animatedOffsetY by animateFloatAsState(targetValue = dragOffsetY)
-
-        LaunchedEffect(visible) {
-            if (visible) {
-                progress = 0f
-                committing = false
-            } else {
-                dragOffsetY = 0f
-                currentPage = SettingsPage.MAIN
-                isSearchActive = false
-                searchQuery = ""
-            }
-        }
-
-        val isDarkTheme = isAppThemeDark()
-        val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f * (if (rootPage) 1f - progress else 1f)))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { dismissAll() },
-            contentAlignment = Alignment.Center
-        ) {
-            val isCompact = maxWidth < 450.dp
-            val horizontalCardPadding = if (isCompact) 8.dp else 16.dp
-            val horizontalContentPadding = if (isCompact) 12.dp else 16.dp
-            val endContentPadding = if (isCompact) 10.dp else 14.dp
-            val cardModifier = Modifier
-                .contentColumn(LiquidGlassTokens.DialogMaxWidth)
-                .fillMaxHeight()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = horizontalCardPadding)
-                .padding(top = 8.dp, bottom = 8.dp)
-                .offset { IntOffset(0, animatedOffsetY.toInt()) }
-                .graphicsLayer {
-                    if (rootPage) {
-                        translationX = size.width * edgeSign * progress
-                        scaleX = 1f - 0.02f * progress
-                        scaleY = scaleX
+    val scheme = SettingsTokens.colors(isAppThemeDark(), state.accentColor)
+    val mainScroll = rememberScrollState()
+    val resultScroll = rememberScrollState()
+    val sections = rememberSaveableStateHolder()
+    val searching = searchQuery.isNotBlank()
+    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography.copy(
+        bodyMedium = TextStyle(fontSize = 17.sp, lineHeight = 22.sp),
+        bodySmall = TextStyle(fontSize = 14.sp, lineHeight = 18.sp)
+    )) {
+        Box(Modifier.fillMaxSize().background(scheme.background)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .semantics { paneTitle = "Настройки"; isTraversalGroup = true }
+            .windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
+            contentAlignment = Alignment.TopCenter) {
+            AnimatedContent(
+                targetState = currentPage,
+                transitionSpec = {
+                    val sign = if (targetState == SettingsPage.MAIN) -1 else 1
+                    if (skipPageTransition) EnterTransition.None togetherWith ExitTransition.None
+                    else (slideInHorizontally(tween(300)) { sign * it / 3 } + fadeIn(tween(280))) togetherWith
+                        (slideOutHorizontally(tween(300)) { -sign * it / 3 } + fadeOut(tween(250)))
+                },
+                modifier = Modifier.widthIn(max = 680.dp).fillMaxSize()
+                    .animateEnterExit(
+                        enter = fadeIn(tween(280)) + slideInVertically(tween(300)) { it / 12 },
+                        exit = fadeOut(tween(250)) + slideOutVertically(tween(270)) { it / 12 }
+                    ).graphicsLayer {
+                    translationX = size.width * edgeSign * progress
+                },
+                label = "settingsPages"
+            ) { page ->
+                sections.SaveableStateProvider(page.name) {
+                    val home = page == SettingsPage.MAIN
+                    val scroll = if (!home) rememberScrollState() else if (searching) resultScroll else mainScroll
+                    val threshold = with(LocalDensity.current) { 44.sp.toPx() }
+                    val collapse by remember(scroll, threshold) {
+                        derivedStateOf { (scroll.value / threshold).coerceIn(0f, 1f) }
                     }
-                }
-                .animateEnterExit(
-                    enter = FluidMotion.dialogEnter,
-                    exit = FluidMotion.dialogExit
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { /* Предотвращаем закрытие при клике по самой карточке */ }
-
-            val settingsBody: @Composable () -> Unit = {
-                val headerBackdrop = remember { HeaderBackdropState() }
-                CompositionLocalProvider(LocalHeaderBackdrop provides headerBackdrop) {
-                    val headerDragModifier = Modifier.pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onVerticalDrag = { change, dragAmount ->
-                                if (dragAmount > 0 || dragOffsetY > 0) {
-                                    dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                                    change.consume()
-                                }
-                            },
-                            onDragEnd = {
-                                if (dragOffsetY > 100f) {
-                                    dismissAll()
-                                }
-                                dragOffsetY = 0f
-                            },
-                            onDragCancel = {
-                                dragOffsetY = 0f
+                    Column(Modifier.fillMaxSize().background(scheme.background)) {
+                        Box(Modifier.fillMaxWidth().background(scheme.surface.copy(alpha = 0.84f * collapse))
+                            .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(page.title, Modifier.padding(horizontal = 50.dp).graphicsLayer { alpha = collapse }
+                                .clearAndSetSemantics {}, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(
+                                onClick = { if (!handleBack()) dismissAll() },
+                                modifier = Modifier.align(if (home) Alignment.CenterEnd else Alignment.CenterStart)
+                                    .padding(vertical = 2.dp).background(scheme.surfaceVariant.copy(alpha = .8f), CircleShape)
+                            ) {
+                                Icon(if (home) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                                    if (!home) "Назад" else if (isSearchActive) "Закрыть поиск" else "Закрыть настройки",
+                                    tint = scheme.onSurface)
                             }
-                        )
-                    }
-                    FloatingBarsLayout(
-                        modifier = Modifier.fillMaxSize(),
-                        topBar = {
-                            GlassFloatingDialogHeader(
-                                title = currentPage.title,
-                                icon = if (currentPage == SettingsPage.MAIN) Icons.Filled.Settings else null,
-                                showDragHandle = true,
-                                contentPadding = if (isDejaVu) {
-                                    PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
-                                } else {
-                                    PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp)
-                                },
-                                modifier = headerDragModifier,
-                                leadingContent = if (currentPage != SettingsPage.MAIN) {
-                                    {
-                                        GlassIconAction(
-                                            icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "Назад в настройки",
-                                            size = 34.dp,
-                                            containerColor = SettingsMatteButtonBg,
-                                            borderColor = SettingsMatteBorder,
-                                            onClick = { navigateTo(SettingsPage.MAIN) }
-                                        )
-                                    }
-                                } else null,
-                                trailingContent = {
-                                    if (currentPage == SettingsPage.MAIN) {
-                                        GlassIconAction(
-                                            icon = if (isSearchActive) Icons.Filled.Close else Icons.Filled.Search,
-                                            contentDescription = if (isSearchActive) "Закрыть поиск" else "Поиск по настройкам",
-                                            size = 32.dp,
-                                            tint = if (isSearchActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.92f),
-                                            containerColor = if (isSearchActive) {
-                                                settingsMatteSelectedBg(MaterialTheme.colorScheme.primary)
-                                            } else {
-                                                SettingsMatteButtonBg
-                                            },
-                                            borderColor = if (isSearchActive) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                            } else {
-                                                SettingsMatteBorder
-                                            },
-                                            onClick = {
-                                                if (isSearchActive) {
-                                                    isSearchActive = false
-                                                    searchQuery = ""
-                                                    focusManager.clearFocus()
-                                                    keyboardController?.hide()
-                                                } else {
-                                                    isSearchActive = true
+                        }
+                        Box(Modifier.weight(1f)) {
+                            Column(Modifier.fillMaxSize().verticalScroll(scroll)
+                                .padding(horizontal = SettingsTokens.inset).padding(bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(page.title, Modifier.semantics { heading() }.graphicsLayer {
+                                    alpha = 1f - collapse
+                                    scaleX = 1f - .15f * collapse
+                                    scaleY = scaleX
+                                }, fontSize = SettingsTokens.title, lineHeight = 40.sp,
+                                    fontWeight = FontWeight.Bold, color = scheme.onSurface)
+                                when (page) {
+                                    SettingsPage.MAIN -> {
+                                        BasicTextField(
+                                            value = searchQuery,
+                                            onValueChange = { searchQuery = it; isSearchActive = true },
+                                            singleLine = true,
+                                            textStyle = TextStyle(color = scheme.onSurface, fontSize = 17.sp),
+                                            cursorBrush = SolidColor(scheme.primary),
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                                .background(scheme.surfaceVariant.copy(alpha = .85f))
+                                                .onFocusChanged { if (it.isFocused) isSearchActive = true }
+                                                .semantics { contentDescription = "Поиск по настройкам" }
+                                        ) { input ->
+                                            Row(Modifier.heightIn(min = 48.dp).padding(start = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Filled.Search, null, tint = scheme.onSurfaceVariant)
+                                                Box(Modifier.weight(1f).padding(8.dp)) {
+                                                    if (searchQuery.isEmpty()) Text("Поиск", color = scheme.onSurfaceVariant, fontSize = 17.sp)
+                                                    input()
+                                                }
+                                                if (searchQuery.isNotEmpty()) IconButton(onClick = { searchQuery = "" }) {
+                                                    Icon(Icons.Filled.Close, "Очистить", tint = scheme.onSurfaceVariant)
                                                 }
                                             }
-                                        )
-                                    }
-                                },
-                                onDismiss = { dismissAll() },
-                                extraContent = {
-                                    ListRowFold(visible = isSearchActive && currentPage == SettingsPage.MAIN) {
-                                        Column(Modifier.graphicsLayer { alpha = 1f - progress }) {
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            GlassTextField(
-                                                value = searchQuery,
-                                                onValueChange = { searchQuery = it },
-                                                placeholder = "Поиск: кроссфейд, тема, папка, версия...",
-                                                singleLine = true,
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Search,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                },
-                                                trailingIcon = if (searchQuery.isNotEmpty()) {
-                                                    {
-                                                        GlassIconAction(
-                                                            icon = Icons.Filled.Close,
-                                                            contentDescription = "Очистить запрос",
-                                                            size = 26.dp,
-                                                            containerColor = SettingsMatteButtonBg,
-                                                            borderColor = SettingsMatteBorder,
-                                                            onClick = { searchQuery = "" }
-                                                        )
-                                                    }
-                                                } else null
-                                            )
                                         }
+                                        if (searching) SettingsSearchResults(searchQuery, ::navigateTo)
+                                        else SettingsMainHub(state, ::navigateTo)
                                     }
+                                    SettingsPage.APPEARANCE -> SettingsAppearancePage(state, actions)
+                                    SettingsPage.PLAYBACK -> SettingsPlaybackPage(state, actions)
+                                    SettingsPage.DSP -> SettingsDspPage(actions)
+                                    SettingsPage.STORAGE -> SettingsStoragePage(state, actions)
+                                    SettingsPage.ACCOUNT -> SettingsAccountPage(state, actions, uriHandler)
+                                    SettingsPage.DEBUG -> SettingsDebugPage(state, actions)
+                                    SettingsPage.ABOUT -> SettingsAboutPage(state, actions, ::dismissAll)
                                 }
-                            )
-                        }
-                    ) { topHeight, _ ->
-                        val movingPage = currentPage != SettingsPage.MAIN || (isSearchActive && searchQuery.isNotBlank())
-                        if (movingPage && progress > 0f) {
-                            LazyColumn(
-                                state = mainListState,
-                                modifier = Modifier.fillMaxSize().drawWithContent {
-                                    val exposed = size.width * progress
-                                    val left = if (edgeSign > 0f) 0f else size.width - exposed
-                                    clipRect(left = left, right = left + exposed) { this@drawWithContent.drawContent() }
-                                },
-                                userScrollEnabled = false,
-                                contentPadding = PaddingValues(
-                                    start = horizontalContentPadding, end = endContentPadding,
-                                    top = topHeight + 8.dp, bottom = 20.dp
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                settingsMainHub(state, actions, isDejaVu) {}
                             }
-                        }
-                        AnimatedContent(
-                            targetState = currentPage,
-                            transitionSpec = {
-                                if (isDejaVu || skipPageTransition) {
-                                    EnterTransition.None togetherWith ExitTransition.None
-                                } else {
-                                    val forward = targetState != SettingsPage.MAIN
-                                    sharedAxisZEnter(forward = forward) togetherWith sharedAxisZExit(forward = forward)
-                                }
-                            },
-                            label = "settingsPageTransition",
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                if (movingPage) translationX = size.width * edgeSign * progress
-                            }
-                        ) { page ->
-                            if (page == SettingsPage.MAIN && (!isSearchActive || searchQuery.isBlank())) {
-                                val isDejaVuStyle = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
-                                    LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    if (page == currentPage) TrackHeaderBackdrop(mainListState)
-                                    LazyColumn(
-                                        state = mainListState,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(
-                                            start = horizontalContentPadding,
-                                            end = endContentPadding,
-                                            top = topHeight + 8.dp,
-                                            bottom = 20.dp
-                                        ),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        settingsMainHub(state, actions, isDejaVuStyle) { navigateTo(it) }
-                                    }
-                                    PlatformScrollbar(
-                                        state = mainListState,
-                                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                                            .padding(top = topHeight + 4.dp, bottom = 4.dp)
-                                    )
-                                }
-                                return@AnimatedContent
-                            }
-
-                            val pageScrollState = if (page == SettingsPage.MAIN) {
-                                mainScrollState
-                            } else {
-                                rememberScrollState()
-                            }
-
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                if (page == currentPage) {
-                                    TrackHeaderBackdrop(pageScrollState)
-                                }
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(pageScrollState)
-                                        .padding(
-                                            start = horizontalContentPadding,
-                                            end = endContentPadding,
-                                            top = topHeight + 8.dp,
-                                            bottom = 20.dp
-                                        ),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    when (page) {
-                                        SettingsPage.MAIN -> SettingsSearchResults(
-                                            query = searchQuery,
-                                            onNavigate = { targetPage -> navigateTo(targetPage) }
-                                        )
-                                        SettingsPage.APPEARANCE -> SettingsAppearancePage(
-                                            state = state,
-                                            actions = actions
-                                        )
-                                        SettingsPage.PLAYBACK -> SettingsPlaybackPage(
-                                            state = state,
-                                            actions = actions
-                                        )
-                                        SettingsPage.STORAGE -> SettingsStoragePage(
-                                            state = state,
-                                            actions = actions
-                                        )
-                                        SettingsPage.ACCOUNT -> SettingsAccountPage(
-                                            state = state,
-                                            actions = actions,
-                                            uriHandler = uriHandler
-                                        )
-                                        SettingsPage.DEBUG -> SettingsDebugPage(
-                                            state = state,
-                                            actions = actions
-                                        )
-                                        SettingsPage.ABOUT -> SettingsAboutPage(
-                                            state = state,
-                                            actions = actions,
-                                            onDismiss = { dismissAll() }
-                                        )
-                                    }
-                                }
-
-                                PlatformScrollbar(
-                                    state = pageScrollState,
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .fillMaxHeight()
-                                        .padding(top = topHeight + 4.dp, bottom = 4.dp)
-                                )
-                            }
+                            PlatformScrollbar(state = scroll, modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                         }
                     }
                 }
-            }
-
-            AppDialogSurface(
-                modifier = cardModifier,
-                isDarkTheme = isDarkTheme,
-                animateEntrance = false
-            ) {
-                settingsBody()
             }
         }
     }
 }
 
-// ============================================================================
-// ГЛАВНЫЙ ХАБ НАСТРОЕК (В СТИЛЕ MORPHE)
-// ============================================================================
+@Composable
+private fun SettingsMainHub(state: SettingsState, onNavigate: (SettingsPage) -> Unit) {
+    @Composable
+    fun link(page: SettingsPage, detail: String? = null) {
+        SettingsNavRow(page.title, detail, iconForSettingsPage(page)) { onNavigate(page) }
+    }
+    SettingsSection("Персонализация")
+    SettingsGroup { link(SettingsPage.APPEARANCE) }
+    SettingsSection("Музыка")
+    SettingsGroup {
+        link(SettingsPage.PLAYBACK)
+        SettingsDivider()
+        link(SettingsPage.DSP)
+        SettingsDivider()
+        link(SettingsPage.STORAGE)
+    }
+    SettingsSection("Подключение")
+    SettingsGroup { link(SettingsPage.ACCOUNT) }
+    SettingsSection("Приложение")
+    SettingsGroup {
+        link(SettingsPage.DEBUG, if (state.isUiWatchdogActive) "Watchdog включён" else null)
+        SettingsDivider()
+        link(SettingsPage.ABOUT, state.availableUpdate?.let { "Доступна версия ${it.version}" } ?: state.appVersion)
+    }
+}
 
-private fun LazyListScope.settingsMainHub(
-    state: SettingsState,
-    actions: SettingsActions,
-    isDejaVuStyle: Boolean,
-    onNavigate: (SettingsPage) -> Unit
-) {
-    val selectedAccent = AppAccentColor.fromKey(state.accentColor)
-    val themeSummary = if (isDejaVuStyle) {
-        "Ретро Winamp 2.x"
-    } else {
-        val themeText = if (state.appTheme == "Light") "Светлая" else "Тёмная"
-        "$themeText • ${selectedAccent.title}"
-    }
-    val crossfadeSummary = if (state.crossfadeSeconds == 0) {
-        "Стык (0 сек)"
-    } else {
-        "Кроссфейд ${state.crossfadeSeconds} сек"
-    }
-    val playbackSummary = buildString {
-        append(crossfadeSummary)
-        if (state.skipTrackSilence) append(" • Пропуск тишины")
-        append(" • 10 полос EQ и срезы")
-    }
-    val qualitySummary = when (state.selectedQuality) {
-        "2" -> "High (FLAC / HQ)"
-        "3" -> "Сбалансированное"
-        else -> "Low"
-    }
-    val pathSummary = state.musicStoragePath.ifBlank { "Папка по умолчанию" }
-    val accountSummary = when {
-        state.currentAccessToken.isBlank() -> "Токен не задан • Гостевой режим"
-        state.hasPlusSubscription == true -> "Яндекс Плюс активен • Ynison"
-        state.hasPlusSubscription == false -> "Базовый аккаунт • Ynison"
-        else -> "Авторизован • Проверка Плюс..."
-    }
-
-    // 1. Общие / Внешний вид
-    item(key = "settings-header-0") {
-        GlassSectionHeader(
-            title = "Общие",
-            icon = Icons.Filled.Palette
-        )
-    }
-    item(key = "settings-section-0") {
-        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-            SettingsNavRow(
-                title = "Внешний вид",
-                subtitle = "${state.appDesignStyle.title} • $themeSummary",
-                icon = Icons.Filled.Palette,
-                shape = ConnectedShapes.Card.single,
-                onClick = { onNavigate(SettingsPage.APPEARANCE) }
-            )
-        }
-    }
-
-    // 2. Воспроизведение и звук (гибрид быстрых переключателей и подраздела DSP)
-    item(key = "settings-header-1") {
-        GlassSectionHeader(
-            title = "Воспроизведение и звук",
-            icon = Icons.Filled.PlayArrow
-        )
-    }
-    item(key = "settings-section-1") {
-        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-            SettingsToggleCardRow(
-                title = "Сохранение лайков",
-                subtitle = "Автоматически скачивать треки при добавлении в «Мне нравится»",
-                icon = Icons.Filled.Favorite,
-                checked = state.isRecordToDiskActive,
-                shape = ConnectedShapes.Card.inColumn(0, 3),
-                onCheckedChange = actions.onToggleRecordToDisk
-            )
-            SettingsToggleCardRow(
-                title = "Метки ИИ-музыки",
-                subtitle = "Показывать бейдж у ИИ-треков и исполнителей (база Slopless)",
-                icon = Icons.Filled.AutoAwesome,
-                checked = state.showAiLabels,
-                shape = ConnectedShapes.Card.inColumn(1, 3),
-                badge = { AiContentBadge(compact = true) },
-                onCheckedChange = actions.onSaveShowAiLabels
-            )
-            SettingsNavRow(
-                title = "Кроссфейд, эквалайзер и ViPER DSP",
-                subtitle = playbackSummary,
-                icon = Icons.Filled.GraphicEq,
-                shape = ConnectedShapes.Card.inColumn(2, 3),
-                onClick = { onNavigate(SettingsPage.PLAYBACK) }
-            )
-        }
-    }
-
-    // 3. Хранилище и загрузки
-    item(key = "settings-header-2") {
-        GlassSectionHeader(
-            title = "Хранилище и загрузки",
-            icon = Icons.Filled.FolderOpen
-        )
-    }
-    item(key = "settings-section-2") {
-        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-            SettingsNavRow(
-                title = "Загрузки и память",
-                subtitle = "Качество: $qualitySummary • $pathSummary",
-                icon = Icons.Filled.FolderOpen,
-                shape = ConnectedShapes.Card.single,
-                onClick = { onNavigate(SettingsPage.STORAGE) }
-            )
-        }
-    }
-
-    // 4. Аккаунт и диагностика
-    item(key = "settings-header-3") {
-        GlassSectionHeader(
-            title = "Аккаунт и система",
-            icon = Icons.Filled.Person
-        )
-    }
-    item(key = "settings-section-3") {
-        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-            SettingsNavRow(
-                title = "Аккаунт Яндекс и Ynison",
-                subtitle = accountSummary,
-                icon = Icons.Filled.Person,
-                shape = ConnectedShapes.Card.inColumn(0, 2),
-                onClick = { onNavigate(SettingsPage.ACCOUNT) }
-            )
-            SettingsNavRow(
-                title = "Отладка и логи",
-                subtitle = if (state.isUiWatchdogActive) {
-                    "Журнал событий • Watchdog (>100 мс) активен"
-                } else {
-                    "Просмотр журнала работы приложения и Watchdog"
-                },
-                icon = Icons.Filled.Description,
-                shape = ConnectedShapes.Card.inColumn(1, 2),
-                onClick = { onNavigate(SettingsPage.DEBUG) }
-            )
-        }
-    }
-
-    // 5. О приложении (как в Morphe)
-    item(key = "settings-header-4") {
-        GlassSectionHeader(
-            title = "О приложении",
-            icon = Icons.Filled.Info
-        )
-    }
-    item(key = "settings-section-4") {
-        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-            SettingsNavRow(
-                title = "YamSync Omni",
-                subtitle = if (state.availableUpdate != null) {
-                    "Версия ${state.appVersion} • Доступна ${state.availableUpdate.version}"
-                } else {
-                    "Версия ${state.appVersion}"
-                },
-                shape = ConnectedShapes.Card.single,
-                leadingContent = { OmniBrandIconBadge(size = 34.dp) },
-                badge = if (state.availableUpdate != null) {
-                    {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = settingsMatteSelectedBg(MaterialTheme.colorScheme.primary),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = "Обновление",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                } else null,
-                onClick = { onNavigate(SettingsPage.ABOUT) }
-            )
-        }
+@Composable
+private fun SettingsDspPage(actions: SettingsActions) {
+    SettingsSection("Обработка звука")
+    SettingsGroup {
+        SettingsNavRow("Эквалайзер", "10 полос", Icons.Filled.Tune) { actions.onOpenEqualizer?.invoke(0) }
+        SettingsDivider()
+        SettingsNavRow("Срезы частот", "Фильтры HPF и LPF", Icons.Filled.GraphicEq) { actions.onOpenEqualizer?.invoke(1) }
+        SettingsDivider()
+        SettingsNavRow("ViPER DSP", "Бас и лимитер", Icons.Filled.Waves) { actions.onOpenEqualizer?.invoke(2) }
     }
 }
 
@@ -840,18 +479,15 @@ private fun SettingsSearchResults(
 ) {
     val results = remember(query) { filterSettingsSearchEntries(query) }
 
-    GlassSectionHeader(
-        title = if (results.isEmpty()) "Результаты поиска" else "Найдено: ${results.size}",
-        icon = Icons.Filled.Search
-    )
+    SettingsSection(if (results.isEmpty()) "Результаты поиска" else "Найдено: ${results.size}")
 
     if (results.isEmpty()) {
         SettingsMatteCard(contentPadding = PaddingValues(16.dp)) {
             Text(
                 text = "Ничего не найдено",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -863,29 +499,13 @@ private fun SettingsSearchResults(
         return
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+    SettingsGroup {
         results.forEachIndexed { index, entry ->
+            if (index > 0) SettingsDivider()
             SettingsNavRow(
                 title = entry.title,
-                subtitle = entry.subtitle,
+                subtitle = if (entry.page == SettingsPage.DSP) null else entry.page.title,
                 icon = iconForSettingsPage(entry.page),
-                shape = ConnectedShapes.Card.inColumn(index, results.size),
-                badge = {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SettingsMatteButtonBg,
-                        border = BorderStroke(0.5.dp, SettingsMatteBorder)
-                    ) {
-                        Text(
-                            text = entry.page.title,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.86f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                },
                 onClick = { onNavigate(entry.page) }
             )
         }
@@ -896,15 +516,13 @@ private fun iconForSettingsPage(page: SettingsPage): ImageVector = when (page) {
     SettingsPage.MAIN -> Icons.Filled.Settings
     SettingsPage.APPEARANCE -> Icons.Filled.Palette
     SettingsPage.PLAYBACK -> Icons.Filled.PlayArrow
+    SettingsPage.DSP -> Icons.Filled.GraphicEq
     SettingsPage.STORAGE -> Icons.Filled.FolderOpen
     SettingsPage.ACCOUNT -> Icons.Filled.Person
     SettingsPage.DEBUG -> Icons.Filled.Description
     SettingsPage.ABOUT -> Icons.Filled.Info
 }
 
-// ============================================================================
-// ПОДРАЗДЕЛ 1: ВНЕШНИЙ ВИД (СГРУППИРОВАННЫЙ КАК В MORPHE)
-// ============================================================================
 
 @Composable
 private fun SettingsAppearancePage(
@@ -914,363 +532,56 @@ private fun SettingsAppearancePage(
     val isDejaVuStyle = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
         LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
 
-    GlassSectionHeader(
-        title = "Тема и стиль",
-        icon = Icons.Filled.Palette
-    )
-
-    // Карточка 1: Тема оформления и Стиль оформления
-    SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
-        if (!isDejaVuStyle) {
-            Text(
-                text = "Режим темы",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            GlassSegmentedControl(
-                labels = listOf("Светлая", "Тёмная"),
-                selectedIndex = if (state.appTheme == "Light") 0 else 1,
-                containerColor = SettingsMatteButtonBg,
-                borderColor = SettingsMatteBorder,
-                onSelect = { idx ->
-                    actions.onSaveTheme(if (idx == 0) "Light" else "Dark")
-                }
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            GlassDivider()
-            Spacer(modifier = Modifier.height(10.dp))
+    if (!isDejaVuStyle) {
+        SettingsSection("Тема")
+        SettingsGroup {
+            SettingsChoice("Светлая", state.appTheme == "Light") { actions.onSaveTheme("Light") }
+            SettingsDivider()
+            SettingsChoice("Тёмная", state.appTheme != "Light") { actions.onSaveTheme("Dark") }
         }
-
-        Text(
-            text = "Стиль оформления",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "Оформление интерфейса приложения",
-            style = MaterialTheme.typography.bodySmall,
-            color = SettingsMatteSubtitleColor
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (isDejaVuStyle) 8.dp else LiquidGlassTokens.SegmentGap)
-        ) {
-            AppDesignStyle.entries.forEachIndexed { styleIndex, style ->
-                val isAvailable = style.isAvailable
-                val isSelected = isAvailable && state.appDesignStyle == style
-                if (isDejaVuStyle) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .alpha(if (isAvailable) 1f else 0.55f)
-                            .clip(DejaVuShapes.ControlShape)
-                            .winampOutsetBevel(
-                                bevelWidth = 1.5.dp,
-                                surfaceColor = if (isSelected) DejaVuColors.PlaylistSelectedBg else DejaVuColors.ChassisSurface,
-                                lightColor = if (isSelected) DejaVuColors.LcdCyan.copy(alpha = 0.65f) else DejaVuColors.BevelLight,
-                                darkColor = DejaVuColors.BevelDark
-                            )
-                            .then(
-                                if (isAvailable) {
-                                    Modifier
-                                        .clickable { actions.onSaveDesignStyle(style) }
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                } else Modifier
-                            )
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.weight(1f, fill = false)
-                                ) {
-                                    WinampLedDot(active = isSelected, size = 6.dp)
-                                    Text(
-                                        text = style.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) DejaVuColors.LcdAmber else DejaVuColors.TextPrimary
-                                    )
-                                }
-                                if (isSelected) {
-                                    GlassCheckCircle(checked = true, size = 18.dp)
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = style.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DejaVuColors.TextSecondary
-                            )
-                        }
-                    }
-                } else {
-                    val cardShape = animateCornersAsState(
-                        if (isSelected) RoundedCornerShape(16.dp)
-                        else ConnectedShapes.SmallCard.inRow(styleIndex, AppDesignStyle.entries.size)
-                    )
-                    val cardBg by animateColorAsState(
-                        targetValue = when {
-                            isSelected -> settingsMatteSelectedBg(MaterialTheme.colorScheme.primary)
-                            !isAvailable -> Color.White.copy(alpha = 0.05f)
-                            else -> SettingsMatteButtonBg
-                        },
-                        animationSpec = tween(160),
-                        label = "designCardBg$styleIndex"
-                    )
-                    val cardBorder by animateColorAsState(
-                        targetValue = when {
-                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
-                            !isAvailable -> Color.White.copy(alpha = 0.10f)
-                            else -> SettingsMatteBorder
-                        },
-                        animationSpec = tween(160),
-                        label = "designCardBorder$styleIndex"
-                    )
-                    Surface(
-                        shape = cardShape,
-                        color = cardBg,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.25.dp else 0.75.dp,
-                            color = cardBorder
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .alpha(if (isAvailable) 1f else 0.55f)
-                            .clip(cardShape)
-                            .then(
-                                if (isAvailable) {
-                                    Modifier
-                                        .clickable { actions.onSaveDesignStyle(style) }
-                                        .pointerHoverIcon(PointerIcon.Hand)
-                                } else Modifier
-                            )
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = style.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = Color.White,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (isSelected) {
-                                    GlassCheckCircle(checked = true, size = 18.dp)
-                                } else if (!isAvailable) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color.White.copy(alpha = 0.12f)
-                                    ) {
-                                        Text(
-                                            text = "Скоро",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.78f),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = style.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SettingsMatteSubtitleColor
-                            )
-                        }
-                    }
-                }
+    }
+    SettingsSection("Стиль оформления")
+    SettingsGroup {
+        AppDesignStyle.entries.forEachIndexed { index, style ->
+            if (index > 0) SettingsDivider()
+            SettingsChoice(style.title, state.appDesignStyle == style,
+                if (style.isAvailable) style.description else "Скоро", style.isAvailable) {
+                actions.onSaveDesignStyle(style)
             }
         }
     }
-
+    SettingsSection("Плеер")
     SettingsToggleCardRow(
         title = "Снег на фоне",
-        subtitle = "Снежинки падают за обложкой. При переключении трека их подхватывает ветер.",
+        subtitle = "Анимация за обложкой плеера",
         checked = state.playerSnow,
         onCheckedChange = actions.onSavePlayerSnow
     )
 
     if (!isDejaVuStyle) {
-        // Карточка 2: Стиль фона плеера
-        SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
-            Text(
-                text = "Стиль фона плеера",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Эффект перетекания цветов обложки при воспроизведении",
-                style = MaterialTheme.typography.bodySmall,
-                color = SettingsMatteSubtitleColor
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)
-            ) {
-                PlayerBackgroundStyle.entries.forEachIndexed { bgIdx, bgStyle ->
-                    val isSelected = state.playerBackgroundStyle == bgStyle
-                    val bgCardShape = animateCornersAsState(
-                        if (isSelected) RoundedCornerShape(16.dp)
-                        else ConnectedShapes.SmallCard.inRow(bgIdx, PlayerBackgroundStyle.entries.size)
-                    )
-                    val bgCardColor by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            settingsMatteSelectedBg(MaterialTheme.colorScheme.primary)
-                        } else {
-                            SettingsMatteButtonBg
-                        },
-                        animationSpec = tween(160),
-                        label = "bgStyleBg$bgIdx"
-                    )
-                    val bgCardBorder by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
-                        } else {
-                            SettingsMatteBorder
-                        },
-                        animationSpec = tween(160),
-                        label = "bgStyleBorder$bgIdx"
-                    )
-                    Surface(
-                        shape = bgCardShape,
-                        color = bgCardColor,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.25.dp else 0.75.dp,
-                            color = bgCardBorder
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(bgCardShape)
-                            .clickable { actions.onSavePlayerBackgroundStyle(bgStyle) }
-                            .pointerHoverIcon(PointerIcon.Hand)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = bgStyle.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = Color.White,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (isSelected) {
-                                    GlassCheckCircle(checked = true, size = 18.dp)
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = bgStyle.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SettingsMatteSubtitleColor
-                            )
-                        }
-                    }
+
+        SettingsGroup {
+            PlayerBackgroundStyle.entries.forEachIndexed { index, style ->
+                if (index > 0) SettingsDivider()
+                PlayerStyleChoice(
+                    style = style,
+                    selected = state.playerBackgroundStyle == style,
+                    showSnow = state.playerSnow
+                ) {
+                    actions.onSavePlayerBackgroundStyle(style)
                 }
             }
         }
-
-        // Карточка 3: Цветовой акцент (как на 4-м скриншоте Morphe)
+        SettingsSection("Цветовой акцент")
         SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
             val selectedAccent = AppAccentColor.fromKey(state.accentColor)
-            val multicolorBrush = remember {
-                Brush.sweepGradient(
-                    colors = listOf(
-                        Color(0xFFFA2D48),
-                        Color(0xFFFF9F0A),
-                        Color(0xFF2DD881),
-                        Color(0xFF38BDF8),
-                        Color(0xFF9D4EDD),
-                        Color(0xFFFA2D48)
-                    )
-                )
+
+            MulticolorChoice(selectedAccent.isMulticolor) {
+                actions.onSaveAccentColor(AppAccentColor.MULTICOLOR.key)
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Цвет акцента",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = selectedAccent.previewColor.copy(alpha = 0.24f),
-                    border = BorderStroke(
-                        0.75.dp,
-                        selectedAccent.previewColor.copy(alpha = 0.60f)
-                    )
-                ) {
-                    Text(
-                        text = selectedAccent.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selectedAccent.isMulticolor) {
-                            Color.White.copy(alpha = 0.96f)
-                        } else {
-                            selectedAccent.previewColor
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "По умолчанию разноцветный — каждый раздел использует собственный цветовой акцент; при выборе цвета интерфейс окрашивается в единый тон",
-                style = MaterialTheme.typography.bodySmall,
-                color = SettingsMatteSubtitleColor
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            GlassSelectionRow(
-                title = "Разноцветный (по умолчанию)",
-                subtitle = "Сбалансированные цветные акценты для каждого раздела",
-                selected = selectedAccent.isMulticolor,
-                unselectedColor = SettingsMatteButtonBg,
-                selectedColor = settingsMatteSelectedBg(MaterialTheme.colorScheme.primary),
-                unselectedBorderColor = SettingsMatteBorder,
-                onClick = { actions.onSaveAccentColor(AppAccentColor.MULTICOLOR.key) },
-                leadingContent = {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .border(
-                                width = if (selectedAccent.isMulticolor) 1.5.dp else 0.75.dp,
-                                color = Color.White.copy(alpha = if (selectedAccent.isMulticolor) 0.80f else 0.30f),
-                                shape = CircleShape
-                            )
-                            .padding(3.dp)
-                            .background(multicolorBrush, CircleShape)
-                    )
-                }
-            )
             Spacer(modifier = Modifier.height(10.dp))
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val columns = if (maxWidth >= 420.dp) 5 else 4
+                val columns = (maxWidth / (78.dp * LocalDensity.current.fontScale)).toInt().coerceIn(2, 5)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     AppAccentColor.selectableSwatches.chunked(columns).forEach { rowItems ->
                         Row(modifier = Modifier.fillMaxWidth()) {
@@ -1299,7 +610,7 @@ private fun SettingsAppearancePage(
                                             .size(42.dp)
                                             .border(
                                                 width = if (isSelected) 2.dp else 0.75.dp,
-                                                color = if (isSelected) accent.previewColor else Color.White.copy(alpha = 0.24f),
+                                                color = if (isSelected) accent.previewColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
                                                 shape = CircleShape
                                             )
                                             .padding(4.dp)
@@ -1324,7 +635,7 @@ private fun SettingsAppearancePage(
                                         text = accent.title,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isSelected) Color.White else SettingsMatteSubtitleColor,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else SettingsMatteSubtitleColor,
                                         textAlign = TextAlign.Center
                                     )
                                 }
@@ -1337,103 +648,70 @@ private fun SettingsAppearancePage(
         }
     }
 
-    // Карточка 4: Вид интерфейса
-    SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
-        Text(
-            text = "Вид интерфейса",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        GlassSegmentedControl(
-            labels = listOf("Мобильный", "ПК"),
-            selectedIndex = if (state.uiMode == "desktop") 1 else 0,
-            containerColor = SettingsMatteButtonBg,
-            borderColor = SettingsMatteBorder,
-            onSelect = { idx ->
-                actions.onSaveUiMode(if (idx == 1) "desktop" else "mobile")
-            }
-        )
+    SettingsSection("Вид интерфейса")
+    SettingsGroup {
+        SettingsChoice("Мобильный", state.uiMode != "desktop") { actions.onSaveUiMode("mobile") }
+        SettingsDivider()
+        SettingsChoice("ПК", state.uiMode == "desktop") { actions.onSaveUiMode("desktop") }
     }
 }
 
-// ============================================================================
-// ПОДРАЗДЕЛ 2: ВОСПРОИЗВЕДЕНИЕ И ЗВУК
-// ============================================================================
 
 @Composable
 private fun SettingsPlaybackPage(
     state: SettingsState,
     actions: SettingsActions
 ) {
-    GlassSectionHeader(
-        title = "Поведение и маркировка",
-        icon = Icons.Filled.PlayArrow
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-        SettingsToggleCardRow(
-            title = "Сохранение лайков",
-            subtitle = "Автоматически скачивать треки при добавлении в «Мне нравится»",
-            icon = Icons.Filled.Favorite,
-            checked = state.isRecordToDiskActive,
-            shape = ConnectedShapes.Card.inColumn(0, 3),
-            onCheckedChange = actions.onToggleRecordToDisk
-        )
+    SettingsSection("Поведение и маркировка")
+    SettingsGroup {
         SettingsToggleCardRow(
             title = "Метки ИИ-музыки",
-            subtitle = "Показывать бейдж у треков и исполнителей, созданных с помощью ИИ (база Slopless)",
+            subtitle = "Отмечать ИИ-треки и исполнителей",
             icon = Icons.Filled.AutoAwesome,
             checked = state.showAiLabels,
-            shape = ConnectedShapes.Card.inColumn(1, 3),
-            badge = { AiContentBadge(compact = true) },
             onCheckedChange = actions.onSaveShowAiLabels
         )
+        SettingsDivider()
         SettingsToggleCardRow(
             title = "Пропускать ИИ-треки в Моей волне",
-            subtitle = "Автоматически пропускать треки и исполнителей, размеченных как ИИ в базе Slopless",
+            subtitle = "По данным Slopless",
             icon = Icons.Filled.SkipNext,
             checked = state.skipAiTracksInWave,
-            shape = ConnectedShapes.Card.inColumn(2, 3),
             onCheckedChange = actions.onSaveSkipAiTracksInWave
         )
     }
 
-    GlassSectionHeader(
-        title = "Подмена и обход ограничений",
-        icon = Icons.Filled.FolderOpen
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+    SettingsSection("Подмена и обход ограничений")
+    SettingsGroup {
         SettingsToggleCardRow(
             title = "Разблокировка треков и обложек (FckCensor)",
-            subtitle = "Восстанавливает цензурные метаданные, скрытые релизы и аудиопоток из базы FckCensor",
+            subtitle = "Метаданные, скрытые релизы и аудио из FckCensor",
             icon = Icons.Filled.MusicNote,
             checked = state.enableCensorBypass,
-            shape = ConnectedShapes.Card.inColumn(0, 4),
             onCheckedChange = actions.onSaveEnableCensorBypass
         )
+        SettingsDivider()
         SettingsToggleCardRow(
             title = "Приоритет своих папок и плейлистов",
-            subtitle = "Если трек найден в «Моих папках и плейлистах», воспроизводить локальный файл вместо потока",
+            subtitle = "Играть локальную копию, если она есть",
             icon = Icons.Filled.FolderOpen,
             checked = state.prioritizeCustomLocalSources,
-            shape = ConnectedShapes.Card.inColumn(1, 4),
             onCheckedChange = actions.onSavePrioritizeCustomLocalSources
         )
+        SettingsDivider()
         SettingsToggleCardRow(
             title = "Нечёткое сопоставление треков",
-            subtitle = "Учитывать отличия в символах, ё/е, скобках (Explicit/feat.) и цензурных масках со *",
+            subtitle = "Игнорировать ё/е, пометки в скобках и маски со *",
             icon = Icons.Filled.Tune,
             checked = state.fuzzyLocalMatching,
-            shape = ConnectedShapes.Card.inColumn(2, 4),
             onCheckedChange = actions.onSaveFuzzyLocalMatching
         )
+        SettingsDivider()
         SettingsToggleCardRow(
             title = "Индикаторы источников и подмен",
-            subtitle = "Компактные бейджи (ЛОК / FCK / ЯНД) в списках треков и плеере",
+            subtitle = "ЛОК, FCK и ЯНД в списках и плеере",
             icon = Icons.Filled.AutoFixHigh,
             checked = state.showSourceBadges,
-            shape = ConnectedShapes.Card.inColumn(3, 4),
             badge = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TrackSourceBadge(
@@ -1466,8 +744,8 @@ private fun SettingsPlaybackPage(
                 Text(
                     text = "База подмен FckCensor",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -1480,7 +758,7 @@ private fun SettingsPlaybackPage(
                 icon = Icons.Filled.Refresh,
                 contentDescription = "Обновить базу FckCensor",
                 size = 36.dp,
-                tint = if (state.isCensorBypassRefreshing) Color.White.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary,
+                tint = if (state.isCensorBypassRefreshing) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary,
                 containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
                 onClick = {
@@ -1491,7 +769,7 @@ private fun SettingsPlaybackPage(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        GlassDivider()
+        androidx.compose.material3.HorizontalDivider()
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "Дисклеймер: разблокировка метаданных, обложек, текстов и аудиопотоков основана на открытой базе FkCensorData (github.com/fcensor-data/FkCensorData, включает оригинальную FckCensorData от @Hazzz895) и проекте F_ckCensor (@S4YN3X). Потоки предоставляются «как есть», без передачи вашего токена Яндекса; при совпадении трека в «Моих папках и плейлистах» приоритет отдаётся вашим локальным файлам.",
@@ -1500,10 +778,7 @@ private fun SettingsPlaybackPage(
         )
     }
 
-    GlassSectionHeader(
-        title = "Аудио-движок и DSP",
-        icon = Icons.Filled.GraphicEq
-    )
+    SettingsSection("Переходы между треками")
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1513,8 +788,8 @@ private fun SettingsPlaybackPage(
             Text(
                 text = "Плавный переход между треками",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -1538,7 +813,7 @@ private fun SettingsPlaybackPage(
             color = SettingsMatteSubtitleColor
         )
         Spacer(modifier = Modifier.height(6.dp))
-        GlassSlider(
+        androidx.compose.material3.Slider(
             value = state.crossfadeSeconds.toFloat(),
             onValueChange = { actions.onSaveCrossfade(it.roundToInt()) },
             valueRange = 0f..12f,
@@ -1548,152 +823,45 @@ private fun SettingsPlaybackPage(
 
     SettingsToggleCardRow(
         title = "Пропускать тишину в начале и конце трека",
-        subtitle = "Срезает тихие вступления и длинные затишья в концовках, ускоряя переход",
+        subtitle = "Сокращает паузы между треками",
         icon = Icons.Filled.GraphicEq,
         checked = state.skipTrackSilence,
-        shape = ConnectedShapes.Card.single,
         onCheckedChange = actions.onSaveSkipTrackSilence
     )
 
-    SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
-        Text(
-            text = "Эквалайзер и срезы частот",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "10 полос, фильтры Low-Cut (HPF) и High-Cut (LPF), ViPER Bass & Limiter",
-            style = MaterialTheme.typography.bodySmall,
-            color = SettingsMatteSubtitleColor
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        val isDejaVuForDsp = state.appDesignStyle == AppDesignStyle.DEJA_VU ||
-            LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
-        val dspButtons = listOf(
-            Triple(0, Icons.Default.Tune, "Эквалайзер"),
-            Triple(1, Icons.Default.GraphicEq, "Срезы"),
-            Triple(2, Icons.Default.Waves, "ViPER DSP")
-        )
-        if (isDejaVuForDsp) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                dspButtons.forEach { (tabIdx, icon, label) ->
-                    GlassSecondaryButton(
-                        onClick = { actions.onOpenEqualizer?.invoke(tabIdx) },
-                        cornerRadius = 11.dp,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(
-                                label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = DejaVuTypography.ButtonLabel.copy(fontSize = 10.sp)
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            ButtonGroupRow(modifier = Modifier.fillMaxWidth()) {
-                dspButtons.forEachIndexed { idx, (tabIdx, icon, label) ->
-                    val interactionSource = remember { MutableInteractionSource() }
-                    GlassSecondaryButton(
-                        onClick = { actions.onOpenEqualizer?.invoke(tabIdx) },
-                        shape = ConnectedShapes.Pill.inRow(idx, dspButtons.size),
-                        interactionSource = interactionSource,
-                        containerColor = SettingsMatteButtonBg,
-                        borderColor = SettingsMatteBorder,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                        modifier = Modifier.buttonGroupItem(interactionSource)
-                    ) {
-                        Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
-
-// ============================================================================
-// ПОДРАЗДЕЛ 3: ЗАГРУЗКИ И ПАМЯТЬ
-// ============================================================================
 
 @Composable
 private fun SettingsStoragePage(
     state: SettingsState,
     actions: SettingsActions
 ) {
-    GlassSectionHeader(
-        title = "Качество и директория",
-        icon = Icons.Filled.FolderOpen
+    SettingsSection("Автозагрузка")
+    SettingsToggleCardRow(
+        title = "Сохранение лайков",
+        subtitle = "Автоматически скачивать треки при добавлении в «Мне нравится»",
+        icon = Icons.Filled.Favorite,
+        checked = state.isRecordToDiskActive,
+        onCheckedChange = actions.onToggleRecordToDisk
     )
 
-    SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
-        Text(
-            text = "Качество скачивания",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
-            val selectedBg = settingsMatteSelectedBg(MaterialTheme.colorScheme.primary)
-            GlassSelectionRow(
-                title = "Low",
-                subtitle = "Экономия места и быстрое скачивание",
-                selected = state.selectedQuality == "1",
-                shape = ConnectedShapes.Card.inColumn(0, 3),
-                unselectedColor = SettingsMatteButtonBg,
-                selectedColor = selectedBg,
-                unselectedBorderColor = SettingsMatteBorder,
-                onClick = { actions.onSaveQuality("1") }
-            )
-            GlassSelectionRow(
-                title = "Сбалансированное",
-                subtitle = "Высокое качество с меньшим расходом трафика, чем FLAC",
-                selected = state.selectedQuality == "3",
-                shape = ConnectedShapes.Card.inColumn(1, 3),
-                unselectedColor = SettingsMatteButtonBg,
-                selectedColor = selectedBg,
-                unselectedBorderColor = SettingsMatteBorder,
-                onClick = { actions.onSaveQuality("3") }
-            )
-            GlassSelectionRow(
-                title = "High",
-                subtitle = "Максимальное качество аудио (FLAC / HQ)",
-                selected = state.selectedQuality == "2",
-                shape = ConnectedShapes.Card.inColumn(2, 3),
-                unselectedColor = SettingsMatteButtonBg,
-                selectedColor = selectedBg,
-                unselectedBorderColor = SettingsMatteBorder,
-                onClick = { actions.onSaveQuality("2") }
-            )
+    SettingsSection("Качество скачивания")
+    SettingsGroup {
+        SettingsChoice("Экономное", state.selectedQuality == "1", "Меньше трафика и места на диске") {
+            actions.onSaveQuality("1")
         }
+        SettingsDivider()
+        SettingsChoice("Сбалансированное", state.selectedQuality == "3") { actions.onSaveQuality("3") }
+        SettingsDivider()
+        SettingsChoice("Максимальное", state.selectedQuality == "2", "FLAC / HQ") { actions.onSaveQuality("2") }
     }
 
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
         Text(
             text = "Папка загрузки",
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(6.dp))
 
@@ -1702,7 +870,8 @@ private fun SettingsStoragePage(
         }
         var pathSaved by remember { mutableStateOf(false) }
 
-        GlassTextField(
+        SettingsInput(
+            modifier = Modifier.fillMaxWidth(),
             value = pathInput,
             onValueChange = { pathInput = it; pathSaved = false },
             label = "Путь",
@@ -1752,7 +921,7 @@ private fun SettingsStoragePage(
                 ) {
                     Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Обзор...", maxLines = 1, softWrap = false)
+                    Text("Обзор...")
                 }
             }
             GlassPrimaryButton(
@@ -1766,7 +935,7 @@ private fun SettingsStoragePage(
             ) {
                 Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Сохранить путь", maxLines = 1, softWrap = false)
+                Text("Сохранить путь")
             }
             if (pathSaved) {
                 Text(
@@ -1781,17 +950,14 @@ private fun SettingsStoragePage(
         }
     }
 
-    GlassSectionHeader(
-        title = "Хранилище и кеш",
-        icon = Icons.Filled.DeleteSweep
-    )
+    SettingsSection("Хранилище и кеш")
 
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
         Text(
             text = "Управление хранилищем и кешем",
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -1877,9 +1043,6 @@ private fun SettingsStoragePage(
     }
 }
 
-// ============================================================================
-// ПОДРАЗДЕЛ 4: АККАУНТ ЯНДЕКС И YNISON
-// ============================================================================
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1888,17 +1051,14 @@ private fun SettingsAccountPage(
     actions: SettingsActions,
     uriHandler: UriHandler
 ) {
-    GlassSectionHeader(
-        title = "Авторизация Яндекс Музыки",
-        icon = Icons.Filled.Person
-    )
+    SettingsSection("Авторизация Яндекс Музыки")
 
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
         Text(
             text = "Авторизация в Яндекс Музыке (OAuth)",
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -1941,14 +1101,15 @@ private fun SettingsAccountPage(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        GlassTextField(
+        SettingsInput(
+            modifier = Modifier.fillMaxWidth(),
             value = tokenInput,
             onValueChange = {
                 tokenInput = it
                 actions.onClearAuthStatus()
             },
-            label = "OAuth access_token или ссылка из адресной строки",
-            placeholder = "https://music.yandex.ru/#access_token=AQAAAA... или AQAAAA...",
+            label = "Токен или ссылка",
+            placeholder = "https://music.yandex.ru/#access_token=…",
             singleLine = false,
             maxLines = 3
         )
@@ -1974,7 +1135,7 @@ private fun SettingsAccountPage(
                 borderColor = SettingsMatteBorder,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Text("💾 2. Сохранить токен", maxLines = 1, softWrap = false)
+                Text("💾 2. Сохранить токен")
             }
 
             if (state.authStatusMessage != null) {
@@ -1992,7 +1153,7 @@ private fun SettingsAccountPage(
             val badgeColor = when (state.hasPlusSubscription) {
                 true -> Color(0xFF4CAF50)
                 false -> Color(0xFFFFA000)
-                null -> Color.White.copy(alpha = 0.72f)
+                null -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
             }
             val badgeIcon = when (state.hasPlusSubscription) {
                 true -> "👑"
@@ -2010,10 +1171,8 @@ private fun SettingsAccountPage(
                 null -> "Запрашиваем статус аккаунта в Яндекс Музыке..."
             }
 
-            GlassSectionCard(
+            SettingsMatteCard(
                 cornerRadius = 12.dp,
-                containerColor = badgeColor.copy(alpha = 0.12f),
-                borderColor = badgeColor.copy(alpha = 0.35f),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Row(
@@ -2035,7 +1194,7 @@ private fun SettingsAccountPage(
                         Text(
                             text = badgeSubtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f)
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                         )
                     }
                     GlassIconAction(
@@ -2043,8 +1202,6 @@ private fun SettingsAccountPage(
                         contentDescription = "Обновить статус подписки",
                         size = 32.dp,
                         tint = badgeColor,
-                        containerColor = badgeColor.copy(alpha = 0.14f),
-                        borderColor = badgeColor.copy(alpha = 0.30f),
                         onClick = { actions.onRefreshPlusSubscription() }
                     )
                 }
@@ -2052,17 +1209,14 @@ private fun SettingsAccountPage(
         }
     }
 
-    GlassSectionHeader(
-        title = "Синхронизация Волны",
-        icon = Icons.Filled.Waves
-    )
+    SettingsSection("Синхронизация Волны")
 
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
         Text(
             text = "🌊 Ynison WebSocket (Моя Волна)",
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -2093,7 +1247,7 @@ private fun SettingsAccountPage(
                         text = "ID: ${state.ynisonWaveSessionId}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -2102,10 +1256,8 @@ private fun SettingsAccountPage(
         if (!state.ynisonError.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             val err = MaterialTheme.colorScheme.error
-            GlassSectionCard(
+            SettingsMatteCard(
                 cornerRadius = 12.dp,
-                containerColor = err.copy(alpha = 0.14f),
-                borderColor = err.copy(alpha = 0.42f),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 Row(
@@ -2125,7 +1277,7 @@ private fun SettingsAccountPage(
                     Text(
                         text = state.ynisonError,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
@@ -2141,48 +1293,38 @@ private fun SettingsAccountPage(
             Text(
                 text = "Подключено к хосту: ${state.ynisonHost}",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.65f)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
             )
         }
     }
 }
 
-// ============================================================================
-// ПОДРАЗДЕЛ 5: ОТЛАДКА И ЛОГИ
-// ============================================================================
 
 @Composable
 private fun SettingsDebugPage(
     state: SettingsState,
     actions: SettingsActions
 ) {
-    GlassSectionHeader(
-        title = "Диагностика и журналы",
-        icon = Icons.Filled.Description
-    )
+    SettingsSection("Диагностика и журналы")
 
-    Column(verticalArrangement = Arrangement.spacedBy(LiquidGlassTokens.SegmentGap)) {
+    SettingsGroup {
         SettingsNavRow(
             title = "Открыть журнал логов",
-            subtitle = "Просмотр и копирование журнала работы приложения",
+            subtitle = "Просмотр и копирование событий",
             icon = Icons.Filled.Description,
-            shape = ConnectedShapes.Card.inColumn(0, 2),
             onClick = { actions.onOpenLogs?.invoke() }
         )
+        SettingsDivider()
         SettingsToggleCardRow(
             title = "Детектор лагов UI (Watchdog)",
-            subtitle = "Записывать в лог стек вызовов потоков при зависаниях интерфейса (>100 мс)",
+            subtitle = "Записывать зависания дольше 100 мс",
             icon = Icons.Filled.Tune,
             checked = state.isUiWatchdogActive,
-            shape = ConnectedShapes.Card.inColumn(1, 2),
             onCheckedChange = actions.onToggleUiWatchdog
         )
     }
 }
 
-// ============================================================================
-// ПОДРАЗДЕЛ 6: О ПРИЛОЖЕНИИ (В СТИЛЕ MORPHE)
-// ============================================================================
 
 @Composable
 private fun SettingsAboutPage(
@@ -2228,7 +1370,7 @@ private fun SettingsAboutPage(
                 text = "YamSync Omni",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2257,11 +1399,11 @@ private fun SettingsAboutPage(
             color = if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
                 DejaVuColors.LcdGreenBright
             } else {
-                Color.White
+                MaterialTheme.colorScheme.onSurface
             }
         )
         Spacer(modifier = Modifier.height(12.dp))
-        GlassDivider()
+        androidx.compose.material3.HorizontalDivider()
         Spacer(modifier = Modifier.height(10.dp))
 
         val update = state.availableUpdate
@@ -2291,7 +1433,7 @@ private fun SettingsAboutPage(
                     Text(
                         text = "Обновить до ${update.version}",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -2307,7 +1449,7 @@ private fun SettingsAboutPage(
                 text = "В актуальном состоянии",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -2322,10 +1464,7 @@ private fun SettingsAboutPage(
     }
 
     // Официальные ссылки (верхняя широкая CTA + 2-колоночная сетка)
-    GlassSectionHeader(
-        title = "Ссылки проекта",
-        icon = Icons.Filled.Code
-    )
+    SettingsSection("Ссылки проекта")
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Широкая верхняя строка: Поставить звезду + копирование ссылки
@@ -2334,7 +1473,7 @@ private fun SettingsAboutPage(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AboutLinkTile(
+            SettingsNavRow(
                 title = "Поставить звезду на GitHub",
                 icon = Icons.Filled.StarBorder,
                 iconTint = Color(0xFFFF922B),
@@ -2347,46 +1486,31 @@ private fun SettingsAboutPage(
                 icon = if (isOmniCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
                 contentDescription = "Скопировать ссылку на GitHub",
                 size = 46.dp,
-                tint = if (isOmniCopied) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.90f),
+                tint = if (isOmniCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
                 containerColor = SettingsMatteButtonBg,
                 borderColor = SettingsMatteBorder,
                 onClick = { copyUrl(SettingsAboutUrls.OMNI_GITHUB) }
             )
         }
 
-        // Двухколоночная сетка ссылок (как в Morphe)
-        SETTINGS_ABOUT_LINKS.chunked(2).forEach { rowLinks ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                rowLinks.forEach { link ->
-                    AboutLinkTile(
-                        title = link.title,
-                        subtitle = link.subtitle,
-                        icon = aboutLinkIcon(link.id),
-                        onClick = { openUrl(link.url, isProjectStar = link.id == "github_omni") },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (rowLinks.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+        SettingsGroup {
+            SETTINGS_ABOUT_LINKS.forEachIndexed { index, link ->
+                if (index > 0) SettingsDivider()
+                SettingsNavRow(link.title, link.subtitle, aboutLinkIcon(link.id)) {
+                    openUrl(link.url, isProjectStar = link.id == "github_omni")
                 }
             }
         }
     }
 
     // Блок про оригинальный YamSync и благодарности
-    GlassSectionHeader(
-        title = "Происхождение и благодарности",
-        icon = Icons.Filled.History
-    )
+    SettingsSection("Происхождение и благодарности")
 
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
         Text(
             text = "YamSync Omni является самостоятельным форком оригинального проекта YamSync (автор — @audiz). Последняя синхронизация с upstream выполнена на версии ${SettingsAboutUrls.UPSTREAM_SYNC_VERSION}.",
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.84f)
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f)
         )
         Spacer(modifier = Modifier.height(10.dp))
         Row(
@@ -2424,7 +1548,7 @@ private fun SettingsAboutPage(
                 icon = if (isUpstreamCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
                 contentDescription = "Скопировать ссылку на оригинальный YamSync",
                 size = 40.dp,
-                tint = if (isUpstreamCopied) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.90f),
+                tint = if (isUpstreamCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
                 containerColor = SettingsMatteButtonBg,
                 borderColor = SettingsMatteBorder,
                 onClick = { copyUrl(SettingsAboutUrls.ORIGINAL_YAMSYNC) }
@@ -2450,7 +1574,7 @@ private fun SettingsAboutPage(
         Text(
             text = "Закрыть",
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -2468,31 +1592,17 @@ private fun aboutLinkIcon(id: String): ImageVector = when (id) {
     else -> Icons.AutoMirrored.Filled.OpenInNew
 }
 
-// ============================================================================
-// MORPHE-СТИЛЬ СТРОК НАСТРОЕК И ПЛИТОК ССЫЛОК (LIQUID GLASS + DEJA VU)
-// ============================================================================
 
 @Composable
-private fun SettingsMatteCard(
+internal fun SettingsMatteCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 18.dp,
     contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    if (LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU) {
-        GlassSectionCard(
-            modifier = modifier,
-            cornerRadius = cornerRadius,
-            contentPadding = contentPadding,
-            content = content
-        )
-        return
-    }
-
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = SettingsMatteCardBg,
-        border = BorderStroke(0.75.dp, SettingsMatteBorder),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -2501,407 +1611,6 @@ private fun SettingsMatteCard(
                 .padding(contentPadding),
             content = content
         )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SettingsRowTitleWithBadge(
-    title: String,
-    style: TextStyle,
-    fontWeight: FontWeight,
-    color: Color,
-    badge: (@Composable () -> Unit)?
-) {
-    if (badge == null) {
-        Text(
-            text = title,
-            style = style,
-            fontWeight = fontWeight,
-            color = color
-        )
-    } else {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = title,
-                style = style,
-                fontWeight = fontWeight,
-                color = color,
-                modifier = Modifier.align(Alignment.CenterVertically)
-            )
-            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
-                badge()
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsNavRow(
-    title: String,
-    subtitle: String? = null,
-    icon: ImageVector? = null,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
-    shape: Shape = ConnectedShapes.Card.single,
-    leadingContent: (@Composable () -> Unit)? = null,
-    badge: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit
-) {
-    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
-    if (isDejaVu) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(DejaVuShapes.ControlShape)
-                .winampOutsetBevel(
-                    bevelWidth = 1.5.dp,
-                    surfaceColor = DejaVuColors.ChassisSurface
-                )
-                .clickable(role = Role.Button, onClick = onClick)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (leadingContent != null) {
-                leadingContent()
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = DejaVuColors.LcdAmber,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                SettingsRowTitleWithBadge(
-                    title = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = DejaVuColors.TextPrimary,
-                    badge = badge
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DejaVuColors.TextSecondary
-                    )
-                }
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = DejaVuColors.LcdAmber,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        return
-    }
-
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "settingsNavScale"
-    )
-    val resolvedShape = if (shape is CornerBasedShape) animateCornersAsState(shape) else shape
-
-    Surface(
-        shape = resolvedShape,
-        color = if (isPressed) SettingsMatteCardPressedBg else SettingsMatteCardBg,
-        border = BorderStroke(0.75.dp, SettingsMatteBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .scale(scale)
-            .clip(resolvedShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            )
-            .pointerHoverIcon(PointerIcon.Hand)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (leadingContent != null) {
-                leadingContent()
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                SettingsRowTitleWithBadge(
-                    title = title,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    badge = badge
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SettingsMatteSubtitleColor
-                    )
-                }
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = SettingsMatteIconMutedColor,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsToggleCardRow(
-    title: String,
-    subtitle: String? = null,
-    icon: ImageVector? = null,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
-    checked: Boolean,
-    shape: Shape = ConnectedShapes.Card.single,
-    badge: (@Composable () -> Unit)? = null,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
-    if (isDejaVu) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(DejaVuShapes.ControlShape)
-                .winampOutsetBevel(
-                    bevelWidth = 1.5.dp,
-                    surfaceColor = DejaVuColors.ChassisSurface
-                )
-                .clickable { onCheckedChange(!checked) }
-                .pointerHoverIcon(PointerIcon.Hand)
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = DejaVuColors.LcdAmber,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                SettingsRowTitleWithBadge(
-                    title = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = DejaVuColors.TextPrimary,
-                    badge = badge
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DejaVuColors.TextSecondary
-                    )
-                }
-            }
-            GlassToggle(
-                checked = checked,
-                onCheckedChange = onCheckedChange
-            )
-        }
-        return
-    }
-
-    val resolvedShape = if (shape is CornerBasedShape) animateCornersAsState(shape) else shape
-    Surface(
-        shape = resolvedShape,
-        color = SettingsMatteCardBg,
-        border = BorderStroke(0.75.dp, SettingsMatteBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(resolvedShape)
-            .clickable { onCheckedChange(!checked) }
-            .pointerHoverIcon(PointerIcon.Hand)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                SettingsRowTitleWithBadge(
-                    title = title,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    badge = badge
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SettingsMatteSubtitleColor
-                    )
-                }
-            }
-            GlassToggle(
-                checked = checked,
-                onCheckedChange = onCheckedChange
-            )
-        }
-    }
-}
-
-@Composable
-private fun AboutLinkTile(
-    title: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
-    trailingIcon: ImageVector? = null
-) {
-    val isDejaVu = LocalAppDesignStyle.current == AppDesignStyle.DEJA_VU
-    if (isDejaVu) {
-        Row(
-            modifier = modifier
-                .heightIn(min = 46.dp)
-                .clip(DejaVuShapes.ControlShape)
-                .winampOutsetBevel(
-                    bevelWidth = 1.5.dp,
-                    surfaceColor = DejaVuColors.ChassisSurface
-                )
-                .clickable(role = Role.Button, onClick = onClick)
-                .pointerHoverIcon(PointerIcon.Hand)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = DejaVuColors.LcdAmber,
-                modifier = Modifier.size(18.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = DejaVuTypography.ButtonLabel,
-                    color = DejaVuColors.TextPrimary
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DejaVuColors.TextSecondary
-                    )
-                }
-            }
-            if (trailingIcon != null) {
-                Icon(
-                    imageVector = trailingIcon,
-                    contentDescription = null,
-                    tint = DejaVuColors.LcdAmber,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        return
-    }
-
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "aboutTileScale"
-    )
-    val shape = RoundedCornerShape(16.dp)
-    Surface(
-        shape = shape,
-        color = if (isPressed) SettingsMatteCardPressedBg else SettingsMatteButtonBg,
-        border = BorderStroke(0.75.dp, SettingsMatteBorder),
-        modifier = modifier
-            .heightIn(min = 46.dp)
-            .scale(scale)
-            .clip(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            )
-            .pointerHoverIcon(PointerIcon.Hand)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(19.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SettingsMatteSubtitleColor
-                    )
-                }
-            }
-            if (trailingIcon != null) {
-                Icon(
-                    imageVector = trailingIcon,
-                    contentDescription = null,
-                    tint = SettingsMatteIconMutedColor,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
     }
 }
 
@@ -2938,13 +1647,13 @@ private fun OmniBrandIconBadge(size: Dp) {
                     )
                 )
             )
-            .border(0.75.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(corner)),
+            .border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), RoundedCornerShape(corner)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Filled.MusicNote,
             contentDescription = null,
-            tint = Color.White,
+            tint = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(size * 0.54f)
         )
     }

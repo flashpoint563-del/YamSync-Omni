@@ -65,4 +65,10 @@ class SettingsCatalogTest {
         assertTrue(SETTINGS_ABOUT_LINKS.any { it.url == "https://github.com/flashpoint563-del/YamSync-Omni" })
         assertTrue(filterSettingsSearchEntries("fkcensordata").any { it.id == "censor_bypass" && it.page == SettingsPage.PLAYBACK })
     }
+
+    @Test
+    fun movedSettingsOpenTheirOwnSections() {
+        assertTrue(filterSettingsSearchEntries("лайки").any { it.page == SettingsPage.STORAGE })
+        assertTrue(filterSettingsSearchEntries("viper").any { it.page == SettingsPage.DSP })
+    }
 }
