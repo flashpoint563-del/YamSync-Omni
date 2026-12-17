@@ -216,7 +216,7 @@ internal val SETTINGS_SEARCH_CATALOG: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "download_quality",
         title = "Качество скачивания",
-        subtitle = "Low (экономия места) или High (FLAC / HQ)",
+        subtitle = "Low, Сбалансированное или High (FLAC / HQ)",
         keywords = "качество flac hq low high битрейт скачивание",
         page = SettingsPage.STORAGE
     ),

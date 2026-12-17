@@ -674,7 +674,11 @@ private fun LazyListScope.settingsMainHub(
         if (state.skipTrackSilence) append(" • Пропуск тишины")
         append(" • 10 полос EQ и срезы")
     }
-    val qualitySummary = if (state.selectedQuality == "2") "High (FLAC / HQ)" else "Low"
+    val qualitySummary = when (state.selectedQuality) {
+        "2" -> "High (FLAC / HQ)"
+        "3" -> "Сбалансированное"
+        else -> "Low"
+    }
     val pathSummary = state.musicStoragePath.ifBlank { "Папка по умолчанию" }
     val accountSummary = when {
         state.currentAccessToken.isBlank() -> "Токен не задан • Гостевой режим"
@@ -1655,17 +1659,27 @@ private fun SettingsStoragePage(
                 title = "Low",
                 subtitle = "Экономия места и быстрое скачивание",
                 selected = state.selectedQuality == "1",
-                shape = ConnectedShapes.Card.inColumn(0, 2),
+                shape = ConnectedShapes.Card.inColumn(0, 3),
                 unselectedColor = SettingsMatteButtonBg,
                 selectedColor = selectedBg,
                 unselectedBorderColor = SettingsMatteBorder,
                 onClick = { actions.onSaveQuality("1") }
             )
             GlassSelectionRow(
+                title = "Сбалансированное",
+                subtitle = "Высокое качество с меньшим расходом трафика, чем FLAC",
+                selected = state.selectedQuality == "3",
+                shape = ConnectedShapes.Card.inColumn(1, 3),
+                unselectedColor = SettingsMatteButtonBg,
+                selectedColor = selectedBg,
+                unselectedBorderColor = SettingsMatteBorder,
+                onClick = { actions.onSaveQuality("3") }
+            )
+            GlassSelectionRow(
                 title = "High",
                 subtitle = "Максимальное качество аудио (FLAC / HQ)",
                 selected = state.selectedQuality == "2",
-                shape = ConnectedShapes.Card.inColumn(1, 2),
+                shape = ConnectedShapes.Card.inColumn(2, 3),
                 unselectedColor = SettingsMatteButtonBg,
                 selectedColor = selectedBg,
                 unselectedBorderColor = SettingsMatteBorder,

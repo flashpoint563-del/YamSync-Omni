@@ -1,5 +1,7 @@
 package io.github.audiz.api
 
+import io.github.audiz.core.HmacSha256
+import io.ktor.util.encodeBase64
 import io.github.audiz.core.CoreLogger
 import io.github.audiz.core.ParsedTrackInfo
 import io.github.audiz.core.parseTrackDownloadInfo
@@ -32,6 +34,21 @@ class MediaStreamClient(
         with(context) { applyAuthHeaders() }
     }
 
+    private fun musicClient(quality: String) =
+        if (quality == "3") "YandexMusicDesktopAppWindows/5.95.0" else "YandexMusicWebNext/1.0.0"
+
+    // The native signer only supports nq and lossless.
+    private fun balancedUrl(ids: String, timestamp: String, batch: Boolean): String {
+        val codecs = "aac,he-aac,mp3"
+        val message = timestamp + ids + "hq" + codecs.replace(",", "") + "encraw"
+        val signature = HmacSha256.sign("kzqU4XhfCaY6B6JTHODeq5", message)
+            .encodeBase64().trimEnd('=')
+        val endpoint = if (batch) "get-file-info/batch" else "get-file-info"
+        val parameter = if (batch) "trackIds" else "trackId"
+        return "https://api.music.yandex.ru/$endpoint?ts=$timestamp&$parameter=$ids" +
+            "&quality=hq&codecs=$codecs&transports=encraw&sign=$signature"
+    }
+
     private suspend fun fetchParsedDownloadInfo(
         trackId: String,
         quality: String,
@@ -39,7 +56,8 @@ class MediaStreamClient(
     ): Pair<ParsedTrackInfo, Int?> {
         val timestamp = customTimestamp ?: (io.ktor.util.date.getTimeMillis() / 1000).toString()
 
-        var fileInfoUrl = context.trackSigner.signTrackUrl(trackId, quality, timestamp)
+        var fileInfoUrl = if (quality == "3") balancedUrl(trackId, timestamp, batch = false)
+        else context.trackSigner.signTrackUrl(trackId, quality, timestamp)
             ?: throw Exception("Не удалось получить ссылку на трек")
 
         if (fileInfoUrl.contains("sign=")) {
@@ -52,7 +70,7 @@ class MediaStreamClient(
 
         val response: HttpResponse = client.get(fileInfoUrl) {
             applyAuthHeaders()
-            headers["x-yandex-music-client"] = "YandexMusicWebNext/1.0.0"
+            headers["x-yandex-music-client"] = musicClient(quality)
             header("x-yandex-music-without-invocation-info", "1")
         }
 
@@ -94,6 +112,7 @@ class MediaStreamClient(
             }
         }
 
+        CoreLogger.d("MediaStreamClient", "track=$trackId quality=$quality codec=${parsedInfo.type} bitrate=$bitrate")
         return parsedInfo to bitrate
     }
 
@@ -575,7 +594,8 @@ class MediaStreamClient(
 
         val timestamp = customTimestamp ?: (io.ktor.util.date.getTimeMillis() / 1000).toString()
         val param = limitedIds.joinToString(",")
-        var batchUrl = context.trackSigner.signBatchUrl(param, quality, timestamp) ?: return emptyMap()
+        var batchUrl = if (quality == "3") balancedUrl(param, timestamp, batch = true)
+        else context.trackSigner.signBatchUrl(param, quality, timestamp) ?: return emptyMap()
 
         if (batchUrl.contains("sign=")) {
             val urlParts = batchUrl.split("sign=")
@@ -588,7 +608,7 @@ class MediaStreamClient(
         return try {
             val response: HttpResponse = client.get(batchUrl) {
                 applyAuthHeaders()
-                headers["x-yandex-music-client"] = "YandexMusicWebNext/1.0.0"
+                headers["x-yandex-music-client"] = musicClient(quality)
                 header("x-yandex-music-without-invocation-info", "1")
             }
 
