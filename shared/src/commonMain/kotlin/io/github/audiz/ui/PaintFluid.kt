@@ -142,7 +142,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             pigments.forEachIndexed { index, dye ->
                 transport(dye, index)
                 transport(dye, index)
-                dampInkChecks(dye, width, height, scratch, .055f)
+                dampInkChecks(dye, width, height, scratch, .085f)
             }
         }
     }

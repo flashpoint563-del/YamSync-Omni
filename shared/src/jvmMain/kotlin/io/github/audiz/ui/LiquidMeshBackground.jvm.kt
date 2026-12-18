@@ -24,6 +24,29 @@ internal actual fun LiquidMeshSurface(
     backgroundStyle: PlayerBackgroundStyle,
     modifier: Modifier
 ) {
+    val ink = if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) desktopInkEffect else null
+    if (ink != null) {
+        InkSkia(
+            effect = ink,
+            colors = colors,
+            base = baseColor,
+            phase = phaseProvider,
+            vibrancy = vibrancyProvider,
+            energy = energyProvider,
+            flowBlend = flowBlendProvider,
+            intensity = intensityProvider,
+            seed = inkSeed,
+            quality = inkQuality,
+            palette = palette,
+            bass = bassProvider,
+            treble = trebleProvider,
+            preview = preview,
+            isDark = isDark,
+            modifier = modifier,
+        )
+        return
+    }
+
     LiquidMeshFallbackCanvas(
         colors = colors,
         baseColor = baseColor,

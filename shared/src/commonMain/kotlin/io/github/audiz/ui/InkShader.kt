@@ -1,0 +1,221 @@
+package io.github.audiz.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import kotlin.math.min
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+internal const val FLUID_PAINT_SHADER = """
+uniform float2 uSize;
+uniform half4 uColor0;
+uniform half4 uColor1;
+uniform half4 uColor2;
+uniform half4 uColor3;
+uniform half4 uColor4;
+uniform half4 uColor5;
+uniform half4 uColor6;
+uniform half4 uColor7;
+uniform half4 uColor8;
+uniform half4 uBaseColor;
+uniform half4 uShimmerAccent;
+uniform float uVibrancy;
+uniform float uEnergy;
+uniform float uFlowBlend;
+uniform float uIntensity;
+uniform float uIsDark;
+uniform shader previousInk;
+uniform shader currentInk;
+uniform float2 uGrid;
+uniform float uTreble;
+uniform float uPearl;
+uniform half4 uOld0;
+uniform half4 uOld1;
+uniform half4 uOld2;
+uniform half4 uOld3;
+uniform half4 uOld4;
+uniform half4 uOld5;
+uniform half4 uOld6;
+uniform half4 uOld7;
+uniform half4 uOld8;
+uniform float uBlend;
+
+
+// The three dye triplets occupy consecutive rows of the same atlas.
+half3 dyeAt(float2 coord) {
+    if (uBlend >= 1.0) return currentInk.eval(coord).rgb;
+    if (uBlend <= 0.0) return previousInk.eval(coord).rgb;
+    return mix(previousInk.eval(coord).rgb, currentInk.eval(coord).rgb, half(uBlend));
+}
+
+uniform shader inkNoiseMap;
+uniform float2 inkGeometry;
+
+half3 inkNoise(float2 p) {
+    // Rotate the sampling lattice away from the advected folds.
+    return inkNoiseMap.eval(float2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) + 32.5).rgb;
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = clamp(fragCoord / max(uSize, float2(1.0)), 0.0, 1.0);
+    float fb = uFlowBlend;
+    float liveMix = clamp((uVibrancy - 0.86) / 0.14, 0.0, 1.0);
+    float detail = 1.0 - 0.64 * smoothstep(0.50, 0.88, uv.y);
+
+    float2 coord = uv * (uGrid - 5.0) + 2.5;
+    half3 material = dyeAt(coord + float2(0.0, uGrid.y * 3.0));
+    half3 layers = dyeAt(coord + float2(0.0, uGrid.y * 4.0));
+    float under = float(layers.r) - 0.5;
+    float veil = float(layers.g) - 0.5;
+    float strain = float(layers.b);
+    float tracer = float(material.r) - 0.5;
+    float cell = smoothstep(0.055, 0.30, float(material.g));
+    half fresh = material.b;
+    float2 p = (uv - 0.5) * float2(1.0, inkGeometry.x);
+    // Anchor the fine structure in transported material coordinates.
+    float2 fold = p * 0.32 + float2(tracer + 0.48 * under, veil - 0.37 * tracer);
+    fold += float2(0.10, -0.16) * strain;
+    float bend = inkNoise(fold * 2.75).r - 0.5;
+    float grain = inkNoise(fold * float2(12.0, 6.5)).r - 0.5;
+    half3 a = dyeAt(coord);
+    half3 b = dyeAt(coord + float2(0.0, uGrid.y));
+    half3 c = dyeAt(coord + float2(0.0, uGrid.y * 2.0));
+    half mass = dot(a + b + c, half3(1.0));
+    half contrast = half(0.68 + 0.32 * strain);
+    half3 wa = mix(a, a * a, contrast);
+    half3 wb = mix(b, b * b, contrast);
+    half3 wc = mix(c, c * c, contrast);
+    half sharp = half(smoothstep(0.26, 0.82, strain) * 0.65);
+    wa *= mix(half3(1.0), a, sharp);
+    wb *= mix(half3(1.0), b, sharp);
+    wc *= mix(half3(1.0), c, sharp);
+    half total = dot(wa + wb + wc, half3(1.0));
+    half3 ink0 = mix(uOld0.rgb, uColor0.rgb, fresh);
+    half3 ink1 = mix(uOld1.rgb, uColor1.rgb, fresh);
+    half3 ink2 = mix(uOld2.rgb, uColor2.rgb, fresh);
+    half3 ink3 = mix(uOld3.rgb, uColor3.rgb, fresh);
+    half3 ink4 = mix(uOld4.rgb, uColor4.rgb, fresh);
+    half3 ink5 = mix(uOld5.rgb, uColor5.rgb, fresh);
+    half3 ink6 = mix(uOld6.rgb, uColor6.rgb, fresh);
+    half3 ink7 = mix(uOld7.rgb, uColor7.rgb, fresh);
+    half3 ink8 = mix(uOld8.rgb, uColor8.rgb, fresh);
+    half3 carrier = mix(mix(ink0, ink2, half(uv.x)),
+        mix(ink6, ink8, half(uv.x)), half(uv.y));
+    half3 mesh = (wa.r * ink0 + wa.g * ink1 + wa.b * ink2 +
+        wb.r * ink3 + wb.g * ink4 + wb.b * ink5 +
+        wc.r * ink6 + wc.g * ink7 + wc.b * ink8 + carrier * half(0.045)) /
+        (total + half(0.045));
+
+    // The local composition traces ribbons even when two pigments have
+    // similar colours. Only a few of the folds collect metallic sediment.
+    float strand = float(dot(a - c, half3(0.32, -0.26, 0.14)) +
+        dot(b, half3(-0.19, 0.23, -0.33)));
+    float across = 0.55 * tracer + 0.31 * veil + 0.41 * strand + 0.16 * under
+        + 0.13 * strain + 0.037 * grain;
+    float clouds = inkNoise(float2(under, tracer) * 4.7 + fold * 0.8).r;
+    half3 lower = mix(ink1, ink7, half(under + 0.5));
+    half3 upper = mix(ink3, ink5, half(veil + 0.5));
+    mesh = mix(mesh, lower, half(0.06 + 0.14 * clouds));
+    mesh = mix(mesh, upper, half(0.055 + 0.14 * abs(veil) + 0.07 * strain));
+    float concentration = clamp(float(mass), 0.0, 1.65);
+    mesh *= half(1.08 - 0.08 * concentration - 0.06 * strain);
+    mesh += half3(0.045, 0.052, 0.056) * half((1.0 - smoothstep(0.15, 1.0, concentration)) * clouds);
+    float mineral = inkNoise(float2(across * 5.3, fold.y * 2.0)).r;
+    half3 textureBands = inkNoise(float2(across * 22.0, fold.y * 5.2));
+    half fiber = textureBands.g;
+    half silk = textureBands.b;
+    float band = abs(fract(across * 2.12 + 0.37 * bend + 0.17 * mineral) - 0.5);
+    // Resolve narrow metallic strands at the shading buffer's pixel footprint.
+    float aa = inkGeometry.y * (0.80 + 0.80 * strain);
+    float dust = 1.0 - smoothstep(0.012, 0.079 + aa, band);
+    float threadWidth = 0.021 + aa;
+    float thread = (1.0 - smoothstep(0.0, threadWidth, band)) * (0.021 / threadWidth);
+    float deposit = (dust * (0.11 + 0.38 * fiber) + thread * 0.46)
+        * smoothstep(0.14, 0.75, mineral + 0.14 * silk);
+    float shadow = 1.0 - smoothstep(0.0, 0.064, abs(band - 0.093));
+    float light = 0.28 * strand + 0.13 * grain + 0.068 * (fiber - 0.5)
+                + 0.075 * (silk - 0.5) - 0.09 * shadow;
+    mesh *= half(1.0 + detail * light);
+    half3 metal = mix(half3(1.0, 0.76, 0.36), uShimmerAccent.rgb, half(0.19));
+    float edge = clamp(1.0 - float(dot(a,a) + dot(b,b) + dot(c,c)) /
+        max(0.01, float(mass * mass)), 0.0, 1.0);
+    float suspension = smoothstep(0.46, 0.93, mineral) * (0.21 + 0.55 * grain + 0.30 * clouds);
+    float seams = deposit * (0.55 + 1.25 * strain) + edge * strain * fiber;
+    float pearl = smoothstep(0.40, 0.94, silk) * strain * (0.45 + veil);
+    mesh = mix(mesh, metal, half(detail * (0.40 * suspension * 0.31 + 0.43 * seams * 1.28)));
+    mesh += half3(0.065, 0.082, 0.088) * half(detail * pearl);
+    float rim = 4.0 * cell * (1.0 - cell);
+    mesh = mix(mesh, mix(ink2, ink6, half(0.5 + tracer)), half(0.57 * cell));
+    mesh += metal * half(detail * (0.20 * rim + deposit * (0.065 * uTreble + 0.08 * cell + 0.36 * uPearl)));
+    half luma = dot(mesh, half3(0.299, 0.587, 0.114));
+    mesh = clamp(mix(half3(luma), mesh, half(1.04 + 0.065 * liveMix)), 0.0, 1.0);
+
+    if (uIsDark > 0.5) {
+        float topBoost = 1.0 - smoothstep(0.0, 0.94, uv.y) * 0.12;
+        float glowPresence = clamp((0.91 + 0.07 * liveMix + 0.02 * uEnergy * fb) * topBoost * uIntensity, 0.50, 0.99);
+        mesh = mix(uBaseColor.rgb, mesh, half(glowPresence));
+        float bottomScrim = smoothstep(0.58, 0.99, uv.y) * 0.36;
+        mesh = mix(mesh, half3(0.045, 0.045, 0.065), half(bottomScrim));
+    } else {
+        float topBoost = 1.0 - smoothstep(0.0, 0.94, uv.y) * 0.12;
+        float glowPresence = clamp((0.82 + 0.09 * liveMix + 0.04 * uEnergy * fb) * topBoost * uIntensity, 0.44, 0.94);
+        mesh = mix(uBaseColor.rgb, mesh, half(glowPresence));
+        float bottomScrim = smoothstep(0.60, 0.99, uv.y) * 0.28;
+        mesh = mix(mesh, half3(0.955, 0.96, 0.98), half(bottomScrim));
+    }
+
+    return half4(clamp(mesh, 0.0, 1.0), 1.0);
+}
+"""
+
+internal fun computeShimmerAccent(colors: List<Color>, baseColor: Color): Color {
+    var best = colors.firstOrNull() ?: baseColor
+    var bestScore = -1f
+    for (i in 0 until 9) {
+        val c = colors.getOrElse(i) { baseColor }
+        val maxC = maxOf(c.red, c.green, c.blue)
+        val minC = minOf(c.red, c.green, c.blue)
+        val score = (maxC - minC) * 1.4f + (c.red + c.green + c.blue) * 0.25f
+        if (score > bestScore) {
+            bestScore = score
+            best = c
+        }
+    }
+    val lifted = Color(
+        red = (best.red * 1.18f + 0.10f).coerceIn(0f, 1f),
+        green = (best.green * 1.18f + 0.10f).coerceIn(0f, 1f),
+        blue = (best.blue * 1.18f + 0.10f).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+    return lerp(lifted, Color.White, 0.25f)
+}
+
+internal fun inkRenderScale(width: Float, height: Float, quality: InkQuality, preview: Boolean, sceneBudget: Float): Float {
+    val budget = if (preview) 58_000f * quality.pixels / InkQuality.HIGH.pixels else quality.pixels * sceneBudget
+    val shortSide = 350f * sqrt(budget / InkQuality.HIGH.pixels)
+    return minOf(sqrt(budget / (width * height)), shortSide / min(width, height), 1f)
+}
+
+internal fun inkEdgeWidth(width: Int, height: Int): Float =
+    (2.8f / minOf(width, height)).coerceIn(.004f, .036f)
+
+internal const val INK_NOISE_SIZE = 64
+
+internal fun createInkNoise(): IntArray {
+    val size = INK_NOISE_SIZE
+    val random = Random(1035)
+    val pixels = IntArray(size * size) { random.nextInt() or 0xff000000.toInt() }
+    // Prefilter one axis in each detail channel to keep fine fibres without square speckle.
+    return IntArray(pixels.size) { i ->
+        val center = pixels[i]
+        val x = i % size
+        val y = i / size
+        val left = pixels[y * size + (x + size - 1) % size]
+        val right = pixels[y * size + (x + 1) % size]
+        val above = pixels[((y + size - 1) % size) * size + x]
+        val below = pixels[((y + 1) % size) * size + x]
+        val green = ((left ushr 8 and 255) + 2 * (center ushr 8 and 255) + (right ushr 8 and 255)) / 4
+        val blue = ((above and 255) + 2 * (center and 255) + (below and 255)) / 4
+        (center and 0xffff0000.toInt()) or (green shl 8) or blue
+    }
+}

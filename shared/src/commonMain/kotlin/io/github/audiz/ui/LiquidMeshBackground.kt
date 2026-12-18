@@ -1,7 +1,9 @@
 package io.github.audiz.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
@@ -14,6 +16,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -521,17 +525,9 @@ fun LiquidMeshBackground(
         baseGrid
     }
 
-    // Let the new palette advance across the three columns in playback order.
-    val animatedGrid = rawGrid.mapIndexed { index, target ->
-        val column = if (reversePour) index % 3 else 2 - index % 3
-        animateColorAsState(
-            targetValue = target,
-            animationSpec = tween(
-                durationMillis = if (isFluidStyle) 1120 else 750,
-                delayMillis = if (isFluidStyle) column * 340 else 0,
-                easing = FastOutSlowInEasing
-            )
-        ).value
+    val inkFrame = if (isFluidStyle) rememberInkTransition(rawGrid, reversePour) else null
+    val animatedGrid = inkFrame?.colors ?: rawGrid.map { target ->
+        animateColorAsState(target, tween(750, easing = FastOutSlowInEasing)).value
     }
 
     val activeMotion = motionState ?: rememberLiquidMeshMotionState(
@@ -547,11 +543,7 @@ fun LiquidMeshBackground(
     // change the incoming colours without resetting the velocity field.
     val inkSeed = remember { patternSeedKey?.hashCode() ?: Random.nextInt() }
 
-    val committed = remember { arrayOf(animatedGrid) }
-    val palette = remember(patternSeedKey, isFluidStyle) {
-        InkPalette(patternSeedKey, committed[0])
-    }
-    androidx.compose.runtime.SideEffect { committed[0] = animatedGrid }
+    val palette = inkFrame?.palette ?: InkPalette(patternSeedKey, animatedGrid)
 
     LiquidMeshSurface(
         colors = animatedGrid,
@@ -879,6 +871,41 @@ internal fun LiquidMeshFallbackCanvas(
 }
 
 internal class InkPalette(val key: Any?, val previous: List<Color>)
+
+private class InkFrame(val colors: List<Color>, val palette: InkPalette)
+
+@Composable
+private fun rememberInkTransition(target: List<Color>, reverse: Boolean): InkFrame {
+    var frame by remember { mutableStateOf(InkFrame(target, InkPalette(0, target))) }
+    LaunchedEffect(target, reverse) {
+        val start = frame
+        if (start.colors == target && start.palette.previous == target) return@LaunchedEffect
+        // Ignore transient cover placeholders and tracks skipped in quick succession.
+        kotlinx.coroutines.delay(180)
+        // Reset the transported mask only when its two endpoints are identical.
+        // On interruption keep the mask and resume both ramps from the visible mix.
+        val key = if (start.colors == start.palette.previous) Any() else start.palette.key
+        val duration = 1200
+        val stagger = 220
+        val lag = 480
+        val total = duration + 2 * stagger + lag
+        val clock = Animatable(0f)
+        clock.animateTo(total.toFloat(), tween(total, easing = LinearEasing)) {
+            val elapsed = value
+            fun ramp(from: List<Color>, delay: Int) = List(target.size) { i ->
+                val column = if (reverse) i % 3 else 2 - i % 3
+                val fraction = ((elapsed - delay - column * stagger) / duration).coerceIn(0f, 1f)
+                when (fraction) {
+                    0f -> from[i]
+                    1f -> target[i]
+                    else -> lerp(from[i], target[i], FastOutSlowInEasing.transform(fraction))
+                }
+            }
+            frame = InkFrame(ramp(start.colors, 0), InkPalette(key, ramp(start.palette.previous, lag)))
+        }
+    }
+    return frame
+}
 
 internal class InkScene(val budget: () -> Float, val opaqueBounds: () -> androidx.compose.ui.geometry.Rect?)
 internal val LocalInkScene = androidx.compose.runtime.compositionLocalOf<InkScene?> { null }

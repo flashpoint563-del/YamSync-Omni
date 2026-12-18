@@ -6,11 +6,19 @@ internal class InkReconstruction(private val w: Int, private val h: Int) {
     val width = 2 * w - 1
     val height = 2 * h - 1
     private val rows = FloatArray(width * h)
+    private val filtered = FloatArray(w * h)
+    private val delta = FloatArray(w * h)
 
     private fun midpoint(a: Float, b: Float, c: Float, d: Float): Float =
         ((9f * (b + c) - a - d) / 16f).coerceIn(minOf(b, c), maxOf(b, c))
 
-    fun expand(src: FloatArray, dst: FloatArray) {
+    fun expand(samples: FloatArray, dst: FloatArray, suppressChecks: Boolean = false) {
+        val src = if (suppressChecks) {
+            samples.copyInto(filtered)
+            dampInkChecks(filtered, w, h, delta, .10f)
+            filtered
+        } else samples
+
         for (y in 0 until h) {
             val row = y * width
             for (x in 0 until w - 1) {
