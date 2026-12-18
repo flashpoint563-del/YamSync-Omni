@@ -1361,39 +1361,46 @@ actual fun clearPlaylistsCache(basePath: String): Int {
 }
 
 /** Удалить все скачанные треки из папок HQ, LQ и корневой директории */
-actual fun clearAllDownloadedMusic(basePath: String): Int {
-    if (basePath.isBlank()) return 0
-    var count = 0
-    val audioExtensions = setOf("flac", "m4a", "aac", "mp3", "opus", "wav", "ogg")
-    try {
-        val folders = listOf(File(basePath, "YamSync"), File(basePath, "HQ"), File(basePath, "LQ"), File(basePath))
-        for (folder in folders) {
-            if (!folder.exists() || !folder.isDirectory) continue
-            // Удаляем аудиофайлы рекурсивно (но не заходя в playlists_cache и playlists!)
-            folder.walkBottomUp().forEach { file ->
-                if (file.isFile && audioExtensions.contains(file.extension.lowercase())) {
-                    if (file.delete()) {
-                        count++
-                    }
-                } else if (file.isDirectory && file != folder && file.name != "playlists_cache" && file.name != "playlists") {
-                    // Удаляем пустые папки
-                    if (file.listFiles()?.isEmpty() == true) {
-                        file.delete()
-                    }
-                }
-            }
-        }
+internal expect suspend fun requestAudioDeletion(paths: List<String>)
+
+actual fun clearAllDownloadedMusic(basePath: String): Int =
+    deleteDownloads(basePath) {}.deleted
+
+internal actual suspend fun clearDownloadsWithConfirmation(basePath: String): MusicDeletionResult =
+    deleteDownloads(basePath) { requestAudioDeletion(it) }
+
+internal inline fun deleteDownloads(
+    basePath: String,
+    delete: (File) -> Boolean = File::delete,
+    confirm: (List<String>) -> Unit
+): MusicDeletionResult {
+    if (basePath.isBlank()) return MusicDeletionResult(0, 0)
+    val paths = scanDownloadedTrackPaths(basePath)
+    val failed = paths.filter { !delete(File(it)) && File(it).exists() }
+    if (failed.isNotEmpty()) confirm(failed)
+    val remaining = failed.filter { File(it).exists() }
+    runCatching { updateIndexAfterDeletion(basePath, remaining.isEmpty()) }
+        .onFailure { println("MusicStorage: Could not update download index: ${it.message}") }
+    File(basePath).walkBottomUp().filter { it.isDirectory && it != File(basePath) &&
+        it.name != "playlists_cache" && it.name != "playlists"
+    }.forEach { if (it.listFiles()?.isEmpty() == true) it.delete() }
+    io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
+    return MusicDeletionResult(paths.size - remaining.size, remaining.size)
+}
+
+internal fun updateIndexAfterDeletion(basePath: String, allDeleted: Boolean) {
+    synchronized(yandexIndexLock) {
         val indexFile = File(getPlaylistCacheDir(basePath), "_yandex_track_index.json")
-        synchronized(yandexIndexLock) {
-            runCatching { indexFile.delete() }
-            yandexIndexCache.remove(normalizeIndexBase(basePath))
+        if (allDeleted) {
+            indexFile.delete()
+        } else if (indexFile.exists()) {
+            val retained = loadYandexTrackIndex(basePath).filterKeys { File(it).exists() }
+            indexFile.writeText(playlistJson.encodeToString(
+                MapSerializer(String.serializer(), String.serializer()), retained
+            ))
         }
-        io.github.audiz.player.LocalTrackResolver.invalidateAllCaches()
-        println("MusicStorage: Удалены все скачанные треки ($count шт.)")
-    } catch (e: Exception) {
-        println("MusicStorage: Ошибка при удалении скачанной музыки: ${e.message}")
+        yandexIndexCache.remove(normalizeIndexBase(basePath))
     }
-    return count
 }
 
 actual fun getLogFilePath(): String {

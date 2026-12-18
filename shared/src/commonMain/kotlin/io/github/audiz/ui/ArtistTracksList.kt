@@ -38,6 +38,11 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -222,6 +227,7 @@ fun ArtistTracksList(
     onShufflePlayClick: (() -> Unit)? = null,
     title: String = "Загружено треков",
     onRefresh: (() -> Unit)? = null,
+    onPullRefresh: (() -> Unit)? = null,
     onDeleteTrack: ((trackId: String, trackTitle: String, artistName: String) -> Unit)? = null,
     onAddToPlaylist: ((FullTrackInfo) -> Unit)? = null,
     onRemoveFromPlaylist: ((FullTrackInfo) -> Unit)? = null,
@@ -661,45 +667,47 @@ fun ArtistTracksList(
                     backgroundColor = DejaVuColors.LcdPlaylistBackground,
                     showDotGrid = false
                 ) {
-                    if (tracks.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().padding(16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isLoading) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(32.dp),
-                                        color = DejaVuColors.LcdGreen,
-                                        strokeWidth = 2.5.dp
-                                    )
+                    PlaylistRefreshBox(onPullRefresh, isLoading, isLoadingAllPages, tracks.isEmpty()) {
+                        if (tracks.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize().padding(16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isLoading) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(32.dp),
+                                            color = DejaVuColors.LcdGreen,
+                                            strokeWidth = 2.5.dp
+                                        )
+                                        Text(
+                                            text = "ЗАГРУЗКА ТРЕКОВ...",
+                                            style = DejaVuTypography.LcdBadge,
+                                            color = DejaVuColors.LcdGreen
+                                        )
+                                    }
+                                } else {
                                     Text(
-                                        text = "ЗАГРУЗКА ТРЕКОВ...",
+                                        text = emptyText,
                                         style = DejaVuTypography.LcdBadge,
-                                        color = DejaVuColors.LcdGreen
+                                        color = DejaVuColors.LcdGreenMuted,
+                                        textAlign = TextAlign.Center
                                     )
                                 }
-                            } else {
-                                Text(
-                                    text = emptyText,
-                                    style = DejaVuTypography.LcdBadge,
-                                    color = DejaVuColors.LcdGreenMuted,
-                                    textAlign = TextAlign.Center
-                                )
                             }
-                        }
-                    } else {
-                        renderListContent(
-                            PaddingValues(
-                                start = 2.dp,
-                                top = 2.dp,
-                                bottom = 2.dp,
-                                end = if (showDejaVuScrollbar) 14.dp else 2.dp
+                        } else {
+                            renderListContent(
+                                PaddingValues(
+                                    start = 2.dp,
+                                    top = 2.dp,
+                                    bottom = 2.dp,
+                                    end = if (showDejaVuScrollbar) 14.dp else 2.dp
+                                )
                             )
-                        )
+                        }
                     }
                 }
 
@@ -773,7 +781,10 @@ fun ArtistTracksList(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            PlaylistRefreshBox(
+                onPullRefresh, isLoading, isLoadingAllPages, tracks.isEmpty(),
+                modifier = Modifier.fillMaxWidth().weight(1f), indicatorPadding = topPadding
+            ) {
                 if (tracks.isEmpty()) {
                     if (isLoading) {
                         Box(
@@ -813,6 +824,53 @@ fun ArtistTracksList(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaylistRefreshBox(
+    onRefresh: (() -> Unit)?,
+    loading: Boolean,
+    loadingAllPages: Boolean,
+    empty: Boolean,
+    modifier: Modifier = Modifier.fillMaxSize(),
+    indicatorPadding: Dp = 0.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    if (onRefresh == null) {
+        Box(modifier, content = content)
+        return
+    }
+    val haptic = LocalHapticFeedback.current
+    val state = rememberPullToRefreshState()
+    var requested by remember { mutableStateOf(false) }
+    LaunchedEffect(loading, requested) {
+        if (!loading) requested = false
+    }
+    val refreshing = requested && loading
+    PullToRefreshBox(
+        modifier = modifier,
+        state = state,
+        isRefreshing = refreshing,
+        onRefresh = {
+            if (!loading && !loadingAllPages && !requested) {
+                requested = true
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onRefresh()
+            }
+        },
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = indicatorPadding),
+                state = state,
+                isRefreshing = refreshing
+            )
+        }
+    ) {
+        content()
+        // Provide a nested scroll source even when the playlist has no rows.
+        if (empty && !loading) LazyColumn(Modifier.fillMaxSize()) {}
     }
 }
 
@@ -1596,7 +1654,6 @@ fun ArtistTracksListHeader(
     val subtitleText = subtitleOverride ?: when {
         isArtistProfileScreen -> if (isLoading) "Загрузка профиля..." else "Профиль исполнителя"
         isLoading && tracksCount == 0 -> "Загрузка треков..."
-        isLoading && tracksCount > 0 -> "Показано: $tracksCount (обновление...)"
         tracksCount == 0 -> "Нет треков"
         total > tracksCount -> "Показано: $tracksCount из $total"
         else -> "Показано: $tracksCount"

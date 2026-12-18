@@ -141,10 +141,13 @@ class TrackListCoordinator(
     private var paginationJob: Job? = null
     private var artistProfileJob: Job? = null
     private var localFolderBgVerifyJob: Job? = null
-    var isCoordinatorLoading = false
+    var refreshPlaylist by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var isCoordinatorLoading by mutableStateOf(false)
         private set
 
     private fun clearNavigationContextState() {
+        refreshPlaylist = null
         isArtistProfileScreen = false
         artistProfileInfo = null
         artistProfileAlbums = emptyList()
@@ -359,14 +362,33 @@ class TrackListCoordinator(
         activeQueueFolderName = title
 
         resetPagination()
-        setLoading(true)
+        if (cacheKey == "likes" || cacheKey?.startsWith("playlist_") == true) {
+            refreshPlaylist = {
+                if (!isCoordinatorLoading && !isLoadingAllPages && !isChunkLoading) {
+                    loadCollection(title, cleanTitle, resolvedCacheKey, null, fetchIdsAndTracksBlock, fetchIdsBlock)
+                }
+            }
+        }
+        loadCollection(title, cleanTitle, resolvedCacheKey, restoreTrackId, fetchIdsAndTracksBlock, fetchIdsBlock)
+    }
 
+    private fun loadCollection(
+        title: String,
+        cleanTitle: String,
+        resolvedCacheKey: String,
+        restoreTrackId: String?,
+        fetchIdsAndTracksBlock: (suspend () -> Pair<List<String>, List<FullTrackInfo>>)?,
+        fetchIdsBlock: (suspend () -> List<String>)?
+    ) {
+        setLoading(true)
         paginationJob = launchSafe {
             onError(null)
             yield()
             try {
                 if (fetchIdsAndTracksBlock != null) {
+                    if (refreshPlaylist != null) currentScreenTitle = cleanTitle
                     val (ids, richTracks) = fetchIdsAndTracksBlock()
+                    if (ids.isEmpty() && richTracks.isEmpty()) resetPagination()
                     allTrackIds = ids
                     if (title == "Мне нравится") {
                         playlistManager.likedTrackIds.addAll(
@@ -1086,6 +1108,10 @@ class TrackListCoordinator(
         }
         artistProfileJob?.cancel()
         clearNavigationContextState()
+        refreshPlaylist = {
+            val current = playlistManager.localPlaylists.firstOrNull { it.id == playlist.id } ?: playlist
+            openLocalPlaylist(current, previewOnly = true, showScreen = false)
+        }
         currentScreenTitle = playlist.title
         isDownloadedTracksScreen = true
         isLikesPlaylistScreen = false

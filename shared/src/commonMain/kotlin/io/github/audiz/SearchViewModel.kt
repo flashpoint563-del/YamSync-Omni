@@ -563,6 +563,7 @@ class SearchViewModel(
         val knownDownloadPath = (info.realId ?: info.id).takeIf {
             isLocalTrackId(it) && currentTrackOrigin == TrackOrigin.YANDEX_DOWNLOADED
         }?.let { resolveLocalPath(it) }
+            ?: currentPlayingFilePath?.takeIf { currentTrackOrigin == TrackOrigin.YANDEX_DOWNLOADED }
         scope.launch {
             val (status, copyPath) = withContext(DispatcherIO) {
                 val status = trackSourceOverrideManager.resolveTrackStatus(info, activeLocalMatch, allowIndexLoad = true)
@@ -2548,14 +2549,31 @@ class SearchViewModel(
     /**
      * 💾 Скачать весь плейлист из Яндекс Музыки в локальный оффлайн-плейлист
      */
-    fun downloadYandexPlaylistToLocal(playlist: PlaylistInfo) {
-        playlistManager.downloadYandexPlaylistToLocal(playlist)
+    var pendingBatchDownload by mutableStateOf<((String) -> Unit)?>(null)
+        private set
+
+    private fun requestBatchDownload(download: (String) -> Unit) {
+        pendingBatchDownload = download
+    }
+
+    fun dismissBatchDownload() {
+        pendingBatchDownload = null
+    }
+
+    fun confirmBatchDownload(quality: String) {
+        val download = pendingBatchDownload
+        dismissBatchDownload()
+        download?.invoke(quality)
+    }
+
+    fun downloadYandexPlaylistToLocal(playlist: PlaylistInfo) = requestBatchDownload { quality ->
+        playlistManager.downloadYandexPlaylistToLocal(playlist, quality)
     }
 
     /**
      * 💿 Скачать весь текущий альбом напрямую в библиотеку на диске
      */
-    fun downloadCurrentAlbum() {
+    fun downloadCurrentAlbum() = requestBatchDownload { quality ->
         val details = trackListCoordinator.currentAlbumDetails
         val loaded = trackListCoordinator.loadedTracks.toList()
         val allIds = trackListCoordinator.allTrackIds.ifEmpty {
@@ -2569,6 +2587,7 @@ class SearchViewModel(
             collectionId = "album:$albumId",
             collectionTitle = albumTitle,
             rawTrackIds = allIds,
+            quality = quality,
             preloadedTracks = preloaded
         )
     }
@@ -2576,13 +2595,14 @@ class SearchViewModel(
     /**
      * ❤️ Скачать весь плейлист «Мне нравится» напрямую в библиотеку на диске
      */
-    fun downloadLikesPlaylist() {
+    fun downloadLikesPlaylist() = requestBatchDownload { quality ->
         val loaded = trackListCoordinator.loadedTracks.toList()
         val allIds = trackListCoordinator.allTrackIds
         playlistManager.downloadTracksCollectionToLibrary(
             collectionId = "likes",
             collectionTitle = "Мне нравится",
             rawTrackIds = allIds,
+            quality = quality,
             preloadedTracks = loaded,
             resolveTrackIdsIfEmpty = {
                 withContext(DispatcherIO) {
@@ -2766,7 +2786,8 @@ class SearchViewModel(
         scope.launch {
             val copyPath = withContext(DispatcherIO) {
                 val linkedPath = trackSourceOverrideManager.resolveLocalSubstitutionPath(track)
-                val knownPath = trackId.takeIf(::isLocalTrackId)?.let { resolveLocalPath(it) }
+                val knownPath = sequenceOf(trackId, track.realId, track.id)
+                    .filterNotNull().firstOrNull(::isLocalTrackId)?.let { resolveLocalPath(it) }
                 downloadManager.getDownloadedCopyPath(artist, title, linkedPath, knownPath)
             }
             if (copyPath != null) {

@@ -1486,3 +1486,6 @@ actual fun clearFckCensorCache(basePath: String): Boolean {
 
 
 
+
+internal actual suspend fun clearDownloadsWithConfirmation(basePath: String) =
+    MusicDeletionResult(clearAllDownloadedMusic(basePath), 0)

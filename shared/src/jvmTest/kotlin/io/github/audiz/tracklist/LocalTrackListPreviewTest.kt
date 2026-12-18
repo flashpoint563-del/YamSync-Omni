@@ -94,6 +94,41 @@ class LocalTrackListPreviewTest {
     }
 
     @Test
+    fun refreshKeepsRowsUntilNewPlaylistArrivesAndIgnoresRepeatedPulls() = runBlocking {
+        val fixture = Fixture()
+        val updated = CompletableDeferred<FullTrackInfo>()
+        val coordinator = fixture.coordinator
+        var calls = 0
+        try {
+            withContext(Dispatchers.Main) {
+                coordinator.startPagination(
+                    title = "Preview", cacheKey = "playlist_preview",
+                    fetchIdsAndTracksBlock = {
+                        val track = if (++calls == 1) FullTrackInfo(id = "old", title = "Old") else updated.await()
+                        listOf(track.id) to listOf(track)
+                    }
+                )
+            }
+            fixture.awaitLoaded()
+            withContext(Dispatchers.Main) {
+                val refresh = checkNotNull(coordinator.refreshPlaylist)
+                refresh()
+                refresh()
+                assertTrue(coordinator.isCoordinatorLoading)
+                assertEquals("old", coordinator.loadedTracks.single().id)
+                updated.complete(FullTrackInfo(id = "new", title = "New"))
+                withTimeout(5000) {
+                    while (coordinator.isCoordinatorLoading) delay(10)
+                }
+                assertEquals(2, calls)
+                assertEquals("new", coordinator.loadedTracks.single().id)
+                assertEquals("playing", fixture.playback.trackId)
+                assertTrue(fixture.playRequests.isEmpty())
+            }
+        } finally { fixture.close() }
+    }
+
+    @Test
     fun playlistPreviewDoesNotStartTrackOrReplacePlayerAndSession() = runBlocking {
         val fixture = Fixture()
         try {

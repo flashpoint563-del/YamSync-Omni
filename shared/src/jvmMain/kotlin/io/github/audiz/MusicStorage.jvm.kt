@@ -28,3 +28,5 @@ actual fun loadMusicStoragePath(): String? {
 }
 
 internal actual fun getAppPrivateCacheDir(): String? = null
+
+internal actual suspend fun requestAudioDeletion(paths: List<String>) = Unit

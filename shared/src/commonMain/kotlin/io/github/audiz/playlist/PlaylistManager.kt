@@ -957,7 +957,7 @@ class PlaylistManager(
     /**
      * 💾 Скачать весь плейлист из Яндекс Музыки в локальный оффлайн-плейлист
      */
-    fun downloadYandexPlaylistToLocal(playlist: PlaylistInfo) {
+    fun downloadYandexPlaylistToLocal(playlist: PlaylistInfo, quality: String = downloadManager.defaultDownloadQuality) {
         val playlistKey = playlist.kind?.toString() ?: playlist.playlistUuid ?: playlist.title
         startCollectionDownload(playlistKey, playlist.title) {
             val uuid = playlist.playlistUuid
@@ -969,7 +969,7 @@ class PlaylistManager(
             val local = localPlaylists.firstOrNull { it.title.equals(playlist.title, ignoreCase = true) }
                 ?: createLocalPlaylist(playlist.title, playlist.description.orEmpty(), persistImmediately = false)
             try {
-                downloadCollection(ids, emptyList(), local.id)
+                downloadCollection(ids, emptyList(), local.id, quality)
             } finally {
                 val snapshot = localPlaylists.toList()
                 withContext(NonCancellable + DispatcherIO) {
@@ -985,12 +985,13 @@ class PlaylistManager(
         collectionTitle: String,
         rawTrackIds: List<String>,
         preloadedTracks: List<FullTrackInfo> = emptyList(),
+        quality: String = downloadManager.defaultDownloadQuality,
         resolveTrackIdsIfEmpty: (suspend () -> List<String>)? = null
     ) {
         startCollectionDownload(collectionId, collectionTitle) {
             val preloadedIds = preloadedTracks.mapNotNull { it.resolvedYandexTrackId() }
             val ids = (rawTrackIds + preloadedIds).ifEmpty { resolveTrackIdsIfEmpty?.invoke().orEmpty() }
-            downloadCollection(ids, preloadedTracks, localPlaylistId = null)
+            downloadCollection(ids, preloadedTracks, localPlaylistId = null, quality = quality)
         }
     }
 
@@ -1034,7 +1035,8 @@ class PlaylistManager(
     private suspend fun downloadCollection(
         rawIds: List<String>,
         preloadedTracks: List<FullTrackInfo>,
-        localPlaylistId: String?
+        localPlaylistId: String?,
+        quality: String
     ) {
         val ids = rawIds.map(String::trim)
             .filter { it.isNotBlank() && !isLocalTrackId(it) }
@@ -1085,7 +1087,7 @@ class PlaylistManager(
                 } else {
                     awaitDownloadResume()
                     try {
-                        downloadManager.getBatchTrackDownloadInfo(onlineIds)
+                        downloadManager.getBatchTrackDownloadInfo(onlineIds, quality)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1110,6 +1112,7 @@ class PlaylistManager(
                             trackTitle = track.title,
                             artistName = artist,
                             batchInfo = batchInfo,
+                            quality = quality,
                             albumTitle = track.albums.firstOrNull()?.title,
                             year = track.albums.firstOrNull()?.year?.toString(),
                             coverUri = track.effectiveCoverUri

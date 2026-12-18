@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import io.github.audiz.DispatcherIO
 import io.github.audiz.StreamedAudioBuffer
 import io.github.audiz.api.MusicRepository
-import io.github.audiz.clearAllDownloadedMusic
+import io.github.audiz.clearDownloadsWithConfirmation
 import io.github.audiz.clearPlaylistsCache
 import io.github.audiz.copyFileToDirectPath
 import io.github.audiz.copyFileToFolder
@@ -463,13 +463,16 @@ class DownloadManager(
             try {
                 onStopPlayback()
                 val storagePath = getMusicStoragePath()
-                val count = withContext(DispatcherIO) {
-                    io.github.audiz.clearAllDownloadedMusic(storagePath)
+                val result = withContext(DispatcherIO) {
+                    clearDownloadsWithConfirmation(storagePath)
                 }
                 localTrackResolver.invalidateCache()
                 downloadVersion++
-                onAllTracksCleared?.invoke()
-                onStorageStatusMessage("✅ Удалено скачанных треков: $count шт.")
+                if (result.remaining == 0) onAllTracksCleared?.invoke()
+                onStorageStatusMessage(
+                    if (result.remaining == 0) "Удалено скачанных треков: ${result.deleted}"
+                    else "Удалено: ${result.deleted}. Осталось на диске: ${result.remaining}"
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -525,6 +528,8 @@ class DownloadManager(
     /**
      * ⚡ Гарантирует наличие файла трека на диске с возможностью использования уже предзагруженного BatchTrackDownloadInfo
      */
+    internal val defaultDownloadQuality: String get() = getSelectedQuality()
+
     suspend fun ensureTrackFileWithInfo(
         trackId: String,
         trackTitle: String,
@@ -532,7 +537,8 @@ class DownloadManager(
         batchInfo: BatchTrackDownloadInfo? = null,
         albumTitle: String? = null,
         year: String? = null,
-        coverUri: String? = null
+        coverUri: String? = null,
+        quality: String = getSelectedQuality()
     ): String? {
         if (trackId.startsWith("local:")) {
             val localPath = trackId.removePrefix("local:")
@@ -544,7 +550,6 @@ class DownloadManager(
 
         var streamBuffer: StreamedAudioBuffer? = null
         return try {
-            val quality = getSelectedQuality()
             val cleanArtist = artistName.trim()
             val cleanTitle = trackTitle.trim()
             val qualityFolder = if (quality == "2") "HQ" else "LQ"
@@ -630,8 +635,7 @@ class DownloadManager(
     /**
      * ⚡ Запрос ссылок аудиопотоков батчем (порциями до 10 треков)
      */
-    suspend fun getBatchTrackDownloadInfo(trackIds: List<String>): Map<String, BatchTrackDownloadInfo> {
-        val quality = getSelectedQuality()
+    suspend fun getBatchTrackDownloadInfo(trackIds: List<String>, quality: String = getSelectedQuality()): Map<String, BatchTrackDownloadInfo> {
         return repository.getBatchTrackDownloadInfo(trackIds, quality = quality)
     }
 

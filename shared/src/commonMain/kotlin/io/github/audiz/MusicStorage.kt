@@ -169,6 +169,10 @@ expect fun clearPlaylistsCache(basePath: String): Int
 /** Удалить все скачанные треки из папок HQ, LQ и корневой директории */
 expect fun clearAllDownloadedMusic(basePath: String): Int
 
+internal data class MusicDeletionResult(val deleted: Int, val remaining: Int)
+
+internal expect suspend fun clearDownloadsWithConfirmation(basePath: String): MusicDeletionResult
+
 /** Дописать строку лога в файл отладки */
 expect fun appendLogToFile(line: String)
 

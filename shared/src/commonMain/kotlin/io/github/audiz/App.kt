@@ -12,6 +12,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import io.github.audiz.ui.downloadQualityOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1767,6 +1771,45 @@ fun App() {
                 )
             }
 
+            searchViewModel.pendingBatchDownload?.let { request ->
+                var quality by remember(request) { mutableStateOf(searchViewModel.selectedQuality) }
+                AppAlertDialog(
+                    onDismissRequest = searchViewModel::dismissBatchDownload,
+                    title = { Text("Качество скачивания") },
+                    text = {
+                        Column(Modifier.selectableGroup()) {
+                            downloadQualityOptions.forEach { option ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .selectable(
+                                            selected = quality == option.id,
+                                            role = Role.RadioButton,
+                                            onClick = { quality = option.id }
+                                        )
+                                        .heightIn(min = 48.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = quality == option.id, onClick = null)
+                                    Column(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                                        Text(option.title)
+                                        option.description?.let {
+                                            Text(it, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { searchViewModel.confirmBatchDownload(quality) }) {
+                            Text("Скачать")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = searchViewModel::dismissBatchDownload) { Text("Отмена") }
+                    }
+                )
+            }
             if (showSleepTimerDialog) {
                 SleepTimerDialog(
                     state = searchViewModel.sleepTimerState,
@@ -2381,6 +2424,8 @@ private fun TracksScreenLayer(
             isTrackInPlaylist = { track -> searchViewModel.isTrackInAnyPlaylist(track) },
             title = title,
             onRefresh = refreshClick,
+            onPullRefresh = coordinator.refreshPlaylist
+                ?: refreshClick?.takeIf { coordinator.isDownloadedTracksScreen && !isViewingWaveQueue },
             onDeleteTrack = { trackId, trackTitle, artistName ->
                 val matched = tracks.firstOrNull {
                     it.realId == trackId || it.id == trackId

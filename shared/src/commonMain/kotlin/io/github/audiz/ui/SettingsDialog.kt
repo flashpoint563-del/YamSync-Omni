@@ -872,13 +872,12 @@ private fun SettingsStoragePage(
 
     SettingsSection("Качество скачивания")
     SettingsGroup {
-        SettingsChoice("Экономное", state.selectedQuality == "1", "Меньше трафика и места на диске") {
-            actions.onSaveQuality("1")
+        downloadQualityOptions.forEachIndexed { index, option ->
+            if (index > 0) SettingsDivider()
+            SettingsChoice(option.title, state.selectedQuality == option.id, option.description) {
+                actions.onSaveQuality(option.id)
+            }
         }
-        SettingsDivider()
-        SettingsChoice("Сбалансированное", state.selectedQuality == "3") { actions.onSaveQuality("3") }
-        SettingsDivider()
-        SettingsChoice("Максимальное", state.selectedQuality == "2", "FLAC / HQ") { actions.onSaveQuality("2") }
     }
 
     SettingsMatteCard(contentPadding = PaddingValues(14.dp)) {
@@ -1683,3 +1682,12 @@ private fun OmniBrandIconBadge(size: Dp) {
         )
     }
 }
+
+
+internal data class DownloadQualityOption(val id: String, val title: String, val description: String? = null)
+
+internal val downloadQualityOptions = listOf(
+    DownloadQualityOption("1", "Экономное", "Меньше трафика и места на диске"),
+    DownloadQualityOption("3", "Сбалансированное"),
+    DownloadQualityOption("2", "Максимальное", "FLAC / HQ")
+)

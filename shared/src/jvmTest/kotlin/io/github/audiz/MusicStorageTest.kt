@@ -8,20 +8,44 @@ import java.io.File
 class MusicStorageTest {
 
     @Test
-    fun testScanDownloadedTracks() {
-        val defaultDir = getDefaultMusicDir()
-        println("Testing scan on default directory: $defaultDir")
-        val tracks = scanDownloadedTracks(defaultDir)
-        println("Found ${tracks.size} tracks from disk:")
-        tracks.forEachIndexed { i, track ->
-            val artist = track.artists.firstOrNull()?.name ?: "Unknown"
-            val album = track.albums.firstOrNull()?.title ?: ""
-            println("  #${i + 1}: $artist — ${track.title} [${track.durationMs}ms] ($album) id=${track.id}")
+    fun partialDeletionKeepsUnconfirmedDownloadsIndexed() {
+        val root = kotlin.io.path.createTempDirectory("downloads").toFile()
+        try {
+            val direct = root.resolve("direct.mp3").apply { createNewFile() }
+            val old = root.resolve("HQ/old.flac").apply { parentFile.mkdirs(); createNewFile() }
+            val kept = root.resolve("HQ/kept.mp3").apply { createNewFile() }
+            val playlist = root.resolve("playlist.json").apply { createNewFile() }
+            registerYandexTrackFile(root.path, old.path, "1")
+            registerYandexTrackFile(root.path, kept.path, "2")
+
+            val result = deleteDownloads(root.path, delete = { it == direct && it.delete() }) { failed ->
+                assertEquals(setOf(old, kept), failed.map(::File).toSet())
+                assertTrue(old.delete())
+            }
+
+            assertEquals(MusicDeletionResult(2, 1), result)
+            assertEquals(mapOf(kept.invariantSeparatorsPath to "2"), loadYandexTrackIndex(root.path))
+            assertTrue(playlist.exists())
+            assertTrue(kept.exists())
+        } finally {
+            root.deleteRecursively()
         }
-        if (File(defaultDir).exists()) {
-            assertTrue(tracks.isNotEmpty(), "Tracks should not be empty if defaultDir exists")
-            assertTrue(tracks.all { it.id.startsWith("local:") }, "All tracks should have local: prefix")
-            assertTrue(tracks.all { it.title.isNotBlank() }, "All tracks should have non-blank title")
+    }
+
+
+    @Test
+    fun testScanDownloadedTracks() {
+        val root = kotlin.io.path.createTempDirectory("download-scan").toFile()
+        try {
+            assertTrue(scanDownloadedTracks(root.path).isEmpty())
+            val file = root.resolve("HQ/Artist - Song.mp3")
+            file.parentFile.mkdirs()
+            file.writeText("ID3dummycontent")
+            val track = scanDownloadedTracks(root.path).single()
+            assertTrue(track.id.startsWith("local:"))
+            assertTrue(track.title.isNotBlank())
+        } finally {
+            root.deleteRecursively()
         }
     }
 
