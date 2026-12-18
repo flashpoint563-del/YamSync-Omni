@@ -37,6 +37,7 @@ object AppConfigKeys {
     const val ENABLE_CENSOR_BYPASS = "enable_censor_bypass"
     const val SHOW_SOURCE_BADGES = "show_source_badges"
     const val TRACK_SOURCE_OVERRIDES = "track_source_overrides"
+    const val LAST_PLAYBACK_POSITION = "last_playback_position"
     const val LAST_PLAYBACK_SESSION = "last_playback_session"
     const val UI_WATCHDOG_ENABLED = "ui_watchdog_enabled"
     const val SHOW_AI_LABELS = "show_ai_labels"

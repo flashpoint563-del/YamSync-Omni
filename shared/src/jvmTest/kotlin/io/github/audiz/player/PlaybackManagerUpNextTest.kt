@@ -24,6 +24,7 @@ class PlaybackManagerUpNextTest {
     private val x = FullTrackInfo(id = "local:/queued.wav", title = "Queued", durationMs = 123456, coverUri = "cover")
 
     private fun fixture(tracks: List<FullTrackInfo> = listOf(a, b, c), block: (PlaybackManager) -> Unit) {
+        val previousPosition = loadAppConfig(AppConfigKeys.LAST_PLAYBACK_POSITION)
         val previousShuffle = loadAppConfig(AppConfigKeys.PLAYER_SHUFFLE)
         val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())
         val manager = PlaybackManager(scope, MusicRepository(), getMusicStoragePath = { "" },
@@ -35,7 +36,22 @@ class PlaybackManagerUpNextTest {
         } finally {
             manager.release()
             scope.cancel()
+            saveAppConfig(AppConfigKeys.LAST_PLAYBACK_POSITION, previousPosition.orEmpty())
             saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, previousShuffle.orEmpty())
+        }
+    }
+
+    @Test
+    fun restoresPositionOnlyForMatchingUnfinishedTrack() = fixture { first ->
+        first.setInitialTrack(x)
+        first.seekTo(42_000L)
+        fixture { reopened ->
+            assertEquals(0L, reopened.positionMs)
+            reopened.setInitialTrack(x)
+            assertFalse(reopened.isPlaying)
+            assertEquals(42_000L, reopened.positionMs)
+            reopened.setInitialTrack(x.copy(durationMs = 42_000L))
+            assertEquals(0L, reopened.positionMs)
         }
     }
 
@@ -119,6 +135,7 @@ class PlaybackManagerUpNextTest {
         var waveFinishedCalls = 0
         val reportedFinished = mutableListOf<String?>()
         val playedWaveIndexes = mutableListOf<Int>()
+        val previousPosition = loadAppConfig(AppConfigKeys.LAST_PLAYBACK_POSITION)
         val previousShuffle = loadAppConfig(AppConfigKeys.PLAYER_SHUFFLE)
         val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())
         val manager = PlaybackManager(scope, MusicRepository(), getMusicStoragePath = { "" },
@@ -155,6 +172,7 @@ class PlaybackManagerUpNextTest {
         } finally {
             manager.release()
             scope.cancel()
+            saveAppConfig(AppConfigKeys.LAST_PLAYBACK_POSITION, previousPosition.orEmpty())
             saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, previousShuffle.orEmpty())
         }
     }

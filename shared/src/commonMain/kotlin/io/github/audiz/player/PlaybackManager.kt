@@ -534,6 +534,7 @@ class PlaybackManager(
                         positionMs = audioPlayer.getCurrentPositionMs()
                         audioPlayer.pause()
                         isPaused = true
+                        savePosition()
                         wasInterruptedBySystem = canResume
                         systemMediaControls.updatePlaybackState(isPlaying = false, isPaused = true, positionMs)
                     }
@@ -731,6 +732,7 @@ class PlaybackManager(
             if (livePos > 0L) positionMs = livePos
             audioPlayer.pause()
             isPaused = true
+            savePosition()
             systemMediaControls.updatePlaybackState(false, true, positionMs)
         }
         resetLoadingFlags()
@@ -759,7 +761,26 @@ class PlaybackManager(
         isPaused = paused
     }
 
+    private var savedPosition = loadAppConfig(AppConfigKeys.LAST_PLAYBACK_POSITION)
+
+    private fun savePosition(position: Long = positionMs) {
+        val id = trackId ?: return
+        val value = "${position.coerceAtLeast(0L)}:$id"
+        if (value == savedPosition) return
+        saveAppConfig(AppConfigKeys.LAST_PLAYBACK_POSITION, value)
+        savedPosition = value
+    }
+
+    private fun restoredPosition(track: FullTrackInfo): Long {
+        val saved = savedPosition ?: return 0L
+        val id = saved.substringAfter(':', "")
+        if (id != track.id && id != track.realId) return 0L
+        val position = saved.substringBefore(':').toLongOrNull() ?: return 0L
+        return position.takeIf { it > 0L && (track.durationMs <= 0L || it < track.durationMs) } ?: 0L
+    }
+
     fun stopPlayback() {
+        if (isPlaying && !isPaused) savePosition(getLivePositionMs())
         cancelSleepTimer(notify = false)
         wasInterruptedBySystem = false
         hasTriggeredAutoAdvance = false
@@ -815,6 +836,7 @@ class PlaybackManager(
             audioPlayer.setLeadingSilenceSkipArmed(false)
             audioPlayer.seekTo(safePos)
             positionMs = safePos
+            savePosition()
             systemMediaControls.updatePlaybackState(isPlaying, isPaused, safePos)
         } catch (t: Throwable) {
             println("PlaybackManager: Ошибка seekTo: ${t.message}")
@@ -834,6 +856,7 @@ class PlaybackManager(
             positionMs = audioPlayer.getCurrentPositionMs()
             audioPlayer.pause()
             isPaused = true
+            savePosition()
             systemMediaControls.updatePlaybackState(false, true, positionMs)
         } else if (isPaused) {
             audioPlayer.resume()
@@ -881,7 +904,7 @@ class PlaybackManager(
         artistName = track.artists.joinToString { it.name }.ifBlank { "Unknown Artist" }
         albumId = track.albums.firstOrNull()?.id
         durationMs = track.durationMs
-        positionMs = 0L
+        positionMs = restoredPosition(track)
         coverUri = track.coverUri
         resetBitrate()
         audioFormat = formatFromFilePath(track.id)
@@ -1098,6 +1121,9 @@ class PlaybackManager(
         queueSelection: Boolean = false,
         startPositionMs: Long = 0L
     ) {
+        val initialPosition = if (startPositionMs == 0L && !isPlaying && !isPaused &&
+            !isManualSelection && source == TrackPlaySource.PLAY && targetTrackId == trackId
+        ) positionMs else startPositionMs
         val resolvedTrackInfo = findTrackInfo(targetTrackId)
         val trackCtx = resolveTrackPlaybackContext(
             trackId = targetTrackId,
@@ -1226,7 +1252,7 @@ class PlaybackManager(
                     isCurrentTrackHQ = (selectedQuality == "2") &&
                         (existingFilePath.contains("HQ", ignoreCase = true) || existingFilePath.endsWith(".flac", ignoreCase = true))
                     audioFormat = formatFromFilePath(existingFilePath)
-                    val seekTarget = startPositionMs.coerceAtLeast(0L)
+                    val seekTarget = initialPosition.coerceAtLeast(0L)
                     pendingStartPositionMs = seekTarget
                     positionMs = seekTarget
                     durationMs = knownDuration
@@ -1319,7 +1345,7 @@ class PlaybackManager(
                     albumId = resolvedAlbumId
                     trackTitle = cleanTitle
                     artistName = cleanArtist
-                    val seekTarget = startPositionMs.coerceAtLeast(0L)
+                    val seekTarget = initialPosition.coerceAtLeast(0L)
                     pendingStartPositionMs = seekTarget
                     positionMs = seekTarget
                     durationMs = knownDuration
@@ -1391,7 +1417,7 @@ class PlaybackManager(
                 trackTitle = cleanTitle
                 artistName = cleanArtist
 
-                val seekTarget = startPositionMs.coerceAtLeast(0L)
+                val seekTarget = initialPosition.coerceAtLeast(0L)
                 pendingStartPositionMs = seekTarget
                 positionMs = seekTarget
                 durationMs = knownDuration
@@ -1713,9 +1739,11 @@ class PlaybackManager(
     }
 
     private fun startProgressPolling() {
+        savePosition()
         progressJob?.cancel()
         trackStartSystemTime = currentTimeMillis()
         progressJob = scope.launch {
+            var lastSavedPosition = positionMs
             var hasStartedPlaying = false
             var checksWithoutPlaying = 0
 
@@ -1735,6 +1763,10 @@ class PlaybackManager(
                         } catch (_: Throwable) {}
                     } else if (!isSeeking) {
                         positionMs = audioPlayer.getCurrentPositionMs()
+                    }
+                    if (kotlin.math.abs(positionMs - lastSavedPosition) >= 5_000L) {
+                        savePosition()
+                        lastSavedPosition = positionMs
                     }
                     if (positionMs > 0L) transitionLead.onAudioAdvancing()
                     val audioDur = audioPlayer.getDurationMs()
@@ -1843,6 +1875,7 @@ class PlaybackManager(
                         println("PlaybackManager: Воспроизведение остановлено в середине трека -> синхронизируем паузу")
                         positionMs = currentPos
                         isPaused = true
+                        savePosition()
                         systemMediaControls.updatePlaybackState(isPlaying = false, isPaused = true, positionMs)
                         break
                     }
@@ -1970,6 +2003,7 @@ class PlaybackManager(
             acquirePlaybackWakeLock()
 
             progressJob?.cancel()
+            if (isNaturalCompletion) savePosition(0L)
             val prevId = trackId
             val prevTitle = trackTitle
             val prevArtist = artistName
@@ -2626,6 +2660,7 @@ class PlaybackManager(
     }
 
     fun release() {
+        if (isPlaying && !isPaused) savePosition(getLivePositionMs())
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         preloadJob?.cancel()
