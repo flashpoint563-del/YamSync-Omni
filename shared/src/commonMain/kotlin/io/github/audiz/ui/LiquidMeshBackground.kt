@@ -148,6 +148,7 @@ class LiquidMeshMotionState internal constructor(
     internal val bassState: State<Float> = mutableFloatStateOf(0f),
     internal val midsState: State<Float> = mutableFloatStateOf(0f),
     internal val trebleState: State<Float> = mutableFloatStateOf(0f),
+    internal val loadScale: State<Float> = mutableFloatStateOf(1f),
 ) {
     val phase: Float get() = phaseState.value
     val vibrancy: Float get() = vibrancyState.value
@@ -194,9 +195,13 @@ fun rememberLiquidMeshMotionState(
     val fluidBassState = remember { mutableFloatStateOf(0f) }
     val fluidBassFloorState = remember { mutableFloatStateOf(0f) }
 
+    val loadScale = remember { mutableFloatStateOf(1f) }
     val frameRate by rememberUpdatedState(inkFrameRate)
     LaunchedEffect(preview) {
         var nextInkFrame = 0L
+        var sampleTime = 0L
+        var frames = 0
+        var healthyWindows = 0
         var lastRenderedNanos = 0L
         var lastRenderMark: TimeMark? = null
         var momentum = 0f
@@ -222,6 +227,9 @@ fun rememberLiquidMeshMotionState(
 
         while (true) {
             if (!shouldTick()) {
+                sampleTime = 0L
+                frames = 0
+                nextInkFrame = 0L
                 lastRenderedNanos = 0L
                 lastRenderMark = null
                 snapshotFlow { shouldTick() }.first { it }
@@ -238,6 +246,7 @@ fun rememberLiquidMeshMotionState(
                 flowProgress in 0.001f..0.999f
             val targetIntervalNs = when {
                 isFluidStyle && preview -> 66_000_000L
+                isFluidStyle && loadScale.floatValue <= .55f -> 33_333_333L
                 isFluidStyle -> 1_000_000_000L / frameRate.fps
                 isTransitionPhase -> TRANSITION_FRAME_INTERVAL_NS
                 else -> STEADY_FRAME_INTERVAL_NS
@@ -291,6 +300,22 @@ fun rememberLiquidMeshMotionState(
                         nextInkFrame = frameNanos
                     }
                     nextInkFrame += targetIntervalNs
+                    // Average presented intervals over two seconds. A single slow
+                    // frame or a brief transition should not lower the budget.
+                    sampleTime += elapsedNs
+                    frames++
+                    if (sampleTime >= 2_000_000_000L) {
+                        val mean = sampleTime / frames
+                        val scale = loadScale.floatValue
+                        healthyWindows = if (mean < targetIntervalNs * 1.10f) healthyWindows + 1 else 0
+                        loadScale.floatValue = when {
+                            mean > targetIntervalNs * 1.23f -> (scale - .16f).coerceAtLeast(.52f)
+                            healthyWindows >= 4 -> (scale + .08f).coerceAtMost(1f)
+                            else -> scale
+                        }
+                        frames = 0
+                        sampleTime = 0L
+                    }
                 } else if (elapsedNs < minGuardNs) {
                     return@withInfiniteAnimationFrameNanos
                 }
@@ -465,6 +490,7 @@ fun rememberLiquidMeshMotionState(
             bassState = displacement,
             midsState = mids,
             trebleState = treble,
+            loadScale = loadScale,
         )
     }
 }
@@ -886,3 +912,16 @@ internal fun LiquidMeshFallbackCanvas(
 }
 
 internal class InkPalette(val key: Any?, val previous: List<Color>)
+
+internal class InkScene(val budget: () -> Float, val opaqueBounds: () -> androidx.compose.ui.geometry.Rect?)
+internal val LocalInkScene = androidx.compose.runtime.compositionLocalOf<InkScene?> { null }
+
+internal data class InkLimits(
+    val visible: Boolean = true,
+    val scale: Float = 1f,
+    val capFrames: Boolean = false
+)
+
+@Composable
+internal expect fun rememberInkLimits(): InkLimits
+internal expect fun isOpaqueInkCover(image: ImageBitmap): Boolean

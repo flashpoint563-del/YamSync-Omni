@@ -69,7 +69,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     private val density = FloatArray(size)
     val fibers = FloatArray(size)
     private val random = Random(seed)
-    val flecks = FloatArray(if (width >= 40) 5600 else 640) { random.nextFloat() }
+    val flecks = FloatArray(if (width >= 32) 2400 else 640) { random.nextFloat() }
     private val momentum = FloatArray(flecks.size)
     val exchangedMass = DoubleArray(pigments.size)
 
@@ -113,14 +113,16 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
         for (y in 1 until height - 1) for (x in 1 until width - 1) block(y * width + x, x, y)
     }
 
+    fun needsStep(seconds: Float) = accumulator + seconds >= STEP
+
     fun advance(seconds: Float, bass: Float, energy: Float) {
         accumulator += seconds.coerceIn(0f, .10f)
         while (accumulator >= STEP) {
             accumulator -= STEP
-            strength += (bass - strength) * .15f
+            strength += (bass - strength) * .216f
             time += STEP
-            shear += (energy - shear) * .12f
-            travel += (.32f + .11f * strength) / 48f
+            shear += (energy - shear) * .175f
+            travel += (.32f + .11f * strength) / 32f
             current.observe(time, width, height, flowX, flowY)
             current.update(time, strength, shear)
             feed()
@@ -140,6 +142,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             pigments.forEachIndexed { index, dye ->
                 transport(dye, index)
                 transport(dye, index)
+                dampInkChecks(dye, width, height, scratch, .055f)
             }
         }
     }
@@ -199,7 +202,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             release = 1f
             pearlAt = time + 18f + random.nextFloat() * 28f
         }
-        release *= .978f
+        release *= .967f
         interior { i, x, y ->
             val sx = (x - flowX[i]).coerceIn(.01f, width - 1.01f)
             val sy = (y - flowY[i]).coerceIn(.01f, height - 1.01f)
@@ -214,11 +217,11 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             val shearRate = flowX[i + width] - flowX[i - width] + flowY[i + 1] - flowY[i - 1]
             val stretch = flowX[i + 1] - flowX[i - 1] - flowY[i + width] + flowY[i - width]
             val strain = kotlin.math.sqrt(shearRate * shearRate + stretch * stretch)
-            nextFolds[i] = (sample(folds, sx, sy) * .966f +
+            nextFolds[i] = (sample(folds, sx, sy) * .949f +
                 strain * (.066f + .22f * interfaceStrength[i])).coerceIn(0f, 1f)
             scratch[i] = sample(fibers, sx, sy)
             val old = sample(fresh, sx, sy)
-            nextFresh[i] = old + (1f - old) * .006f
+            nextFresh[i] = old + (1f - old) * .009f
             val c = sample(cells, sx, sy)
             val growth = if (time > growUntil) -.022f else .046f
             nextCells[i] = (c + .016f * laplacian(cells, i) +
@@ -231,7 +234,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
         interior { i, _, _ ->
             deep[i] = nextDeep[i]
             surface[i] = nextSurface[i]
-            folds[i] = nextFolds[i]
+            folds[i] = nextFolds[i] + .075f * laplacian(nextFolds, i)
             fresh[i] = nextFresh[i]
             cells[i] = nextCells[i]
         }
@@ -291,7 +294,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     private fun channel() {
         val w = width - 2f
         val h = height - 2f
-        val rate = .36f * (scale / 48f).coerceIn(.5f, 1f) * h * current.speed
+        val rate = .36f * (scale / 32f).coerceIn(.5f, 1.25f) * h * current.speed
         val phase = origin + time * .115f
         val left = .30f + .14f * sin(phase)
         val right = .70f + .14f * cos(phase * .82f)
@@ -395,8 +398,14 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             }
             if (x == width - 2) nextU[i] = 0f
             if (y == height - 2) nextV[i] = 0f
+        }
+        // Filter before projection so the pressure solve accounts for the correction.
+        dampInkChecks(nextU, width - 1, height, scratch, .045f, width)
+        dampInkChecks(nextV, width, height - 1, scratch, .045f)
+        interior { i, _, _ ->
             divergence[i] = nextU[i] - nextU[i - 1] + nextV[i] - nextV[i - width]
         }
+        dampInkChecks(pressure, width, height, scratch, .04f)
         // Warm-start the pressure solve from the previous frame.
         repeat(8) {
             interior { i, x, y ->
@@ -487,7 +496,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     }
 
     private companion object {
-        const val STEP = 1f / 30f
+        const val STEP = 1f / 20f
     }
 }
 
@@ -499,4 +508,31 @@ internal fun inkElapsed(delta: Float): Float =
 internal fun inkFleckFade(x: Float, y: Float): Float {
     val t = (minOf(x, y, 1f - x, 1f - y) * 24f).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
+}
+
+// Only exchange the gap between strictly separated diagonals. Each cell belongs
+// to at most four blocks, so a gain <= 1/8 cannot reverse a uniform checkerboard.
+internal fun dampInkChecks(
+    field: FloatArray, width: Int, height: Int, delta: FloatArray, gain: Float, stride: Int = width
+) {
+    delta.fill(0f)
+    for (y in 1 until height - 2) for (x in 1 until width - 2) {
+        val i = y * stride + x
+        val j = i + stride
+        val a = field[i]
+        val b = field[i + 1]
+        val c = field[j]
+        val d = field[j + 1]
+        val gap = if (a > b) minOf(a, d) - maxOf(b, c) else minOf(b, c) - maxOf(a, d)
+        if (gap <= 0f) continue
+        val transfer = if (a > b) gain * gap else -gain * gap
+        delta[i] -= transfer
+        delta[j + 1] -= transfer
+        delta[i + 1] += transfer
+        delta[j] += transfer
+    }
+    for (y in 1 until height - 1) for (x in 1 until width - 1) {
+        val i = y * stride + x
+        field[i] += delta[i]
+    }
 }

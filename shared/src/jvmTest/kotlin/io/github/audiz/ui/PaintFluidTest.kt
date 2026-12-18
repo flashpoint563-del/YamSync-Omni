@@ -6,6 +6,27 @@ import kotlin.test.assertTrue
 
 class PaintFluidTest {
     @Test
+    fun checkerDampingPreservesMassAndHalo() {
+        val field = FloatArray(64) { ((it / 8 + it % 8) % 2).toFloat() }
+        val original = field.copyOf()
+        dampInkChecks(field, 8, 8, FloatArray(64), .055f)
+        assertEquals(original.sum(), field.sum(), .0001f)
+        assertTrue(field.all { it in 0f..1f })
+        assertTrue(field[27] > .2f && field[28] < .8f)
+        for (i in field.indices) {
+            if (i / 8 !in 1..6 || i % 8 !in 1..6) assertEquals(original[i], field[i])
+        }
+    }
+
+    @Test
+    fun checkerDampingLeavesSharpSlantedEdgesUntouched() {
+        val field = FloatArray(64) { if (it % 8 >= it / 8) 1f else 0f }
+        val original = field.copyOf()
+        dampInkChecks(field, 8, 8, FloatArray(64), .055f)
+        assertTrue(original.contentEquals(field))
+    }
+
+    @Test
     fun eachPigmentAccountsForInflowAndOutflowUnderImpulses() {
         val fluid = PaintFluid(32, 54, 17)
         fun mass(dye: FloatArray) = (1..52).sumOf { y ->
@@ -95,7 +116,7 @@ class PaintFluidTest {
     @Test
     fun slowCoastUsesEveryFractionOfTheStep() {
         val fluid = PaintFluid(24, 40, 4)
-        fluid.advance(1f / 30f, .5f, .5f)
+        fluid.advance(.05f, .5f, .5f)
         val before = fluid.travel
         repeat(24) {
             val fraction = fluid.fraction

@@ -44,3 +44,8 @@ internal actual fun LiquidMeshSurface(
         modifier = modifier
     )
 }
+
+@Composable
+internal actual fun rememberInkLimits() = InkLimits()
+
+internal actual fun isOpaqueInkCover(image: androidx.compose.ui.graphics.ImageBitmap) = false

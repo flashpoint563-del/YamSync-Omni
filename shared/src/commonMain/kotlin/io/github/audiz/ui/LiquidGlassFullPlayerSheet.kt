@@ -49,6 +49,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -363,12 +365,49 @@ fun LiquidGlassFullPlayerSheet(
                 animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
                 label = "lyricsProgress"
             )
+            val ink = state.playerBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
+            val limits = if (ink) rememberInkLimits() else InkLimits()
+            var coverLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            var backgroundLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            var coverReady by remember(state.coverUri, coverBitmap, state.isLyricsVisible, ink) {
+                mutableStateOf(false)
+            }
+            LaunchedEffect(state.coverUri, coverBitmap, state.isLyricsVisible, ink) {
+                if (ink && !state.isLyricsVisible && coverBitmap != null && isOpaqueInkCover(coverBitmap)) {
+                    kotlinx.coroutines.delay(500)
+                    coverReady = true
+                }
+            }
             val meshMotionState = rememberLiquidMeshMotionState(
                 isPlaying = isTrackPlaying,
-                isActiveProvider = { !isMorphing || readProgress() > 0.04f },
+                isActiveProvider = {
+                    (!isMorphing || readProgress() > 0.04f) && (!ink || (limits.visible && !state.isConfigActive))
+                },
                 resetKey = state.coverUri,
-                inkFrameRate = state.inkFrameRate,
+                inkFrameRate = if (limits.capFrames || state.isQueueOpen || isMorphing || state.isLyricsVisible)
+                    InkFrameRate.FPS_30 else state.inkFrameRate,
                 backgroundStyle = state.playerBackgroundStyle
+            )
+            val scene = InkScene(
+                budget = {
+                    val visible = when {
+                        state.isQueueOpen -> .25f
+                        isMorphing -> .30f
+                        else -> 1f - .60f * lyricsProgress
+                    }
+                    visible * minOf(limits.scale, meshMotionState.loadScale.value)
+                },
+                opaqueBounds = {
+                    val bg = backgroundLayout
+                    val art = coverLayout
+                    if (coverReady && bg != null && art != null && bg.isAttached && art.isAttached &&
+                        readProgress() >= .999f && readBounce() == 0f && coverOffsetX.value == 0f &&
+                        playPauseScale == 1f && lyricsProgress == 0f) {
+                        val rect = bg.localBoundingBoxOf(art, clipBounds = false)
+                        val margin = with(density) { 16.dp.toPx() }
+                        rect.deflate(margin).takeUnless { it.isEmpty }
+                    } else null
+                }
             )
             val meshColor1 = ambilightPalette?.topLeft ?: ambilightPalette?.dominant1 ?: ambilightPalette?.left
             val meshColor2 = ambilightPalette?.topRight ?: ambilightPalette?.dominant2 ?: ambilightPalette?.right
@@ -385,34 +424,37 @@ fun LiquidGlassFullPlayerSheet(
                         translationY = if (morphing) dropletTopYProvider() else 0f
                     }
             Box(modifier = backgroundPlacement.hazeSource(state = sheetBgHazeState)) {
-                LiquidMeshBackground(
-                    color1 = meshColor1,
-                    color2 = meshColor2,
-                    color3 = meshColor3,
-                    isPlaying = isTrackPlaying,
-                    isDark = isDark,
-                    isActiveProvider = { !isMorphing || readProgress() > 0.04f },
-                    color4 = meshColor4,
-                    meshColors = ambilightPalette?.meshColors.orEmpty(),
-                    fluidAccents = ambilightPalette?.fluidAccents.orEmpty(),
-                    resetKey = state.coverUri,
-                    patternSeedKey = Triple(state.coverUri, state.trackTitle, state.artistName),
-                    reversePour = state.lastTrackChange?.source == io.github.audiz.TrackPlaySource.PREV,
-                    motionState = meshMotionState,
-                    inkQuality = state.inkQuality,
-                    intensityProvider = { 1f - lyricsProgress * 0.24f },
-                    lyricsProgressProvider = { lyricsProgress },
-                    backgroundStyle = state.playerBackgroundStyle,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val bf = if (readProgress() < 0.999f) 0f else readBounce()
-                            val s = 1.06f - bf * 0.14f
-                            scaleX = s
-                            scaleY = s
-                            translationY = bf * 64.dp.toPx()
-                        }
-                )
+                CompositionLocalProvider(LocalInkScene provides scene) {
+                    LiquidMeshBackground(
+                        color1 = meshColor1,
+                        color2 = meshColor2,
+                        color3 = meshColor3,
+                        isPlaying = isTrackPlaying,
+                        isDark = isDark,
+                        isActiveProvider = { !isMorphing || readProgress() > 0.04f },
+                        color4 = meshColor4,
+                        meshColors = ambilightPalette?.meshColors.orEmpty(),
+                        fluidAccents = ambilightPalette?.fluidAccents.orEmpty(),
+                        resetKey = state.coverUri,
+                        patternSeedKey = Triple(state.coverUri, state.trackTitle, state.artistName),
+                        reversePour = state.lastTrackChange?.source == io.github.audiz.TrackPlaySource.PREV,
+                        motionState = meshMotionState,
+                        inkQuality = state.inkQuality,
+                        intensityProvider = { 1f - lyricsProgress * 0.24f },
+                        lyricsProgressProvider = { lyricsProgress },
+                        backgroundStyle = state.playerBackgroundStyle,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val bf = if (readProgress() < 0.999f) 0f else readBounce()
+                                val s = 1.06f - bf * 0.14f
+                                scaleX = s
+                                scaleY = s
+                                translationY = bf * 64.dp.toPx()
+                            }
+                            .onGloballyPositioned { backgroundLayout = it }
+                    )
+                }
 
                 // Мягкий Ambilight-ореол без вспышек (только для стиля «Шёлк», чтобы не замутнять «Жидкие краски»)
                 if (state.playerBackgroundStyle != PlayerBackgroundStyle.FLUID_GLITTER) {
@@ -770,6 +812,7 @@ fun LiquidGlassFullPlayerSheet(
                                         cameraDistance = 16f * density.density
                                         alpha = 1f - (abs(dragFraction) * 0.20f).coerceIn(0f, 0.3f)
                                     }
+                                    .onGloballyPositioned { coverLayout = it }
                                     .then(coverGestureModifier),
                                 contentAlignment = Alignment.Center
                             ) {

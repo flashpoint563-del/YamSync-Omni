@@ -1,0 +1,31 @@
+package io.github.audiz.ui
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class FluidReconstructionTest {
+    @Test
+    fun preservesNodesAndReconstructsQuadraticSurface() {
+        val grid = InkReconstruction(5, 4)
+        val src = FloatArray(20) { i -> ((i % 5) * (i % 5) + (i / 5) * (i / 5)).toFloat() }
+        val dst = FloatArray(9 * 7)
+        grid.expand(src, dst)
+        for (y in 0..3) for (x in 0..4) assertEquals(src[y * 5 + x], dst[2 * y * 9 + 2 * x])
+        assertEquals(4.5f, dst[3 * 9 + 3])
+    }
+
+    @Test
+    fun sharpEdgeHasNoHaloOrLeakFromPreviousLayer() {
+        val grid = InkReconstruction(4, 4)
+        val dst = FloatArray(49)
+        grid.expand(FloatArray(16) { if (it % 4 < 2) 0f else 1f }, dst)
+        for (i in dst.indices) assertEquals(when (i % 7) {
+            in 0..2 -> 0f
+            3 -> .5f
+            else -> 1f
+        }, dst[i])
+        grid.expand(FloatArray(16), dst)
+        assertTrue(dst.all { it == 0f })
+    }
+}

@@ -163,8 +163,8 @@ internal class InkCurrent(seed: Int) {
 
     fun update(time: Float, bass: Float, mids: Float) {
         val energy = bass * .55f + mids * .45f
-        quick += .052f * (energy - quick)
-        slow += .005f * (energy - slow)
+        quick += .077f * (energy - quick)
+        slow += .0075f * (energy - slow)
         if (time >= styleAt) {
             var next: Style
             do {
@@ -176,7 +176,7 @@ internal class InkCurrent(seed: Int) {
             transition = between(8f, 15f)
             styleAt = time + transition + between(9f, 23f)
         }
-        progress = (progress + 1f / (30f * transition)).coerceAtMost(1f)
+        progress = (progress + 1f / (20f * transition)).coerceAtMost(1f)
         val t = smooth(progress)
         mixing = lastStyle.mixing + t * (style.mixing - lastStyle.mixing)
         curl = lastStyle.curl + t * (style.curl - lastStyle.curl)

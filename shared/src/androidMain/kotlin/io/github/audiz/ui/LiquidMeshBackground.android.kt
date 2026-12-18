@@ -227,18 +227,11 @@ half3 dyeAt(float2 coord) {
     return mix(previousInk.eval(coord).rgb, currentInk.eval(coord).rgb, half(uBlend));
 }
 
-float hashInk(float2 p) {
-    float3 q = fract(p.xyx * float3(0.1031, 0.1030, 0.0973));
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
+uniform shader inkNoiseMap;
+uniform float2 inkGeometry;
 
-float inkNoise(float2 p) {
-    float2 tile = floor(p);
-    float2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hashInk(tile), hashInk(tile + float2(1.0, 0.0)), f.x),
-               mix(hashInk(tile + float2(0.0, 1.0)), hashInk(tile + 1.0), f.x), f.y);
+half inkNoise(float2 p) {
+    return inkNoiseMap.eval(p + 0.5).r;
 }
 
 half4 main(float2 fragCoord) {
@@ -247,7 +240,7 @@ half4 main(float2 fragCoord) {
     float liveMix = clamp((uVibrancy - 0.86) / 0.14, 0.0, 1.0);
     float detail = 1.0 - 0.64 * smoothstep(0.50, 0.88, uv.y);
 
-    float2 coord = uv * (uGrid - 3.0) + 1.5;
+    float2 coord = uv * (uGrid - 5.0) + 2.5;
     half3 material = dyeAt(coord + float2(0.0, uGrid.y * 3.0));
     half3 layers = dyeAt(coord + float2(0.0, uGrid.y * 4.0));
     float under = float(layers.r) - 0.5;
@@ -256,7 +249,7 @@ half4 main(float2 fragCoord) {
     float tracer = float(material.r) - 0.5;
     float cell = smoothstep(0.055, 0.30, float(material.g));
     half fresh = material.b;
-    float2 p = (uv - 0.5) * float2(1.0, clamp(uSize.y / uSize.x, 0.38, 2.08));
+    float2 p = (uv - 0.5) * float2(1.0, inkGeometry.x);
     // Anchor the fine structure in transported material coordinates.
     float2 fold = p * 0.32 + float2(tracer + 0.48 * under, veil - 0.37 * tracer);
     fold += float2(0.10, -0.16) * strain;
@@ -306,16 +299,17 @@ half4 main(float2 fragCoord) {
     mesh *= half(1.08 - 0.08 * concentration - 0.06 * strain);
     mesh += half3(0.045, 0.052, 0.056) * half((1.0 - smoothstep(0.15, 1.0, concentration)) * clouds);
     float mineral = inkNoise(float2(across * 5.3, fold.y * 2.0));
-    float fiber = inkNoise(float2(across * 24.0, fold.y * 3.6));
-    float silk = inkNoise(float2(across * 43.0, fold.y * 6.5));
+    half3 textureBands = inkNoiseMap.eval(float2(across * 32.0, fold.y * 5.2)).rgb;
+    half fiber = textureBands.g;
+    half silk = textureBands.b;
     float band = abs(fract(across * 2.12 + 0.37 * bend + 0.17 * mineral) - 0.5);
     float dust = 1.0 - smoothstep(0.006, 0.079, band);
-    float aa = clamp(2.12 / max(uSize.x, 1.0), 0.003, 0.030);
+    float aa = inkGeometry.y;
     float thread = (1.0 - smoothstep(0.001, 0.018 + aa, band)) * (0.018 / (0.018 + aa));
     float deposit = (dust * (0.14 + 0.50 * fiber) + thread * 0.32)
         * smoothstep(0.14, 0.75, mineral + 0.14 * silk);
     float shadow = 1.0 - smoothstep(0.0, 0.064, abs(band - 0.093));
-    float powder = inkNoise(float2(tracer + veil, under - tracer) * 32.0) - 0.5;
+    half powder = inkNoiseMap.eval(float2(tracer + veil, under - tracer) * 32.0).b - 0.5;
     float light = 0.25 * strand + 0.095 * powder + 0.15 * grain + 0.102 * (fiber - 0.5)
                 + 0.050 * (silk - 0.5) - 0.11 * shadow;
     mesh *= half(1.0 + detail * light);
@@ -350,6 +344,13 @@ half4 main(float2 fragCoord) {
     return half4(clamp(mesh, 0.0, 1.0), 1.0);
 }
 """
+
+// Hardware bilinear sampling replaces four procedural hashes per noise lookup.
+private val inkNoiseTile by lazy {
+    val random = kotlin.random.Random(1035)
+    val pixels = IntArray(256 * 256) { random.nextInt() or 0xff000000.toInt() }
+    Bitmap.createBitmap(pixels, 256, 256, Bitmap.Config.ARGB_8888)
+}
 
 private fun computeShimmerAccent(colors: List<Color>, baseColor: Color): Color {
     var best = colors.firstOrNull() ?: baseColor
@@ -395,6 +396,7 @@ internal actual fun LiquidMeshSurface(
 ) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val density = LocalDensity.current
+        val scene = LocalInkScene.current
         val activeShader = remember(backgroundStyle) {
             RuntimeShader(when (backgroundStyle) {
                 PlayerBackgroundStyle.SILK -> LIQUID_MESH_AGSL
@@ -402,11 +404,26 @@ internal actual fun LiquidMeshSurface(
             })
         }
         val fluid = if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
+            remember(activeShader) {
+                val noise = BitmapShader(inkNoiseTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+                noise.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+                activeShader.setInputShader("inkNoiseMap", noise)
+            }
             rememberPaintTextures(phaseProvider, bassProvider, energyProvider, inkSeed, palette, preview)
         } else null
         val paint = remember { Paint() }
-        val renderNode = remember { RenderNode("LiquidMeshBg") }
-        val blurState = remember { floatArrayOf(-1f) }
+        val renderNode = remember(backgroundStyle) {
+            RenderNode("LiquidMeshBg").apply {
+                // A plain display list replays at the parent resolution. Rasterize
+                // the shader into the budgeted layer before applying its scale.
+                if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
+                    setUseCompositingLayer(true, null)
+                    pivotX = 0f
+                    pivotY = 0f
+                }
+            }
+        }
+        val blurState = remember(backgroundStyle) { floatArrayOf(-1f) }
         val shimmerAccent = remember(colors, baseColor) { computeShimmerAccent(colors, baseColor) }
 
         Canvas(modifier = modifier.fillMaxSize()) {
@@ -421,8 +438,9 @@ internal actual fun LiquidMeshSurface(
             val hwAccelerated = nativeCanvas.isHardwareAccelerated
             val downscale = if (hwAccelerated) {
                 if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-                    val pixelScale = kotlin.math.sqrt((if (preview) 58000f else inkQuality.pixels.toFloat()) / (w * h))
-                    minOf(pixelScale, 350f * kotlin.math.sqrt(inkQuality.pixels.toFloat() / InkQuality.HIGH.pixels) / minOf(w, h), 1f)
+                    val budget = if (preview) 58000f else inkQuality.pixels * (scene?.budget() ?: 1f)
+                    val shortSide = 350f * kotlin.math.sqrt(budget / InkQuality.HIGH.pixels)
+                    minOf(kotlin.math.sqrt(budget / (w * h)), shortSide / minOf(w, h), 1f)
                 } else {
                     (440f / minOf(w, h)).coerceIn(0.25f, 1f)
                 }
@@ -451,6 +469,9 @@ internal actual fun LiquidMeshSurface(
                     val old = palette.previous[i]
                     activeShader.setFloatUniform("uOld$i", old.red, old.green, old.blue, 1f)
                 }
+                activeShader.setFloatUniform("inkGeometry",
+                    (targetH.toFloat() / targetW).coerceIn(.38f, 2.08f),
+                    (2.12f / targetW).coerceIn(.003f, .03f))
                 requireNotNull(fluid).bind(activeShader)
                 activeShader.setFloatUniform("uTreble", trebleProvider())
             }
@@ -468,8 +489,8 @@ internal actual fun LiquidMeshSurface(
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 if (nc.isHardwareAccelerated) {
-                    if (isFluidStyle) {
-                        val targetBlurScreenDp = 0.34f + 3.66f * currentLyricsT
+                    if (isFluidStyle && currentLyricsT > .01f) {
+                        val targetBlurScreenDp = 4f * currentLyricsT
                         val targetBlurScreenPx = targetBlurScreenDp * density.density
                         val nodeBlurPx = (targetBlurScreenPx * (targetW.toFloat() / w)).coerceIn(0.45f, 12f)
                         if (abs(blurState[0] - nodeBlurPx) > 0.06f) {
@@ -488,17 +509,29 @@ internal actual fun LiquidMeshSurface(
                     }
                     renderNode.setPosition(0, 0, targetW, targetH)
                     val recCanvas = renderNode.beginRecording(targetW, targetH)
+                    if (isFluidStyle && currentLyricsT == 0f) {
+                        scene?.opaqueBounds()?.let { rect ->
+                            recCanvas.clipOutRect(rect.left * targetW / w, rect.top * targetH / h,
+                                rect.right * targetW / w, rect.bottom * targetH / h)
+                        }
+                    }
                     recCanvas.drawRect(0f, 0f, targetW.toFloat(), targetH.toFloat(), paint)
                     renderNode.endRecording()
 
-                    nc.save()
-                    nc.scale(w / targetW.toFloat(), h / targetH.toFloat())
-                    nc.drawRenderNode(renderNode)
-                    nc.restore()
+                    if (isFluidStyle) {
+                        renderNode.scaleX = w / targetW
+                        renderNode.scaleY = h / targetH
+                        nc.drawRenderNode(renderNode)
+                    } else {
+                        nc.save()
+                        nc.scale(w / targetW, h / targetH)
+                        nc.drawRenderNode(renderNode)
+                        nc.restore()
+                    }
                 } else {
                     nc.drawRect(0f, 0f, w, h, paint)
                 }
-                fluid?.drawGrains(nc, w, h, trebleProvider(), currentIntensity)
+                fluid?.drawGrains(nc, w, h, trebleProvider(), currentIntensity, scene?.budget() ?: 1f)
             }
         }
     } else {
@@ -528,8 +561,14 @@ internal actual fun LiquidMeshSurface(
 // Three triplets of concentrations per atlas. Only the worker touches the
 // numerical buffers. Two completed states are sampled together by the GPU.
 @androidx.annotation.RequiresApi(33)
-private class PaintTextures(val width: Int, val height: Int, seed: Int) {
-    val fluid = PaintFluid(width, height, seed)
+private class PaintTextures(cols: Int, rows: Int, seed: Int) {
+    val fluid = PaintFluid(cols, rows, seed)
+    private val reconstruction = InkReconstruction(cols, rows)
+    private val width = reconstruction.width
+    private val height = reconstruction.height
+    private val red = FloatArray(width * height)
+    private val green = FloatArray(width * height)
+    private val blue = FloatArray(width * height)
     private val pixels = IntArray(width * height * 5)
     private val maps = Array(2) { Bitmap.createBitmap(width, height * 5, Bitmap.Config.ARGB_8888) }
     private val shaders = maps.map {
@@ -560,29 +599,30 @@ private class PaintTextures(val width: Int, val height: Int, seed: Int) {
 
     fun pack() {
         for (k in 0..2) {
-            val r = fluid.pigments[k * 3]
-            val g = fluid.pigments[k * 3 + 1]
-            val b = fluid.pigments[k * 3 + 2]
-            val offset = k * width * height
-            for (i in r.indices) {
-                pixels[offset + i] = (255 shl 24) or ((r[i] * 255f).roundToInt() shl 16) or
-                    ((g[i] * 255f).roundToInt() shl 8) or (b[i] * 255f).roundToInt()
-            }
+            packLayer(k, fluid.pigments[k * 3], fluid.pigments[k * 3 + 1], fluid.pigments[k * 3 + 2])
         }
-        for (i in fluid.fibers.indices) {
-            pixels[4 * width * height + i] = (255 shl 24) or ((fluid.deep[i] * 255f).roundToInt() shl 16) or
-                ((fluid.surface[i] * 255f).roundToInt() shl 8) or (fluid.folds[i] * 255f).roundToInt()
-            pixels[3 * width * height + i] = (255 shl 24) or ((fluid.fibers[i] * 255f).roundToInt() shl 16) or
-                ((fluid.cells[i] * 255f).roundToInt() shl 8) or (fluid.fresh[i] * 255f).roundToInt()
+        packLayer(3, fluid.fibers, fluid.cells, fluid.fresh)
+        packLayer(4, fluid.deep, fluid.surface, fluid.folds)
+    }
+
+    private fun packLayer(layer: Int, r: FloatArray, g: FloatArray, b: FloatArray) {
+        reconstruction.expand(r, red)
+        reconstruction.expand(g, green)
+        reconstruction.expand(b, blue)
+        val offset = layer * width * height
+        for (i in red.indices) {
+            pixels[offset + i] = (255 shl 24) or ((red[i] * 255f).roundToInt() shl 16) or
+                ((green[i] * 255f).roundToInt() shl 8) or (blue[i] * 255f).roundToInt()
         }
     }
 
-    fun drawGrains(canvas: android.graphics.Canvas, w: Float, h: Float, treble: Float, intensity: Float) {
+    fun drawGrains(canvas: android.graphics.Canvas, w: Float, h: Float, treble: Float, intensity: Float, budget: Float) {
         val old = grains[1 - current]
         val next = grains[current]
         val t = blend
         counts.fill(0)
-        for (i in next.indices step 2) {
+        val count = (next.size / 2 * budget.coerceIn(.25f, 1f)).toInt()
+        for (i in 0 until count * 2 step 2) {
             val dx = next[i] - old[i]
             val dy = next[i + 1] - old[i + 1]
             val fraction = if (dx * dx + dy * dy > .04f) 1f else t
@@ -642,7 +682,7 @@ private fun rememberPaintTextures(
     val bass by rememberUpdatedState(bassProvider)
     val energy by rememberUpdatedState(energyProvider)
     val textures = remember(preview, inkSeed) {
-        if (preview) PaintTextures(28, 48, inkSeed) else PaintTextures(48, 96, inkSeed)
+        if (preview) PaintTextures(28, 48, inkSeed) else PaintTextures(36, 72, inkSeed)
     }
     val history by rememberUpdatedState(palette)
     LaunchedEffect(textures) {
@@ -652,6 +692,11 @@ private fun rememberPaintTextures(
             val seconds = inkElapsed(currentPhase - previousPhase)
             previousPhase = currentPhase
             if (seconds <= 0f) return@collect
+            if (!textures.fluid.needsStep(seconds)) {
+                textures.fluid.advance(seconds, 0f, 0f)
+                textures.position(textures.fluid.fraction)
+                return@collect
+            }
             val impulse = bass()
             val motion = energy()
             val track = history.key
