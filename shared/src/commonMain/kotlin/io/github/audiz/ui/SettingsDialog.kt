@@ -554,15 +554,8 @@ private fun SettingsAppearancePage(
             }
         }
     }
-    SettingsSection("Плеер")
-    SettingsToggleCardRow(
-        title = "Снег на фоне",
-        subtitle = "Анимация за обложкой плеера",
-        checked = state.playerSnow,
-        onCheckedChange = actions.onSavePlayerSnow
-    )
-
     if (!isDejaVuStyle) {
+        SettingsSection("Плеер")
 
         SettingsGroup {
             PlayerBackgroundStyle.entries.forEachIndexed { index, style ->
@@ -570,29 +563,37 @@ private fun SettingsAppearancePage(
                 PlayerStyleChoice(
                     style = style,
                     selected = state.playerBackgroundStyle == style,
-                    showSnow = state.playerSnow
+                    showSnow = state.playerSnow && style == PlayerBackgroundStyle.SILK,
+                    frameRate = state.inkFrameRate,
+                    quality = state.inkQuality
                 ) {
                     actions.onSavePlayerBackgroundStyle(style)
                 }
             }
         }
-        if (state.playerBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-            SettingsSection("Частота кадров")
-            SettingsGroup {
-                InkFrameRate.entries.forEachIndexed { index, rate ->
-                    if (index > 0) SettingsDivider()
-                    SettingsChoice("${rate.fps} FPS", state.inkFrameRate == rate) {
-                        actions.onSaveInkFrameRate(rate)
-                    }
+        if (state.playerBackgroundStyle == PlayerBackgroundStyle.SILK) {
+            SettingsToggleCardRow(
+                title = "Снег на фоне",
+                subtitle = "Анимация за обложкой плеера",
+                checked = state.playerSnow,
+                onCheckedChange = actions.onSavePlayerSnow
+            )
+        }
+        SettingsSection("Частота кадров")
+        SettingsGroup {
+            InkFrameRate.entries.forEachIndexed { index, rate ->
+                if (index > 0) SettingsDivider()
+                SettingsChoice("${rate.fps} FPS", state.inkFrameRate == rate) {
+                    actions.onSaveInkFrameRate(rate)
                 }
             }
-            SettingsSection("Качество фона")
-            SettingsGroup {
-                InkQuality.entries.forEachIndexed { index, quality ->
-                    if (index > 0) SettingsDivider()
-                    SettingsChoice(quality.title, state.inkQuality == quality) {
-                        actions.onSaveInkQuality(quality)
-                    }
+        }
+        SettingsSection("Качество фона")
+        SettingsGroup {
+            InkQuality.entries.forEachIndexed { index, quality ->
+                if (index > 0) SettingsDivider()
+                SettingsChoice(quality.title, state.inkQuality == quality) {
+                    actions.onSaveInkQuality(quality)
                 }
             }
         }

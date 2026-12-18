@@ -1,6 +1,5 @@
 package io.github.audiz.ui.dejavu
 
-import io.github.audiz.ui.PlayerSnowBackground
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -364,7 +363,6 @@ fun DejaVuFullPlayerSheet(
                     }
                 }
         ) {
-            if (state.playerSnow) PlayerSnowBackground(state.lastTrackChange, Modifier.fillMaxSize())
             Column(
                 modifier = Modifier
                     .fillMaxSize()

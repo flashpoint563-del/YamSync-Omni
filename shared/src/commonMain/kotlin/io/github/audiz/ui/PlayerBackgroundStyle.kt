@@ -35,3 +35,17 @@ enum class InkQuality(val key: String, val title: String, val pixels: Int, val m
     BALANCED("balanced", "Сбалансированный", 150_000, 30),
     ECONOMY("economy", "Экономичный", 110_000, 25)
 }
+
+// Carry fractional deadlines across refreshes, including 60 fps on 90 Hz screens.
+internal class BackgroundCadence {
+    private var next = 0L
+    fun reset() { next = 0L }
+
+    fun accept(now: Long, rate: InkFrameRate): Boolean {
+        if (now + 500_000L < next) return false
+        val interval = 1_000_000_000L / rate.fps
+        if (next == 0L || now - next >= interval) next = now
+        next += interval
+        return true
+    }
+}

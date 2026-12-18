@@ -366,7 +366,7 @@ fun LiquidGlassFullPlayerSheet(
                 label = "lyricsProgress"
             )
             val ink = state.playerBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
-            val limits = if (ink) rememberInkLimits() else InkLimits()
+            val limits = rememberInkLimits()
             var coverLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var backgroundLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var coverReady by remember(state.coverUri, coverBitmap, state.isLyricsVisible, ink) {
@@ -378,14 +378,15 @@ fun LiquidGlassFullPlayerSheet(
                     coverReady = true
                 }
             }
+            val backgroundFps = if (limits.capFrames || state.isQueueOpen || isMorphing || state.isLyricsVisible)
+                InkFrameRate.FPS_30 else state.inkFrameRate
             val meshMotionState = rememberLiquidMeshMotionState(
                 isPlaying = isTrackPlaying,
                 isActiveProvider = {
-                    (!isMorphing || readProgress() > 0.04f) && (!ink || (limits.visible && !state.isConfigActive))
+                    (!isMorphing || readProgress() > 0.04f) && limits.visible && !state.isConfigActive
                 },
                 resetKey = state.coverUri,
-                inkFrameRate = if (limits.capFrames || state.isQueueOpen || isMorphing || state.isLyricsVisible)
-                    InkFrameRate.FPS_30 else state.inkFrameRate,
+                inkFrameRate = backgroundFps,
                 backgroundStyle = state.playerBackgroundStyle
             )
             val scene = InkScene(
@@ -541,7 +542,9 @@ fun LiquidGlassFullPlayerSheet(
                             }
                     )
                 }
-                if (state.playerSnow) PlayerSnowBackground(state.lastTrackChange, Modifier.fillMaxSize())
+                if (!ink && state.playerSnow && limits.visible && !state.isConfigActive) {
+                    PlayerSnowBackground(state.lastTrackChange, backgroundFps, state.inkQuality, Modifier.fillMaxSize())
+                }
             }
 
             // 💎 Полноэкранный интерфейс зафиксирован в полном размере, чтобы не пересчитывать лэйаут на каждом кадре

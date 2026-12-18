@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import io.github.audiz.dsp.AudioVisualizer
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.cos
@@ -39,14 +38,10 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 private const val COVER_ALIGNED_HOLD_SEC = 0.72f
 private const val FLOW_RAMP_DURATION_SEC = 2.40f
 private const val SETTLE_TO_HOME_DURATION_SEC = 0.75f
-private const val TRANSITION_FRAME_INTERVAL_NS = 33_000_000L
-private const val STEADY_FRAME_INTERVAL_NS = 41_500_000L
 
 internal const val FLUID_BASE_FLOW_SPEED = 0.16f
 internal const val FLUID_START_TAU_SEC = 0.28f
@@ -198,12 +193,11 @@ fun rememberLiquidMeshMotionState(
     val loadScale = remember { mutableFloatStateOf(1f) }
     val frameRate by rememberUpdatedState(inkFrameRate)
     LaunchedEffect(preview) {
-        var nextInkFrame = 0L
+        val cadence = BackgroundCadence()
         var sampleTime = 0L
         var frames = 0
         var healthyWindows = 0
         var lastRenderedNanos = 0L
-        var lastRenderMark: TimeMark? = null
         var momentum = 0f
         var lastSeenResetKey = currentResetKey
         var settleToHome = false
@@ -229,37 +223,16 @@ fun rememberLiquidMeshMotionState(
             if (!shouldTick()) {
                 sampleTime = 0L
                 frames = 0
-                nextInkFrame = 0L
+                cadence.reset()
                 lastRenderedNanos = 0L
-                lastRenderMark = null
                 snapshotFlow { shouldTick() }.first { it }
                 continue
             }
 
             val isFluidStyle = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
-            val isTransitionPhase = settleToHome ||
-                (if (isFluidStyle) {
-                    fluidSpeedState.floatValue in 0.003f..0.997f || fluidBassState.floatValue > 0.02f
-                } else {
-                    motionSpeedState.value in 0.001f..0.999f
-                }) ||
-                flowProgress in 0.001f..0.999f
-            val targetIntervalNs = when {
-                isFluidStyle && preview -> 66_000_000L
-                isFluidStyle && loadScale.floatValue <= .55f -> 33_333_333L
-                isFluidStyle -> 1_000_000_000L / frameRate.fps
-                isTransitionPhase -> TRANSITION_FRAME_INTERVAL_NS
-                else -> STEADY_FRAME_INTERVAL_NS
-            }
-            val mark = lastRenderMark
-            if (mark != null && (!isFluidStyle || preview)) {
-                val remainingMs = (targetIntervalNs - mark.elapsedNow().inWholeNanoseconds) / 1_000_000L - 2L
-                if (remainingMs > 0L) {
-                    delay(remainingMs)
-                    if (!shouldTick()) continue
-                }
-            }
-
+            val rate = if (isFluidStyle && !preview && loadScale.floatValue <= .55f)
+                InkFrameRate.FPS_30 else frameRate
+            val targetIntervalNs = 1_000_000_000L / rate.fps
             withInfiniteAnimationFrameNanos { frameNanos ->
                 val latestKey = currentResetKey
                 if (latestKey != lastSeenResetKey) {
@@ -281,25 +254,17 @@ fun rememberLiquidMeshMotionState(
 
                 if (!currentIsActive()) {
                     lastRenderedNanos = 0L
-                    lastRenderMark = null
                     return@withInfiniteAnimationFrameNanos
                 }
 
                 if (lastRenderedNanos == 0L) {
                     lastRenderedNanos = frameNanos
-                    lastRenderMark = TimeSource.Monotonic.markNow()
                     return@withInfiniteAnimationFrameNanos
                 }
 
                 val elapsedNs = frameNanos - lastRenderedNanos
-                val minGuardNs = if (settleToHome) 16_000_000L else (targetIntervalNs * 3L) / 4L
+                if (!cadence.accept(frameNanos, rate)) return@withInfiniteAnimationFrameNanos
                 if (isFluidStyle && !preview) {
-                    // Carry the deadline across refreshes on displays such as 90 Hz.
-                    if (frameNanos + 500_000L < nextInkFrame) return@withInfiniteAnimationFrameNanos
-                    if (nextInkFrame == 0L || frameNanos - nextInkFrame >= targetIntervalNs) {
-                        nextInkFrame = frameNanos
-                    }
-                    nextInkFrame += targetIntervalNs
                     // Average presented intervals over two seconds. A single slow
                     // frame or a brief transition should not lower the budget.
                     sampleTime += elapsedNs
@@ -316,13 +281,10 @@ fun rememberLiquidMeshMotionState(
                         frames = 0
                         sampleTime = 0L
                     }
-                } else if (elapsedNs < minGuardNs) {
-                    return@withInfiniteAnimationFrameNanos
                 }
 
                 val dtSec = (elapsedNs.coerceIn(0L, 90_000_000L)) / 1_000_000_000f
                 lastRenderedNanos = frameNanos
-                lastRenderMark = TimeSource.Monotonic.markNow()
 
                 val playing = currentIsPlaying
                 val isFluidStyleNow = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
@@ -511,6 +473,7 @@ fun LiquidMeshBackground(
     reversePour: Boolean = false,
     preview: Boolean = false,
     motionState: LiquidMeshMotionState? = null,
+    inkFrameRate: InkFrameRate = InkFrameRate.FPS_60,
     inkQuality: InkQuality = InkQuality.HIGH,
     intensityProvider: () -> Float = { 1f },
     lyricsProgressProvider: () -> Float = { 0f },
@@ -576,6 +539,7 @@ fun LiquidMeshBackground(
         isActiveProvider = isActiveProvider,
         resetKey = resetKey,
         preview = preview,
+        inkFrameRate = inkFrameRate,
         backgroundStyle = backgroundStyle
     )
 
@@ -878,6 +842,9 @@ internal fun LiquidMeshFallbackCanvas(
         )
 
         for (i in 0 until min(colors.size, centers.size)) {
+            // Preserve the corners and centre on the reduced Silk mesh.
+            if (inkQuality == InkQuality.ECONOMY && i % 2 == 1) continue
+            if (inkQuality == InkQuality.BALANCED && (i == 1 || i == 7)) continue
             val c = centers[i]
             val col = colors[i]
             drawCircle(

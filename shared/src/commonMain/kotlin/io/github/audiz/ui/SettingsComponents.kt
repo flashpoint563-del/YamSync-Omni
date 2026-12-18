@@ -218,6 +218,8 @@ internal fun PlayerStyleChoice(
     style: PlayerBackgroundStyle,
     selected: Boolean,
     showSnow: Boolean,
+    frameRate: InkFrameRate,
+    quality: InkQuality,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -232,12 +234,13 @@ internal fun PlayerStyleChoice(
                 color4 = if (ink) Color(0xFF00D6CB) else Color(0xFFFFA547),
                 isPlaying = true,
                 isDark = dark,
+                inkFrameRate = frameRate, inkQuality = quality,
                 backgroundStyle = style, resetKey = style.key, preview = true,
                 modifier = Modifier.matchParentSize().alpha(if (!dark) .27f else if (ink) .48f else .38f)
             )
             if (showSnow) {
                 PlayerSnowBackground(
-                    change = null,
+                    change = null, frameRate = frameRate, quality = quality,
                     modifier = Modifier.matchParentSize().alpha(if (dark) .55f else .38f)
                 )
             }

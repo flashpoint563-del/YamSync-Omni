@@ -38,7 +38,7 @@ internal fun InkFallback(
     modifier: Modifier
 ) {
     val mesh = remember(seed, preview, quality) {
-        if (preview) InkGrid(24, 40, seed) else InkGrid(quality.meshWidth, quality.meshWidth * 2, seed)
+        if (preview) InkGrid(quality.meshWidth * 2 / 3, quality.meshWidth * 10 / 9, seed) else InkGrid(quality.meshWidth, quality.meshWidth * 2, seed)
     }
     val phase by rememberUpdatedState(phaseProvider)
     val bass by rememberUpdatedState(bassProvider)

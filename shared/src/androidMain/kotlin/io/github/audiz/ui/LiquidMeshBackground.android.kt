@@ -438,11 +438,12 @@ internal actual fun LiquidMeshSurface(
             val hwAccelerated = nativeCanvas.isHardwareAccelerated
             val downscale = if (hwAccelerated) {
                 if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-                    val budget = if (preview) 58000f else inkQuality.pixels * (scene?.budget() ?: 1f)
+                    val budget = if (preview) 58000f * inkQuality.pixels / InkQuality.HIGH.pixels else inkQuality.pixels * (scene?.budget() ?: 1f)
                     val shortSide = 350f * kotlin.math.sqrt(budget / InkQuality.HIGH.pixels)
                     minOf(kotlin.math.sqrt(budget / (w * h)), shortSide / minOf(w, h), 1f)
                 } else {
-                    (440f / minOf(w, h)).coerceIn(0.25f, 1f)
+                    val scale = kotlin.math.sqrt(inkQuality.pixels.toFloat() / InkQuality.HIGH.pixels)
+                    (440f / minOf(w, h)).coerceIn(0.25f, 1f) * scale
                 }
             } else {
                 1f
