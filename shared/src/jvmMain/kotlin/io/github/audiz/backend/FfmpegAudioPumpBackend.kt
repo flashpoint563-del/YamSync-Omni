@@ -9,7 +9,8 @@ import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.dsp.EqualizerEngine
 import io.github.audiz.dsp.LeadingSilenceFilter
 import io.github.audiz.dsp.PcmGainProcessor
-import java.io.File
+import java.io.InputStream
+import io.github.audiz.volumeToGain
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.sound.sampled.*
@@ -31,14 +32,14 @@ class FfmpegAudioPumpBackend(
         private val processCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
     }
 
-    override val name: String = "FFmpeg + JavaSound AudioPump"
+    override val name: String = "JFLAC / FFmpeg + JavaSound"
 
-    override fun isAvailable(): Boolean = FfmpegUtils.hasFfmpeg()
+    override fun isAvailable(): Boolean = true
 
     class AudioSession(
         val id: Long,
         @Volatile var seekPosMs: Long = 0L,
-        @Volatile var lineStartMicrosecondPosition: Long = 0L,
+        @Volatile var lineStartMicrosecondPosition: Long = -1L,
         @Volatile var proc: Process? = null,
         @Volatile var thread: Thread? = null,
         @Volatile var isEofReached: Boolean = false,
@@ -49,12 +50,17 @@ class FfmpegAudioPumpBackend(
         @Volatile var fadeDurationNano: Long = 0L,
         @Volatile var nearEndTriggered: Boolean = false
     ) {
+        @Volatile var format: AudioFormat? = null
+        @Volatile var input: InputStream? = null
+        @Volatile var failure: String? = null
+        var fadeStream: AudioInputStream? = null
         val pcmQueue = LinkedBlockingQueue<ByteArray>(96)
 
         fun close() {
             if (isClosed) return
             isClosed = true
             pcmQueue.clear()
+            input?.let { stream -> processCleanupScope.launch { runCatching { stream.close() } } }
             try { thread?.interrupt() } catch (_: Exception) {}
             proc?.let { process ->
                 processCleanupScope.launch {
@@ -98,9 +104,10 @@ class FfmpegAudioPumpBackend(
         crossfadeMs: Long
     ) {
         currentSessionId = sessionId
-        val ffmpeg = FfmpegUtils.getFfmpegPath()
-        if (ffmpeg == null) {
-            callback.onError(sessionId, "ffmpeg not found", canFallback = true)
+        val flac = source.isFlac()
+        val ffmpeg = if (flac) null else FfmpegUtils.getFfmpegPath()
+        if (!flac && ffmpeg == null) {
+            callback.onError(sessionId, "ffmpeg not found", canFallback = false)
             return
         }
 
@@ -151,7 +158,9 @@ class FfmpegAudioPumpBackend(
 
                 fun emitChunk(rawChunk: ByteArray) {
                     val chunkToPush = if (silenceFilter.isActive) {
-                        val startOffset = silenceFilter.processPcm16Le(rawChunk, rawChunk.size)
+                        val bits = checkNotNull(session.format).sampleSizeInBits
+                        val view = rawChunk.pcm16(bits)
+                        val startOffset = silenceFilter.processPcm16Le(view, view.size) / 2 * (bits / 8)
                         if (startOffset >= rawChunk.size) {
                             return
                         }
@@ -170,7 +179,23 @@ class FfmpegAudioPumpBackend(
                     }
                 }
 
-                val args = mutableListOf(ffmpeg, "-v", "error", "-nostdin", "-vn", "-sn")
+                if (flac) {
+                    source.openAudioStream().use { input ->
+                        session.input = input
+                        if (session.isClosed) return@Thread
+                        decodeFlac(input, seekPosMs, { format, length ->
+                            session.format = format
+                            silenceFilter.reset(shouldSkipLeadingSilence, format.sampleRate.toInt(), format.channels)
+                            if (session === activeSession) {
+                                if (length > 0) durationMs = length
+                                callback.onStreamFormat(sessionId, format.sampleRate.toInt(), format.channels)
+                            }
+                        }, ::emitChunk)
+                    }
+                    return@Thread
+                }
+                session.format = AudioFormat(44100f, 16, 2, true, false)
+                val args = mutableListOf(checkNotNull(ffmpeg), "-v", "error", "-nostdin", "-vn", "-sn")
                 if (seekPosMs > 0L) {
                     args.addAll(listOf("-ss", String.format(java.util.Locale.US, "%.3f", seekPosMs / 1000.0)))
                 }
@@ -208,7 +233,11 @@ class FfmpegAudioPumpBackend(
                 session.isEofReached = true
             } catch (e: Exception) {
                 if (sessionId == currentSessionId && session == activeSession) {
-                    println("FfmpegAudioPumpBackend: Ошибка потока ffmpeg: ${e.message}")
+                    session.failure = if (source is PlaybackSource.Url) {
+                        "Audio stream failed: ${e.javaClass.simpleName}"
+                    } else {
+                        e.message ?: e.javaClass.simpleName
+                    }
                 }
             } finally {
                 session.isEofReached = true
@@ -216,26 +245,35 @@ class FfmpegAudioPumpBackend(
             }
         }.apply {
             isDaemon = true
-            name = "AudioPlayer-FfmpegDecoder-$sessionId"
+            name = "AudioPlayer-PcmDecoder-$sessionId"
             session.thread = this
             start()
         }
-
-        callback.onPlaybackStarted(sessionId)
     }
 
+    private var lineInputFormat: AudioFormat? = null
+
     @Synchronized
-    private fun ensureSharedLine(): SourceDataLine? {
-        AudioVisualizer.pcmAnalyzer.setSampleRate(44100f)
+    private fun ensureSharedLine(audioFormat: AudioFormat): SourceDataLine? {
         val existing = javaSoundLine
-        if (existing != null && existing.isOpen) {
+        if (existing != null && existing.isOpen && lineInputFormat?.matches(audioFormat) == true) {
             try {
                 if (!existing.isActive) existing.start()
             } catch (_: Exception) {}
             return existing
         }
-        val audioFormat = AudioFormat(44100f, 16, 2, true, false)
-        val bufferSize = 44100 * 4 / 5 // ~35280 bytes = 200ms
+        existing?.close()
+        javaSoundLine = null
+        AudioVisualizer.pcmAnalyzer.setSampleRate(audioFormat.sampleRate)
+        EqualizerEngine.setSampleRate(audioFormat.sampleRate)
+        lineInputFormat = audioFormat
+        val nativeLine = openLine(audioFormat)
+        if (nativeLine != null || audioFormat.sampleSizeInBits != 24) return nativeLine
+        return openLine(AudioFormat(audioFormat.sampleRate, 16, audioFormat.channels, true, false))
+    }
+
+    private fun openLine(audioFormat: AudioFormat): SourceDataLine? {
+        val bufferSize = audioFormat.sampleRate.toInt() / 5 * audioFormat.frameSize
         val info = DataLine.Info(SourceDataLine::class.java, audioFormat)
 
         var line: SourceDataLine? = null
@@ -281,6 +319,57 @@ class FfmpegAudioPumpBackend(
         }
     }
 
+    private fun failSession(session: AudioSession, message: String) {
+        if (session !== activeSession) return
+        stop()
+        callback.onError(session.id, message, canFallback = false)
+    }
+
+    private fun SourceDataLine.render(chunk: ByteArray, bits: Int) {
+        if (EqualizerEngine.isEnabled) {
+            EqualizerEngine.processPcm(chunk, chunk.size, format.channels, bits / 8)
+        }
+        val view = chunk.pcm16(bits)
+        analyzePcmChunk(view, view.size, format.channels)
+        if (bits == 24) chunk.mix24(volumeToGain(currentVolume))
+        else PcmGainProcessor.applyGain(chunk, chunk.size, currentVolume)
+        val output = if (format.sampleSizeInBits == bits) chunk else chunk.pcm16(bits)
+        write(output, 0, output.size)
+    }
+
+    private fun AudioSession.readFade(target: AudioFormat, length: Int): ByteArray? {
+        val source = format ?: return null
+        // Keep the converter across blocks so the resampler retains its fractional position.
+        val stream = fadeStream ?: run {
+            val queue = object : InputStream() {
+                var chunk = ByteArray(0)
+                var offset = 0
+
+                override fun read(): Int = error("Expected a PCM block")
+
+                override fun read(bytes: ByteArray, start: Int, count: Int): Int {
+                    if (offset == chunk.size) {
+                        chunk = pcmQueue.poll(20, TimeUnit.MILLISECONDS) ?: return -1
+                        offset = 0
+                    }
+                    val size = minOf(count, chunk.size - offset)
+                    chunk.copyInto(bytes, start, offset, offset + size)
+                    offset += size
+                    return size
+                }
+            }
+            val pcm = AudioInputStream(queue, source, AudioSystem.NOT_SPECIFIED.toLong())
+            if (!AudioSystem.isConversionSupported(target, source)) {
+                close()
+                return null
+            }
+            AudioSystem.getAudioInputStream(target, pcm).also { fadeStream = it }
+        }
+        val chunk = stream.readNBytes(length)
+        if (chunk.isEmpty()) close()
+        return chunk.takeIf { it.isNotEmpty() }
+    }
+
     private fun audioPumpLoop() {
         while (isPumpRunning) {
             if (isPausedState) {
@@ -291,28 +380,32 @@ class FfmpegAudioPumpBackend(
             val active = activeSession
             val fading = fadingSession
 
-            if (active == null && fading == null) {
+            if (active == null) {
                 try { Thread.sleep(20) } catch (_: Exception) {}
                 continue
             }
 
-            val line = ensureSharedLine()
-            if (line == null || !line.isOpen) {
-                try { Thread.sleep(50) } catch (_: Exception) {}
+            val error = active.failure
+            if (error != null) {
+                failSession(active, error)
                 continue
             }
-
-            // Предбуферизация
-            if (active != null && fading != null && !fading.isClosed &&
-                active.lineStartMicrosecondPosition == 0L && active.pcmQueue.size < 6 && !active.isEofReached) {
+            val buffering = active.lineStartMicrosecondPosition < 0 && active.pcmQueue.size < 6 && !active.isEofReached
+            val output = if (buffering && fading != null && !fading.isClosed) fading else active
+            val format = output.format
+            if (format == null) {
+                Thread.sleep(10)
+                continue
+            }
+            val line = ensureSharedLine(format)
+            if (line == null) {
+                failSession(active, "Unsupported audio output: $format")
+                continue
+            }
+            if (fading != null && output === fading) {
                 val fadingChunk = fading.pcmQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (fadingChunk != null) {
-                    if (EqualizerEngine.isEnabled) {
-                        EqualizerEngine.processPcm(fadingChunk, fadingChunk.size)
-                    }
-                    line.analyzePcmChunk(fadingChunk, fadingChunk.size)
-                    PcmGainProcessor.applyGain(fadingChunk, fadingChunk.size, currentVolume)
-                    line.write(fadingChunk, 0, fadingChunk.size)
+                    line.render(fadingChunk, format.sampleSizeInBits)
                 } else if (fading.isEofReached && fading.pcmQueue.isEmpty()) {
                     fading.close()
                     fadingSession = null
@@ -320,11 +413,13 @@ class FfmpegAudioPumpBackend(
                 continue
             }
 
-            val activeChunk = active?.pcmQueue?.poll()
+            if (active !== activeSession) continue
+            val activeChunk = active.pcmQueue.poll()
 
-            if (active != null && activeChunk != null) {
-                if (active.lineStartMicrosecondPosition == 0L) {
+            if (activeChunk != null) {
+                if (active.lineStartMicrosecondPosition < 0L) {
                     active.lineStartMicrosecondPosition = line.microsecondPosition
+                    callback.onPlaybackStarted(active.id)
                     if (active.crossfadeDurationMs > 0L) {
                         val nowNano = System.nanoTime()
                         active.fadeStartTimeNano = nowNano
@@ -346,10 +441,12 @@ class FfmpegAudioPumpBackend(
                     val gainFading = kotlin.math.cos(p * (kotlin.math.PI / 2)).toFloat().coerceIn(0f, 1f)
 
                     val fadingChunk = if (fading != null && !fading.isClosed) {
-                        fading.pcmQueue.poll(10, TimeUnit.MILLISECONDS)
+                        fading.readFade(format, activeChunk.size)
                     } else null
 
-                    if (fadingChunk != null) {
+                    if (format.sampleSizeInBits == 24) {
+                        activeChunk.mix24(gainActive, fadingChunk, gainFading)
+                    } else if (fadingChunk != null) {
                         PcmGainProcessor.mixPcm(
                             activeChunk, activeChunk.size,
                             fadingChunk, fadingChunk.size,
@@ -359,7 +456,7 @@ class FfmpegAudioPumpBackend(
                         PcmGainProcessor.applyGainDirect(activeChunk, activeChunk.size, gainActive)
                     }
 
-                    if (fading != null && fading.isEofReached && fading.pcmQueue.isEmpty()) {
+                    if (fading != null && fading.isClosed) {
                         fading.close()
                         fadingSession = null
                     }
@@ -368,15 +465,8 @@ class FfmpegAudioPumpBackend(
                     fadingSession = null
                 }
 
-                if (active.id == currentSessionId) {
-                    if (EqualizerEngine.isEnabled) {
-                        EqualizerEngine.processPcm(activeChunk, activeChunk.size)
-                    }
-                    line.analyzePcmChunk(activeChunk, activeChunk.size)
-                }
-
-                PcmGainProcessor.applyGain(activeChunk, activeChunk.size, currentVolume)
-                line.write(activeChunk, 0, activeChunk.size)
+                if (active !== activeSession) continue
+                line.render(activeChunk, format.sampleSizeInBits)
 
                 if (active.id == currentSessionId) {
                     val elapsedMs = (line.microsecondPosition - active.lineStartMicrosecondPosition) / 1000L
@@ -393,22 +483,23 @@ class FfmpegAudioPumpBackend(
                     }
                 }
 
-            } else if (active != null && active.isEofReached && active.pcmQueue.isEmpty()) {
+            } else if (active.isEofReached && active.pcmQueue.isEmpty()) {
+                if (active !== activeSession || active.failure != null) continue
+                fading?.close()
+                fadingSession = null
                 val finishedSessionId = active.id
                 active.close()
                 activeSession = null
                 isPlayingState = false
                 currentPositionMs = durationMs
-                if (fadingSession == null) {
-                    try { line.drain() } catch (_: Exception) {}
-                }
+                try { line.drain() } catch (_: Exception) {}
                 if (finishedSessionId == currentSessionId) {
                     try {
                         callback.onCompletion(finishedSessionId)
                     } catch (_: Exception) {}
                 }
             } else if (fading != null && !fading.isClosed) {
-                val fadingChunk = fading.pcmQueue.poll(20, TimeUnit.MILLISECONDS)
+                val fadingChunk = fading.readFade(format, 1024 * format.frameSize)
                 if (fadingChunk != null) {
                     if (fading.fadeDurationNano > 0L) {
                         val elapsedNano = System.nanoTime() - fading.fadeStartTimeNano
@@ -416,15 +507,11 @@ class FfmpegAudioPumpBackend(
                         if (durNano > 0L && elapsedNano < durNano) {
                             val p = (elapsedNano.toDouble() / durNano.toDouble()).coerceIn(0.0, 1.0)
                             val gainFading = kotlin.math.cos(p * (kotlin.math.PI / 2)).toFloat().coerceIn(0f, 1f)
-                            PcmGainProcessor.applyGainDirect(fadingChunk, fadingChunk.size, gainFading)
+                            if (format.sampleSizeInBits == 24) fadingChunk.mix24(gainFading)
+                            else PcmGainProcessor.applyGainDirect(fadingChunk, fadingChunk.size, gainFading)
                         }
                     }
-                    if (EqualizerEngine.isEnabled) {
-                        EqualizerEngine.processPcm(fadingChunk, fadingChunk.size)
-                    }
-                    line.analyzePcmChunk(fadingChunk, fadingChunk.size)
-                    PcmGainProcessor.applyGain(fadingChunk, fadingChunk.size, currentVolume)
-                    line.write(fadingChunk, 0, fadingChunk.size)
+                    line.render(fadingChunk, format.sampleSizeInBits)
                 } else if (fading.isEofReached && fading.pcmQueue.isEmpty()) {
                     fading.close()
                     fadingSession = null
@@ -444,7 +531,7 @@ class FfmpegAudioPumpBackend(
     override fun resume(resumePosMs: Long) {
         val session = activeSession
         val line = javaSoundLine
-        if (session != null && line != null && line.isOpen) {
+        if (session != null && session.lineStartMicrosecondPosition >= 0 && line != null && line.isOpen) {
             session.seekPosMs = resumePosMs
             session.lineStartMicrosecondPosition = line.microsecondPosition
         }
@@ -493,7 +580,7 @@ class FfmpegAudioPumpBackend(
         val line = javaSoundLine
         if (session != null && line != null && line.isOpen) {
             val startPos = session.lineStartMicrosecondPosition
-            if (startPos > 0L) {
+            if (startPos >= 0L) {
                 val elapsedMs = (line.microsecondPosition - startPos) / 1000L
                 val pos = (session.seekPosMs + elapsedMs).coerceAtLeast(0L)
                 currentPositionMs = pos

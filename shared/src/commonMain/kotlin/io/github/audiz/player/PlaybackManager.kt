@@ -1356,12 +1356,14 @@ class PlaybackManager(
                     currentLocalMatch = null
                     currentPlayingSizeBytes = null
 
-                    val streamUrl = LocalStreamProxy.getStreamUrl(
-                        trackId = targetTrackId,
-                        quality = selectedQuality,
-                        title = cleanTitle,
-                        artist = cleanArtist
-                    )
+                    val streamUrl = withContext(DispatcherIO) {
+                        LocalStreamProxy.getStreamUrl(
+                            trackId = targetTrackId,
+                            quality = selectedQuality,
+                            title = cleanTitle,
+                            artist = cleanArtist
+                        )
+                    }
                     println("⚡ [Стриминг] Мгновенный запуск потока через LocalStreamProxy: $streamUrl")
                     sampleRateHz = null
                     channelCount = null

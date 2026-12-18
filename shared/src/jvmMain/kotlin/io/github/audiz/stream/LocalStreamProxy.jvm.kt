@@ -300,7 +300,8 @@ actual object LocalStreamProxy {
     actual fun getStreamUrl(trackId: String, quality: String, title: String, artist: String): String {
         val cleanTrackId = trackId.removePrefix("local:")
         val sessionKey = "$cleanTrackId:$quality"
-        val session = sessions[sessionKey]
+        // Resolve lossless requests before picking a decoder. Some tracks fall back to AAC/MP3.
+        val session = sessions[sessionKey] ?: if (quality == "2") getOrCreateSession(cleanTrackId, quality) else null
         val ext = if (session != null) {
             val rawCodec = session.meta.codec.substringBefore("-")
             when {

@@ -75,16 +75,33 @@ class AudioDspProcessor {
         }
     }
 
-    fun processPcm(buffer: ByteArray, bytesRead: Int, state: EqualizerEngine.State, channelCount: Int = 2) {
+    fun processPcm(buffer: ByteArray, bytesRead: Int, state: EqualizerEngine.State, channelCount: Int = 2, sampleBytes: Int = 2) {
         updateFromState(state)
 
         if (!state.isEnabled && !state.viperBassEnabled && !state.dynBassEnabled) return
 
+        require(sampleBytes == 2 || sampleBytes == 3)
+        val scale = if (sampleBytes == 3) 8388608 else 32768
+        fun readSample(offset: Int): Float {
+            val high = offset + sampleBytes - 1
+            var value = buffer[high].toInt()
+            for (index in high - 1 downTo offset) {
+                value = (value shl 8) or (buffer[index].toInt() and 255)
+            }
+            return value / scale.toFloat()
+        }
+
+        fun writeSample(offset: Int, sample: Float) {
+            val value = (sample * (scale - 1)).roundToInt().coerceIn(-scale, scale - 1)
+            for (index in 0 until sampleBytes) {
+                buffer[offset + index] = (value shr (8 * index)).toByte()
+            }
+        }
+
         if (channelCount <= 1) {
             var i = 0
-            while (i < bytesRead - 1) {
-                val raw = (buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xFF)
-                var s = raw / 32768f
+            while (i + sampleBytes <= bytesRead) {
+                var s = readSample(i)
 
                 if (state.isEnabled) {
                     s = hpfFilter.processLeft(s)
@@ -117,21 +134,16 @@ class AudioDspProcessor {
                     s = smoothLimit(s)
                 }
 
-                val out = (s * 32767f).roundToInt().coerceIn(-32768, 32767)
-                buffer[i] = (out and 0xFF).toByte()
-                buffer[i + 1] = ((out shr 8) and 0xFF).toByte()
-                i += 2
+                writeSample(i, s)
+                i += sampleBytes
             }
             return
         }
 
         var i = 0
-        while (i < bytesRead - 3) {
-            val leftRaw = (buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xFF)
-            val rightRaw = (buffer[i + 3].toInt() shl 8) or (buffer[i + 2].toInt() and 0xFF)
-
-            var l = leftRaw / 32768f
-            var r = rightRaw / 32768f
+        while (i + 2 * sampleBytes <= bytesRead) {
+            var l = readSample(i)
+            var r = readSample(i + sampleBytes)
 
             if (state.isEnabled) {
                 // 1. Срез НЧ (HPF)
@@ -184,15 +196,9 @@ class AudioDspProcessor {
             }
 
             // Ограничение амплитуды (soft clamp)
-            val outL = (l * 32767f).roundToInt().coerceIn(-32768, 32767)
-            val outR = (r * 32767f).roundToInt().coerceIn(-32768, 32767)
-
-            buffer[i] = (outL and 0xFF).toByte()
-            buffer[i + 1] = ((outL shr 8) and 0xFF).toByte()
-            buffer[i + 2] = (outR and 0xFF).toByte()
-            buffer[i + 3] = ((outR shr 8) and 0xFF).toByte()
-
-            i += 4
+            writeSample(i, l)
+            writeSample(i + sampleBytes, r)
+            i += 2 * sampleBytes
         }
     }
 }

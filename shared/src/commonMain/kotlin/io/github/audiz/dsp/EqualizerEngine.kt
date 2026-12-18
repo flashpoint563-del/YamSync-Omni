@@ -369,8 +369,8 @@ object EqualizerEngine {
      * Потоковая фильтрация сырого 16-битного PCM (little-endian).
      * Выполняется in-place без выделения памяти на куче.
      */
-    fun processPcm(buffer: ByteArray, bytesRead: Int, channelCount: Int = 2) {
-        defaultProcessor.processPcm(buffer, bytesRead, _state.value, channelCount)
+    fun processPcm(buffer: ByteArray, bytesRead: Int, channelCount: Int = 2, sampleBytes: Int = 2) {
+        defaultProcessor.processPcm(buffer, bytesRead, _state.value, channelCount, sampleBytes)
     }
 
     private fun loadSettings() {

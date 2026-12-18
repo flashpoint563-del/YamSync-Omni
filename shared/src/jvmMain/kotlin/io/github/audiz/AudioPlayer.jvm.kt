@@ -38,10 +38,10 @@ actual class AudioPlayer actual constructor() {
 
         override fun onError(sessionId: Long, error: String, canFallback: Boolean) {
             if (sessionId == currentSessionId) {
-                if (canFallback) {
+                if (canFallback && activeBackend !== ffmpegPumpBackend) {
                     val url = currentStreamUrl
                     val file = currentFile
-                    if (url != null) {
+                    if (url != null && FfmpegUtils.hasFfmpeg()) {
                         println("AudioPlayer: Ошибка в ${activeBackend?.name}, переключаемся на FFmpeg URL fallback...")
                         activeBackend = ffmpegPumpBackend
                         ffmpegPumpBackend.setDurationMs(durationMs)
@@ -81,6 +81,10 @@ actual class AudioPlayer actual constructor() {
     private val systemProcessBackend: SystemProcessAudioBackend = SystemProcessAudioBackend(callback)
 
     @Volatile private var activeBackend: AudioBackend? = null
+        set(value) {
+            if (value != null && field !== value) field?.stop()
+            field = value
+        }
 
     @Volatile private var currentSessionId: Long = 0L
     @Volatile private var durationMs: Long = 0L
@@ -132,6 +136,7 @@ actual class AudioPlayer actual constructor() {
     }
 
     private fun prepareForNewPlayback(crossfadeMs: Long) {
+        isFallbackMode = false
         if (crossfadeMs <= 0L) {
             stop()
         } else {
@@ -200,7 +205,7 @@ actual class AudioPlayer actual constructor() {
         currentPositionMs = 0L
         durationMs = 0L
 
-        if (FfmpegUtils.hasFfmpeg() || url.contains(".flac", ignoreCase = true) || EqualizerEngine.isEnabled) {
+        if (PlaybackSource.Url(url).isFlac() || FfmpegUtils.hasFfmpeg()) {
             activeBackend = ffmpegPumpBackend
             ffmpegPumpBackend.setDurationMs(durationMs)
             ffmpegPumpBackend.setVolume(currentVolume)
@@ -237,7 +242,9 @@ actual class AudioPlayer actual constructor() {
             registerTempFile(playFile)
         }
 
-        if (FfmpegUtils.hasFfmpeg() || FfmpegUtils.isFlacFile(playFile) || EqualizerEngine.isEnabled) {
+        if (FfmpegUtils.isFlacFile(playFile) || FfmpegUtils.hasFfmpeg() ||
+            (EqualizerEngine.isEnabled && FfmpegUtils.isMp3File(playFile))
+        ) {
             isFallbackMode = true
             playWithFallback(playFile, sessionId, crossfadeMs = crossfadeMs)
         } else if (!isFallbackMode && javaFxBackend.isAvailable()) {
@@ -257,8 +264,8 @@ actual class AudioPlayer actual constructor() {
             durationMs = AudioHeaderParser.extractAudioDuration(file)
         }
 
-        if (FfmpegUtils.hasFfmpeg()) {
-            println("AudioPlayer Fallback: Воспроизведение через FFmpeg: ${file.name} (crossfade=${crossfadeMs}ms)")
+        if (FfmpegUtils.isFlacFile(file) || FfmpegUtils.hasFfmpeg()) {
+            println("AudioPlayer Fallback: Воспроизведение через AudioPump: ${file.name} (crossfade=${crossfadeMs}ms)")
             activeBackend = ffmpegPumpBackend
             ffmpegPumpBackend.setDurationMs(durationMs)
             ffmpegPumpBackend.setVolume(currentVolume)
@@ -268,14 +275,6 @@ actual class AudioPlayer actual constructor() {
 
         if (FfmpegUtils.isMp3File(file)) {
             println("AudioPlayer Fallback: Воспроизведение MP3 через JLayer: ${file.name}")
-            activeBackend = jlayerBackend
-            jlayerBackend.setVolume(currentVolume)
-            jlayerBackend.play(PlaybackSource.LocalFile(file), sessionId, seekPosMs, crossfadeMs)
-            return
-        }
-
-        if (FfmpegUtils.isFlacFile(file)) {
-            println("AudioPlayer Fallback: Воспроизведение FLAC через JavaSound: ${file.name}")
             activeBackend = jlayerBackend
             jlayerBackend.setVolume(currentVolume)
             jlayerBackend.play(PlaybackSource.LocalFile(file), sessionId, seekPosMs, crossfadeMs)

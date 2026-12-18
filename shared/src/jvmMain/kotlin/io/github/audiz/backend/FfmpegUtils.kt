@@ -214,5 +214,6 @@ object FfmpegUtils {
 
     fun isMp4Container(file: File): Boolean = AudioHeaderParser.isMp4Container(file)
     fun isMp3File(file: File): Boolean = AudioHeaderParser.isMp3File(file)
-    fun isFlacFile(file: File): Boolean = AudioHeaderParser.isFlacFile(file)
+    fun isFlacFile(file: File): Boolean = AudioHeaderParser.isFlacFile(file) ||
+        (isMp4Container(file) && file.hasMp4FlacTrack())
 }
