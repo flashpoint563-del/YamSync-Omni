@@ -17,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +26,8 @@ import kotlinx.coroutines.withContext
 import io.github.audiz.DispatcherIO
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription as iconDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -1262,7 +1266,7 @@ fun LiquidGlassFullPlayerSheet(
                             )
                         } else {
                             LiquidActionBarButton(
-                                icon = if (state.isRecordToDisk) Icons.Filled.CloudDone else Icons.Filled.CloudDownload,
+                                icon = if (state.isRecordToDisk) Icons.Filled.CloudDone else Icons.Outlined.CloudDownload,
                                 contentDescription = if (state.trackOrigin == TrackOrigin.LOCAL_FILE) {
                                     "Удалить файл с устройства"
                                 } else if (state.isLocalSubstituted && state.trackOrigin != TrackOrigin.YANDEX_DOWNLOADED) {
@@ -1301,7 +1305,7 @@ fun LiquidGlassFullPlayerSheet(
                     // 5. Таймер сна
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         LiquidActionBarButton(
-                            icon = Icons.Filled.Bedtime,
+                            icon = if (state.isSleepTimerActive) Icons.Filled.Bedtime else Icons.Outlined.Bedtime,
                             contentDescription = "Таймер сна",
                             tint = if (state.isSleepTimerActive) controlAccent else defaultActionTint,
                             isActive = state.isSleepTimerActive,
@@ -2136,12 +2140,19 @@ private fun LiquidActionBarButton(
             .pointerHoverIcon(PointerIcon.Hand),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize)
-        )
+        val iconTint by animateColorAsState(tint, tween(180))
+        Crossfade(
+            targetState = icon,
+            modifier = Modifier.size(iconSize).semantics { iconDescription = contentDescription },
+            animationSpec = tween(180)
+        ) { vector ->
+            Icon(
+                imageVector = vector,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
