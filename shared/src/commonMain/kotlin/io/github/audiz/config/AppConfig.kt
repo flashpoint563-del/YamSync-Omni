@@ -18,6 +18,7 @@ object AppConfigKeys {
     const val RECORD_TO_DISK = "record_to_disk"
     const val SAVE_LIKES_TO_DISK = "save_likes_to_disk"
     const val MUSIC_STORAGE_PATH = "music_storage_path"
+    const val SLEEP_TIMER_MINUTES = "sleep_timer_minutes"
     const val PLAYER_VOLUME = "player_volume"
     const val PLAYER_CROSSFADE_SECONDS = "player_crossfade_seconds"
     const val VISUALIZER_LATENCY_MS = "visualizer_latency_ms"

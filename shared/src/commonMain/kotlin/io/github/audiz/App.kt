@@ -1813,6 +1813,10 @@ fun App() {
             if (showSleepTimerDialog) {
                 SleepTimerDialog(
                     state = searchViewModel.sleepTimerState,
+                    coverUri = resolvedCoverUri,
+                    onRememberDuration = searchViewModel::rememberSleepDuration,
+                    onExtend = searchViewModel::extendSleepTimer,
+                    onFinishTrackChange = searchViewModel::setSleepTimerFinishTrack,
                     onStartTimer = { minutes, finishAtEnd ->
                         searchViewModel.startSleepTimer(minutes, finishAtEnd)
                     },

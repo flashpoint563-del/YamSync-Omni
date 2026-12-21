@@ -136,15 +136,17 @@ fun PlayerBar(
 ) {
     if (state.isMobile) {
         if (state.designStyle == AppDesignStyle.DEJA_VU) {
-            DejaVuMiniPlayerBar(
-                state = state,
-                actions = actions,
-                onExpand = { actions.onExpandMobilePlayer?.invoke() },
-                modifier = modifier,
-                morphProgress = morphProgress,
-                morphProgressProvider = morphProgressProvider,
-                collapsedTravelPx = collapsedTravelPx
-            )
+            Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                SleepTimerCapsule(state, actions, Modifier) { morphProgressProvider?.invoke() ?: morphProgress }
+                DejaVuMiniPlayerBar(
+                    state = state,
+                    actions = actions,
+                    onExpand = { actions.onExpandMobilePlayer?.invoke() },
+                    morphProgress = morphProgress,
+                    morphProgressProvider = morphProgressProvider,
+                    collapsedTravelPx = collapsedTravelPx
+                )
+            }
         } else {
             LiquidGlassMiniPlayerBar(
                 state = state,

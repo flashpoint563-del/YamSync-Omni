@@ -259,95 +259,99 @@ fun LiquidGlassMiniPlayerBar(
         derivedStateOf { readMorphProgress() > 0.001f }
     }
 
+    val capsuleSurface = Modifier
+        .graphicsLayer {
+            val mp = readMorphProgress()
+            val visibility = 1f - smoothStep01(0f, 0.14f, mp)
+            translationX = visualOffsetX * 0.25f
+            translationY = -collapsedTravelPx * mp * 0.45f
+            rotationZ = tiltDegrees * 0.45f
+            scaleX = 0.9f + 0.1f * visibility
+            scaleY = scaleX
+            alpha = visibility
+        }
+        .liquidGlassOpticalSurface(
+            cornerRadius = 100.dp,
+            variant = effectiveVariant,
+            isDarkTheme = isDarkTheme
+        )
+
     Column(
         modifier = modifier.fillMaxWidth()
     ) {
-        AnimatedVisibility(
-            visible = state.isWave,
-            enter = fadeIn(tween(220)) + expandVertically(expandFrom = Alignment.Bottom),
-            exit = fadeOut(tween(180)) + shrinkVertically(shrinkTowards = Alignment.Bottom)
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(start = 2.dp, bottom = 6.dp)
-                    .graphicsLayer {
-                        val mp = readMorphProgress()
-                        val capsuleAlpha = 1f - smoothStep01(0f, 0.14f, mp)
-                        val capsuleLiftY = -(collapsedTravelPx * mp * 0.45f)
-                        translationX = visualOffsetX * 0.25f
-                        translationY = capsuleLiftY
-                        rotationZ = tiltDegrees * 0.45f
-                        val scale = 1f - 0.10f * (1f - capsuleAlpha)
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = capsuleAlpha
-                    }
-                    .widthIn(max = 137.5.dp)
-                    .wrapContentWidth()
-                    .liquidGlassOpticalSurface(
-                        cornerRadius = 100.dp,
-                        variant = effectiveVariant,
-                        isDarkTheme = isDarkTheme
-                    )
-                    .clickable(
-                        enabled = !isHiddenForMorph,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { actions.onOpenWaveThemes?.invoke() ?: onExpand() }
-                    )
-                    .pointerHoverIcon(PointerIcon.Hand)
+        Box(Modifier.fillMaxWidth()) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.isWave,
+                enter = fadeIn(tween(220)) + expandVertically(expandFrom = Alignment.Bottom),
+                exit = fadeOut(tween(180)) + shrinkVertically(shrinkTowards = Alignment.Bottom)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(
-                        start = 10.dp,
-                        end = if (isThematicWave && actions.onResetWave != null) 6.dp else 10.dp,
-                        top = 5.dp,
-                        bottom = 5.dp
-                    )
+                Box(
+                    modifier = Modifier
+                        .padding(start = 2.dp, bottom = 6.dp)
+                        .widthIn(max = 137.5.dp)
+                        .wrapContentWidth()
+                        .then(capsuleSurface)
+                        .clickable(
+                            enabled = !isHiddenForMorph,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { actions.onOpenWaveThemes?.invoke() ?: onExpand() }
+                        )
+                        .pointerHoverIcon(PointerIcon.Hand)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Waves,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = waveLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            color = contentColor
-                        ),
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE, velocity = 24.dp)
-                    )
-                    if (isThematicWave && actions.onResetWave != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(contentColor.copy(alpha = if (isDarkTheme) 0.18f else 0.12f))
-                                .clickable(
-                                    enabled = !isHiddenForMorph,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { actions.onResetWave.invoke() }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(
+                            start = 10.dp,
+                            end = if (isThematicWave && actions.onResetWave != null) 6.dp else 10.dp,
+                            top = 7.dp,
+                            bottom = 7.dp
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Waves,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = waveLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = contentColor
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE, velocity = 24.dp)
+                        )
+                        if (isThematicWave && actions.onResetWave != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(contentColor.copy(alpha = if (isDarkTheme) 0.18f else 0.12f))
+                                    .clickable(
+                                        enabled = !isHiddenForMorph,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { actions.onResetWave.invoke() }
+                                    )
+                                    .pointerHoverIcon(PointerIcon.Hand),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Сбросить к персональной Волне",
+                                    tint = contentColor,
+                                    modifier = Modifier.size(10.dp)
                                 )
-                                .pointerHoverIcon(PointerIcon.Hand),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Сбросить к персональной Волне",
-                                tint = contentColor,
-                                modifier = Modifier.size(10.dp)
-                            )
+                            }
                         }
                     }
                 }
             }
+            SleepTimerCapsule(state, actions, Modifier.align(Alignment.CenterEnd), capsuleSurface, readMorphProgress)
         }
 
         Box(

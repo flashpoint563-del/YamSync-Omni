@@ -10,7 +10,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlin.coroutines.CoroutineContext
-import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -28,6 +27,7 @@ class SleepTimerTest {
         ),
         block: (PlaybackManager) -> Unit
     ) {
+        val previousMinutes = loadAppConfig(AppConfigKeys.SLEEP_TIMER_MINUTES)
         val previousShuffle = loadAppConfig(AppConfigKeys.PLAYER_SHUFFLE)
         val previousRepeat = loadAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE)
         val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())
@@ -46,73 +46,48 @@ class SleepTimerTest {
         } finally {
             manager.release()
             scope.cancel()
+            saveAppConfig(AppConfigKeys.SLEEP_TIMER_MINUTES, previousMinutes.orEmpty())
             saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, previousShuffle.orEmpty())
             saveAppConfig(AppConfigKeys.PLAYER_REPEAT_MODE, previousRepeat.orEmpty())
         }
     }
 
     @Test
-    fun spiralMathClampsAndConvertsMinutesToTurns() {
-        assertEquals(1, SleepTimerMath.clampMinutes(0))
-        assertEquals(1, SleepTimerMath.clampMinutes(-20))
-        assertEquals(180, SleepTimerMath.clampMinutes(181))
-        assertEquals(180, SleepTimerMath.clampMinutes(999))
-        assertEquals(45, SleepTimerMath.clampMinutes(45))
-
-        assertEquals(0.5f, SleepTimerMath.minutesToTurns(30), 0.001f)
-        assertEquals(1f, SleepTimerMath.minutesToTurns(60), 0.001f)
-        assertEquals(2f, SleepTimerMath.minutesToTurns(120), 0.001f)
-        assertEquals(3f, SleepTimerMath.minutesToTurns(180), 0.001f)
-
-        assertEquals(100f, SleepTimerMath.spiralRadius(0f, rStart = 100f, pitch = 20f), 0.001f)
-        assertEquals(140f, SleepTimerMath.spiralRadius(2f, rStart = 100f, pitch = 20f), 0.001f)
+    fun restoresValidMinutesAndBoundsInvalidPreferences() {
+        assertEquals(30, SleepTimerMath.restoredMinutes(null))
+        assertEquals(30, SleepTimerMath.restoredMinutes("oops"))
+        assertEquals(1, SleepTimerMath.restoredMinutes("0"))
+        assertEquals(180, SleepTimerMath.restoredMinutes("999"))
+        assertEquals(47, SleepTimerMath.restoredMinutes("47"))
     }
 
     @Test
-    fun spiralAnglesAndTapSelectCorrectOuterTurn() {
-        val rStart = 100f
-        val pitch = 20f
-
-        // 12, 3, 6, 9 o'clock angles
-        assertEquals(0f, SleepTimerMath.touchToAngleRadians(0f, -100f), 0.001f)
-        assertEquals((PI / 2).toFloat(), SleepTimerMath.touchToAngleRadians(100f, 0f), 0.001f)
-        assertEquals(PI.toFloat(), SleepTimerMath.touchToAngleRadians(0f, 100f), 0.001f)
-        assertEquals((1.5 * PI).toFloat(), SleepTimerMath.touchToAngleRadians(-100f, 0f), 0.001f)
-
-        // At 3 o'clock (quarter turn): turn 0 -> 15 min (r=105), turn 1 -> 75 min (r=125), turn 2 -> 135 min (r=145)
-        assertEquals(15, SleepTimerMath.tapToMinutes(dx = 105f, dy = 0f, rStart = rStart, pitch = pitch))
-        assertEquals(75, SleepTimerMath.tapToMinutes(dx = 125f, dy = 0f, rStart = rStart, pitch = pitch))
-        assertEquals(135, SleepTimerMath.tapToMinutes(dx = 145f, dy = 0f, rStart = rStart, pitch = pitch))
-
-        // Near end of 3rd turn at 12 o'clock -> 180 min
-        assertEquals(180, SleepTimerMath.tapToMinutes(dx = 2f, dy = -160f, rStart = rStart, pitch = pitch))
+    fun remembersSelectionWithoutRestoringRunningTimer() = withPlaybackManager { manager ->
+        manager.rememberSleepDuration(37)
+        assertEquals(37, manager.sleepTimerState.durationMinutes)
+        manager.startSleepTimer(46, true)
+        withPlaybackManager { restored ->
+            assertEquals(46, restored.sleepTimerState.durationMinutes)
+            assertFalse(restored.sleepTimerState.isActive)
+        }
     }
 
     @Test
-    fun dragAngleDeltaCrossesTwelveOClockContinuouslyAcrossTurns() {
-        val beforeMidnight = (2.0 * PI * 59.0 / 60.0).toFloat()
-        val afterMidnight = (2.0 * PI * 1.0 / 60.0).toFloat()
-
-        val forward = SleepTimerMath.applyDragAngleDelta(
-            currentMinutes = 59f,
-            previousAngleRad = beforeMidnight,
-            newAngleRad = afterMidnight
-        )
-        assertEquals(61f, forward, 0.05f)
-
-        val backward = SleepTimerMath.applyDragAngleDelta(
-            currentMinutes = 61f,
-            previousAngleRad = afterMidnight,
-            newAngleRad = beforeMidnight
-        )
-        assertEquals(59f, backward, 0.05f)
-
-        val clampedMax = SleepTimerMath.applyDragAngleDelta(
-            currentMinutes = 179f,
-            previousAngleRad = beforeMidnight,
-            newAngleRad = afterMidnight
-        )
-        assertEquals(180f, clampedMax, 0.001f)
+    fun extensionPreservesSecondsAndOriginalSelection() = withPlaybackManager { manager ->
+        manager.startSleepTimer(175, true)
+        manager.tickSleepTimerOneSecond()
+        manager.extendSleepTimer(5)
+        manager.extendSleepTimer(15)
+        assertEquals(10799L, manager.sleepTimerState.remainingSeconds)
+        assertEquals(10800L, manager.sleepTimerState.totalSeconds)
+        assertTrue(manager.sleepTimerState.finishAtEndOfTrack)
+        manager.setSleepTimerFinishTrack(false)
+        assertFalse(manager.sleepTimerState.finishAtEndOfTrack)
+        assertEquals(10799L, manager.sleepTimerState.remainingSeconds)
+        manager.cancelSleepTimer()
+        assertEquals(175, manager.sleepTimerState.durationMinutes)
+        manager.extendSleepTimer(5)
+        assertFalse(manager.sleepTimerState.isActive)
     }
 
     @Test

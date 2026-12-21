@@ -1319,6 +1319,9 @@ class SearchViewModel(
     val sleepTimerState: io.github.audiz.player.SleepTimerState get() = playbackManager.sleepTimerState
     fun startSleepTimer(minutes: Int, finishAtEndOfTrack: Boolean) =
         playbackManager.startSleepTimer(minutes, finishAtEndOfTrack)
+    fun rememberSleepDuration(minutes: Int) = playbackManager.rememberSleepDuration(minutes)
+    fun setSleepTimerFinishTrack(enabled: Boolean) = playbackManager.setSleepTimerFinishTrack(enabled)
+    fun extendSleepTimer(minutes: Int) = playbackManager.extendSleepTimer(minutes)
     fun cancelSleepTimer() = playbackManager.cancelSleepTimer()
 
     val lastTrackChange get() = playbackManager.lastTrackChange

@@ -397,7 +397,9 @@ class PlaybackManager(
         private set
 
     // ⏰ Таймер сна
-    var sleepTimerState by mutableStateOf(SleepTimerState())
+    var sleepTimerState by mutableStateOf(
+        SleepTimerState(durationMinutes = SleepTimerMath.restoredMinutes(loadAppConfig(AppConfigKeys.SLEEP_TIMER_MINUTES)))
+    )
         private set
     var onSleepTimerStatusMessage: ((String) -> Unit)? = null
     private var sleepTimerJob: Job? = null
@@ -672,8 +674,34 @@ class PlaybackManager(
         }
     }
 
+    fun rememberSleepDuration(minutes: Int) {
+        val duration = SleepTimerMath.clampMinutes(minutes)
+        if (duration == sleepTimerState.durationMinutes) return
+        saveAppConfig(AppConfigKeys.SLEEP_TIMER_MINUTES, duration.toString())
+        if (!sleepTimerState.isActive) sleepTimerState = sleepTimerState.copy(durationMinutes = duration, totalSeconds = duration * 60L)
+    }
+
+    fun setSleepTimerFinishTrack(enabled: Boolean) {
+        val timer = sleepTimerState
+        if (timer.isActive && !timer.waitingForTrackEnd) {
+            sleepTimerState = timer.copy(finishAtEndOfTrack = enabled)
+        }
+    }
+
+    fun extendSleepTimer(minutes: Int) {
+        val timer = sleepTimerState
+        if (!timer.isActive || timer.waitingForTrackEnd || minutes <= 0) return
+        val extra = minutes * 60L
+        if (timer.remainingSeconds + extra > SleepTimerMath.MAX_MINUTES * 60L) return
+        sleepTimerState = timer.copy(
+            remainingSeconds = timer.remainingSeconds + extra,
+            totalSeconds = timer.totalSeconds + extra
+        )
+    }
+
     fun startSleepTimer(minutes: Int, finishAtEndOfTrack: Boolean) {
         val clamped = SleepTimerMath.clampMinutes(minutes)
+        rememberSleepDuration(clamped)
         sleepTimerJob?.cancel()
         val totalSeconds = clamped * 60L
         sleepTimerState = SleepTimerState(
