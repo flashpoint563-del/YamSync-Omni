@@ -960,15 +960,24 @@ class PlaybackManager(
     fun sanitizeKeepSpaces(input: String): String = LocalTrackResolver.sanitizeKeepSpaces(input)
 
     fun findTrackInfo(targetTrackId: String): FullTrackInfo? {
-        val cleanTarget = targetTrackId.removePrefix("local:")
-        fun matches(it: FullTrackInfo): Boolean {
-            return it.id == targetTrackId || it.realId == targetTrackId ||
-                   it.id.removePrefix("local:") == cleanTarget ||
-                   it.realId?.removePrefix("local:") == cleanTarget
+        upNextQueue.findTrack(targetTrackId)?.let { return it }
+
+        // MediaSession and Compose ask for the same track repeatedly during a skip.
+        // Only use the active wave slot for an exact ID; aliases keep the usual lookup order.
+        val wave = waveBridge
+        if (wave?.isWaveMode == true) {
+            val current = wave.waveTracks.getOrNull(wave.waveCurrentIndex)
+            if (current != null && current.id == targetTrackId) return current
         }
-        return upNextQueue.findTrack(targetTrackId)
-            ?: queueSource.getLoadedTracks().firstOrNull(::matches)
-            ?: waveBridge?.waveTracks?.firstOrNull(::matches)
+
+        val cleanTarget = targetTrackId.removePrefix("local:")
+        val localTarget = "local:$cleanTarget"
+        fun matches(track: FullTrackInfo): Boolean =
+            track.id == cleanTarget || track.id == localTarget ||
+                track.realId == cleanTarget || track.realId == localTarget
+
+        return queueSource.getLoadedTracks().firstOrNull(::matches)
+            ?: wave?.waveTracks?.firstOrNull(::matches)
             ?: queueSource.getSearchTracks().firstOrNull(::matches)
     }
 

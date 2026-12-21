@@ -37,7 +37,9 @@ internal actual fun decodeSampledImageBitmap(bytes: ByteArray, maxSizePx: Int): 
         if (scaled !== decoded) {
             decoded.recycle()
         }
+        if (target >= 800) scaled.prepareToDraw()
         return scaled.asImageBitmap()
     }
+    if (target >= 800) decoded.prepareToDraw()
     return decoded.asImageBitmap()
 }

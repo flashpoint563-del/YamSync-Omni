@@ -294,19 +294,15 @@ fun LiquidGlassFullPlayerSheet(
     val accentPalette = LocalLiquidAccentPalette.current
     val primaryFallback = MaterialTheme.colorScheme.primary
     val tertiaryFallback = MaterialTheme.colorScheme.tertiary
-    val animatedAmbilightLeft by animateColorAsState(
-        targetValue = ambilightPalette?.left ?: primaryFallback,
-        animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
-    )
-    val animatedAmbilightCenter by animateColorAsState(
-        targetValue = ambilightPalette?.center ?: ambilightPalette?.left ?: tertiaryFallback,
-        animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
-    )
-    val animatedAmbilightRight by animateColorAsState(
-        targetValue = ambilightPalette?.right ?: accentPalette.secondary,
-        animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
-    )
-    val primaryAccent = animatedAmbilightCenter
+    // Animate the background in the draw phase without recomposing controls for every frame.
+    val leftAccent = ambilightPalette?.left ?: primaryFallback
+    val primaryAccent = ambilightPalette?.center ?: ambilightPalette?.left ?: tertiaryFallback
+    val rightAccent = ambilightPalette?.right ?: accentPalette.secondary
+    val glowSpec = remember { tween<Color>(durationMillis = 750, easing = FastOutSlowInEasing) }
+    val glowLeft by animateColorAsState(leftAccent, glowSpec)
+    val glowCenter by animateColorAsState(primaryAccent, glowSpec)
+    val glowRight by animateColorAsState(rightAccent, glowSpec)
+
     val controlAccent = accentPalette.primary
 
     val sheetBgHazeState = remember { HazeState() }
@@ -496,7 +492,7 @@ fun LiquidGlassFullPlayerSheet(
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         colors = listOf(
-                                            animatedAmbilightLeft.copy(
+                                            glowLeft.copy(
                                                 alpha = ((if (isDark) 0.24f else 0.15f) * glowStrength).coerceAtMost(0.32f)
                                             ),
                                             Color.Transparent
@@ -514,7 +510,7 @@ fun LiquidGlassFullPlayerSheet(
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         colors = listOf(
-                                            animatedAmbilightRight.copy(
+                                            glowRight.copy(
                                                 alpha = ((if (isDark) 0.22f else 0.14f) * glowStrength).coerceAtMost(0.30f)
                                             ),
                                             Color.Transparent
@@ -532,7 +528,7 @@ fun LiquidGlassFullPlayerSheet(
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         colors = listOf(
-                                            animatedAmbilightCenter.copy(
+                                            glowCenter.copy(
                                                 alpha = ((if (isDark) 0.18f else 0.10f) * glowStrength).coerceAtMost(0.24f)
                                             ),
                                             Color.Transparent
@@ -639,7 +635,7 @@ fun LiquidGlassFullPlayerSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             val waveBadgeIconTint = ensureContrastAccentTint(
-                                accent = animatedAmbilightLeft,
+                                accent = leftAccent,
                                 isDark = isDark,
                                 fallback = primaryFallback
                             )
@@ -661,9 +657,9 @@ fun LiquidGlassFullPlayerSheet(
                                         width = 0.75.dp,
                                         brush = Brush.horizontalGradient(
                                             colors = listOf(
-                                                animatedAmbilightLeft.copy(alpha = if (isDark) 0.24f else 0.30f),
+                                                leftAccent.copy(alpha = if (isDark) 0.24f else 0.30f),
                                                 Color.White.copy(alpha = if (isDark) 0.22f else 0.55f),
-                                                animatedAmbilightRight.copy(alpha = if (isDark) 0.24f else 0.30f)
+                                                rightAccent.copy(alpha = if (isDark) 0.24f else 0.30f)
                                             )
                                         ),
                                         shape = CircleShape
@@ -832,7 +828,8 @@ fun LiquidGlassFullPlayerSheet(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     AnimatedContent(
-                                        targetState = state.coverUri,
+                                        targetState = state.coverUri to coverBitmap,
+                                        contentKey = { it.first },
                                         transitionSpec = {
                                             (fadeIn(tween(420, easing = FastOutSlowInEasing)) +
                                                 scaleIn(initialScale = 0.94f, animationSpec = tween(420, easing = FastOutSlowInEasing))) togetherWith
@@ -840,8 +837,7 @@ fun LiquidGlassFullPlayerSheet(
                                                     scaleOut(targetScale = 1.03f, animationSpec = tween(320, easing = FastOutSlowInEasing)))
                                         },
                                         modifier = Modifier.fillMaxSize()
-                                    ) { targetUri ->
-                                        val slotBitmap = rememberCoverBitmap(targetUri, 1000)
+                                    ) { (_, slotBitmap) ->
                                         if (slotBitmap != null) {
                                             Image(
                                                 bitmap = slotBitmap,
@@ -1077,8 +1073,8 @@ fun LiquidGlassFullPlayerSheet(
                 audioFormat = state.audioFormat,
                 isDark = isDark,
                 primaryAccent = primaryAccent,
-                accentLeft = animatedAmbilightLeft,
-                accentRight = animatedAmbilightRight,
+                accentLeft = leftAccent,
+                accentRight = rightAccent,
                 contentColor = contentColor,
                 subtitleColor = subtitleColor,
                 onSeek = actions.onSeek,
@@ -1105,15 +1101,13 @@ fun LiquidGlassFullPlayerSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     if (!state.isWave && actions.onToggleShuffle != null) {
-                        LiquidGlassTransportButton(
-                            icon = Icons.Filled.Shuffle,
-                            contentDescription = "Случайный порядок",
-                            tint = if (state.isShuffle) controlAccent else tertiaryIconTint,
-                            haloColor = if (state.isShuffle) controlAccent else contentColor,
+                        JellyGlassButton(
+                            description = "Случайный порядок",
                             buttonSize = sideSlotButtonSize,
-                            iconSize = 24.dp,
                             onClick = { actions.onToggleShuffle.invoke() }
-                        )
+                        ) {
+                            JellyShuffleSymbol(state.isShuffle, tertiaryIconTint, controlAccent)
+                        }
                     } else {
                         Spacer(modifier = Modifier.size(sideSlotButtonSize))
                     }
@@ -1124,14 +1118,12 @@ fun LiquidGlassFullPlayerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(controlsSpacing)
                 ) {
-                    LiquidGlassTransportButton(
-                        icon = Icons.Filled.SkipPrevious,
-                        contentDescription = "Предыдущий",
+                    JellySkipButton(
+                        previous = true,
+                        description = "Предыдущий",
                         tint = if (actions.onPrev != null) contentColor.copy(alpha = 0.92f) else contentColor.copy(alpha = 0.3f),
-                        haloColor = primaryAccent,
                         enabled = actions.onPrev != null,
                         buttonSize = skipButtonSize,
-                        iconSize = 38.dp,
                         onClick = { actions.onPrev?.invoke() }
                     )
 
@@ -1140,21 +1132,19 @@ fun LiquidGlassFullPlayerSheet(
                         isDark = isDark,
                         contentColor = contentColor,
                         accentColor = primaryAccent,
-                        accentLeft = animatedAmbilightLeft,
-                        accentRight = animatedAmbilightRight,
+                        accentLeft = leftAccent,
+                        accentRight = rightAccent,
                         hazeState = sheetBgHazeState,
                         size = playButtonSize,
                         onClick = actions.onPlayPause
                     )
 
-                    LiquidGlassTransportButton(
-                        icon = Icons.Filled.SkipNext,
-                        contentDescription = "Следующий",
+                    JellySkipButton(
+                        previous = false,
+                        description = "Следующий",
                         tint = if (actions.onNext != null) contentColor.copy(alpha = 0.92f) else contentColor.copy(alpha = 0.3f),
-                        haloColor = primaryAccent,
                         enabled = actions.onNext != null,
                         buttonSize = skipButtonSize,
-                        iconSize = 38.dp,
                         onClick = { actions.onNext?.invoke() }
                     )
                 }
@@ -1166,19 +1156,17 @@ fun LiquidGlassFullPlayerSheet(
                 ) {
                     if (!state.isWave && actions.onToggleRepeat != null) {
                         val repeatActive = state.repeatMode != RepeatMode3.OFF
-                        LiquidGlassTransportButton(
-                            icon = if (state.repeatMode == RepeatMode3.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                            contentDescription = when (state.repeatMode) {
+                        JellyGlassButton(
+                            description = when (state.repeatMode) {
                                 RepeatMode3.OFF -> "Повтор выключен"
                                 RepeatMode3.ALL -> "Повтор плейлиста"
                                 RepeatMode3.ONE -> "Повтор трека"
                             },
-                            tint = if (repeatActive) controlAccent else tertiaryIconTint,
-                            haloColor = if (repeatActive) controlAccent else contentColor,
                             buttonSize = sideSlotButtonSize,
-                            iconSize = 24.dp,
                             onClick = { actions.onToggleRepeat.invoke() }
-                        )
+                        ) {
+                            JellyRepeatSymbol(state.repeatMode, tertiaryIconTint, controlAccent)
+                        }
                     } else {
                         Spacer(modifier = Modifier.size(sideSlotButtonSize))
                     }
@@ -1215,9 +1203,9 @@ fun LiquidGlassFullPlayerSheet(
                             width = 0.75.dp,
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
-                                    animatedAmbilightLeft.copy(alpha = if (isDark) 0.22f else 0.28f),
+                                    leftAccent.copy(alpha = if (isDark) 0.22f else 0.28f),
                                     Color.White.copy(alpha = if (isDark) 0.16f else 0.45f),
-                                    animatedAmbilightRight.copy(alpha = if (isDark) 0.22f else 0.28f)
+                                    rightAccent.copy(alpha = if (isDark) 0.22f else 0.28f)
                                 )
                             ),
                             shape = LiquidGlassTokens.PillShape
@@ -1389,7 +1377,7 @@ fun LiquidGlassFullPlayerSheet(
                                             colors = listOf(
                                                 accentPalette.tintBorder,
                                                 Color.White.copy(alpha = if (isDark) 0.24f else 0.62f),
-                                                animatedAmbilightRight.copy(alpha = if (isDark) 0.28f else 0.34f)
+                                                rightAccent.copy(alpha = if (isDark) 0.28f else 0.34f)
                                             )
                                         ),
                                         shape = CircleShape
@@ -1952,143 +1940,46 @@ private fun LiquidGlassPlayPauseLensButton(
     size: Dp,
     onClick: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)
-    )
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (isPressed) 0.34f else 0.14f,
-        animationSpec = tween(160)
-    )
-
-    Box(
-        modifier = Modifier
-            .size(size)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(accentColor.copy(alpha = glowAlpha), Color.Transparent)
-                    ),
-                    radius = this.size.maxDimension * 0.72f
-                )
-            }
-            .liquidGlassOpticalSurface(
-                cornerRadius = 100.dp,
-                variant = LiquidGlassVariant.CLEAR_GLASS,
-                isDarkTheme = isDark,
-                hazeState = hazeState,
-                refractionScale = if (isPressed) 1.38f else 1.08f,
-                captureScale = 0.5f
-            )
-            .background(
-                Brush.verticalGradient(
-                    colors = if (isDark) {
-                        listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.08f))
-                    } else {
-                        listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.32f))
-                    }
-                )
-            )
-            .border(
-                width = 0.75.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        accentLeft.copy(alpha = if (isDark) 0.26f else 0.32f),
-                        Color.White.copy(alpha = if (isDark) 0.22f else 0.58f),
-                        accentRight.copy(alpha = if (isDark) 0.24f else 0.28f)
+    JellyGlassButton(
+        description = if (isPlaying) "Пауза" else "Воспроизведение",
+        buttonSize = size,
+        haloColor = accentColor,
+        onClick = onClick,
+        lens = {
+            Box(
+                Modifier.matchParentSize()
+                    .liquidGlassOpticalSurface(
+                        cornerRadius = 100.dp,
+                        variant = LiquidGlassVariant.CLEAR_GLASS,
+                        isDarkTheme = isDark,
+                        hazeState = hazeState,
+                        refractionScale = 1.08f,
+                        captureScale = 0.5f
                     )
-                ),
-                shape = CircleShape
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .pointerHoverIcon(PointerIcon.Hand),
-        contentAlignment = Alignment.Center
-    ) {
-        AnimatedContent(
-            targetState = isPlaying,
-            transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(initialScale = 0.65f, animationSpec = tween(200, easing = FastOutSlowInEasing))) togetherWith
-                    (fadeOut(tween(130)) + scaleOut(targetScale = 0.65f, animationSpec = tween(130)))
-            }
-        ) { playing ->
-            Icon(
-                imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = if (playing) "Пауза" else "Воспроизведение",
-                tint = contentColor,
-                modifier = Modifier.size(42.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = if (isDark) {
+                                listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.08f))
+                            } else {
+                                listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.32f))
+                            }
+                        )
+                    )
+                    .border(
+                        width = 0.75.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                accentLeft.copy(alpha = if (isDark) 0.26f else 0.32f),
+                                Color.White.copy(alpha = if (isDark) 0.22f else 0.58f),
+                                accentRight.copy(alpha = if (isDark) 0.24f else 0.28f)
+                            )
+                        ),
+                        shape = CircleShape
+                    )
             )
         }
-    }
-}
-
-/**
- * ✨ Кнопка транспорта (Prev / Next / Shuffle) с пружинным откликом и мягким ореолом при нажатии.
- */
-@Composable
-private fun LiquidGlassTransportButton(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color,
-    haloColor: Color,
-    buttonSize: Dp,
-    iconSize: Dp,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.84f else 1f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium)
-    )
-    val haloAlpha by animateFloatAsState(
-        targetValue = if (isPressed) 0.28f else 0f,
-        animationSpec = tween(140)
-    )
-
-    Box(
-        modifier = Modifier
-            .size(buttonSize)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .drawBehind {
-                if (haloAlpha > 0.005f) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(haloColor.copy(alpha = haloAlpha), Color.Transparent)
-                        ),
-                        radius = size.maxDimension * 0.68f
-                    )
-                }
-            }
-            .clip(CircleShape)
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .pointerHoverIcon(PointerIcon.Hand),
-        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize)
-        )
+        JellyPlayPauseSymbol(isPlaying, contentColor)
     }
 }
 

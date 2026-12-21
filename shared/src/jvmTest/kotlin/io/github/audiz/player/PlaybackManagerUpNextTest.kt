@@ -204,6 +204,33 @@ class PlaybackManagerUpNextTest {
     }
 
     @Test
+    fun currentWaveTrackSkipsPlaylistScanAndFallsBackForAliases() {
+        val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())
+        var scans = 0
+        var index = 1
+        val local = b.copy(id = "local:b", realId = "local:alias")
+        val manager = PlaybackManager(
+            scope, MusicRepository(), getMusicStoragePath = { "" },
+            getSelectedQuality = { "1" }, isRecordToDisk = { false },
+            getLoadedTracks = { scans++; listOf(local) },
+            isWaveMode = { true }, getWaveTracks = { listOf(a, b) },
+            getWaveCurrentIndex = { index }
+        )
+        try {
+            scans = 0
+            assertEquals(b, manager.findTrackInfo("b"))
+            assertEquals(0, scans)
+            assertEquals(local, manager.findTrackInfo("alias"))
+            index = -1
+            assertEquals(local, manager.findTrackInfo("b"))
+            assertEquals(a, manager.findTrackInfo("a"))
+        } finally {
+            manager.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun coverSwipePrevInWaveModePassesAllowRestartFalse() {
         val prevWaveCalls = mutableListOf<Boolean>()
         val scope = CoroutineScope(SupervisorJob() + DeferredDispatcher())

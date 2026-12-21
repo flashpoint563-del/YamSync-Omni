@@ -403,6 +403,10 @@ class WaveManager(
                 }
                 println("WaveManager: Волна инициализирована! Загружено треков: ${waveTracks.size}, batchId: $waveBatchId")
 
+                if (restoredTrack != null && !autoPlay && waveTracks.size <= 7) {
+                    // Warm the restored queue before the first burst of manual skips.
+                    currentWaveTrack?.let { replenishWaveAhead(null, it) }
+                }
                 if (autoPlay && waveTracks.isNotEmpty()) {
                     playWaveTrack(0, source = source)
                 } else if (autoPlay && restoredTrack == null && rawParsed.isNotEmpty() && shouldSkipAiTracks()) {
@@ -507,6 +511,10 @@ class WaveManager(
                 }
                 println("WaveManager: Тематическая Волна запущена! Загружено треков: ${waveTracks.size}, radioSessionId: $waveRadioSessionId, batchId: $waveBatchId")
 
+                if (restoredTrack != null && !autoPlay && waveTracks.size <= 7) {
+                    // Warm the restored queue before the first burst of manual skips.
+                    currentWaveTrack?.let { replenishWaveAhead(null, it) }
+                }
                 if (autoPlay && waveTracks.isNotEmpty()) {
                     playWaveTrack(0, source = source)
                 } else if (autoPlay && restoredTrack == null && shouldSkipAiTracks()) {
@@ -1047,6 +1055,10 @@ class WaveManager(
                     }
                     println("🌊 Волна: Очередь обновлена новыми рекомендациями (${newTracks.size} шт). Всего в очереди: ${waveTracks.size}")
                     playbackManager?.onQueueUpdated()
+                    // Keep a reserve for rapid skips, bounded to one extra request.
+                    if (finalNew.size <= 4 && currentWaveTrack?.id == nextTrack.id) {
+                        appendWaveBatch(radioSessionId, oldTrack, nextTrack)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -1055,6 +1067,9 @@ class WaveManager(
             }
             return
         }
+
+        // Repeated taps on an empty queue must not restart the same network request.
+        if (isWaveLoading && replenishmentJob?.isActive == true) return
 
         // Если в очереди больше нет следующих треков — проверяем сессию
         val radioSessionId = waveRadioSessionId ?: ynisonWaveSessionId
@@ -1089,18 +1104,27 @@ class WaveManager(
                 val playId = (current?.let { trackPlayIds[it.id] }) ?: generatePlayUuid()
 
                 if (current != null) {
-                    repository.sendPlayReport(
-                        trackId = current.id,
-                        albumId = albumId.toString(),
-                        radioSessionId = radioSessionId,
-                        batchId = bId,
-                        totalPlayedSeconds = playedSeconds,
-                        endPositionSeconds = playedSeconds,
-                        trackLengthSeconds = durSeconds,
-                        startTimestamp = startTs,
-                        changeReason = "skip",
-                        playId = playId
-                    )
+                    // Do not block an empty queue on the independent /plays acknowledgement.
+                    launch {
+                        try {
+                            repository.sendPlayReport(
+                                trackId = current.id,
+                                albumId = albumId.toString(),
+                                radioSessionId = radioSessionId,
+                                batchId = bId,
+                                totalPlayedSeconds = playedSeconds,
+                                endPositionSeconds = playedSeconds,
+                                trackLengthSeconds = durSeconds,
+                                startTimestamp = startTs,
+                                changeReason = "skip",
+                                playId = playId
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppLogger.w("WaveManager", "Не удалось отправить отчёт о пропуске: ${e.message}")
+                        }
+                    }
                     pendingWaveFeedbacks.add(
                         RotorFeedbackItem(
                             batchId = bId,
@@ -1161,6 +1185,10 @@ class WaveManager(
 
                 if (waveTracks.isNotEmpty()) {
                     playWaveTrack(0, source = TrackPlaySource.NEXT)
+                    isWaveLoading = false
+                    if (waveTracks.size <= 5 && currentWaveTrack?.id == waveTracks.first().id) {
+                        appendWaveBatch(radioSessionId, current, waveTracks.first())
+                    }
                 } else if (newTracks.isNotEmpty() && shouldSkipAiTracks()) {
                     handleAllRemainingWaveTracksAreAi(source = TrackPlaySource.NEXT, crossfadeMs = 0L, consecutiveBatchSkips = 1)
                 } else {
@@ -1298,60 +1326,75 @@ class WaveManager(
         val radioSessionId = waveRadioSessionId ?: ynisonWaveSessionId ?: return
         if (replenishmentJob?.isActive == true) return
         replenishmentJob = scope.launch {
-            try {
-                val feedbacksToSend = pendingWaveFeedbacks.toList()
-                pendingWaveFeedbacks.clear()
+            // A manual skip replaces this job immediately with its feedback request.
+            kotlinx.coroutines.yield()
+            appendWaveBatch(radioSessionId, finishedTrack, currentPlayingTrack)
+        }
+    }
 
-                val currentAlbumId = currentPlayingTrack.albums.firstOrNull()?.id ?: 0
-                val queueTransition = listOf("${currentPlayingTrack.id}:$currentAlbumId")
+    private suspend fun appendWaveBatch(
+        radioSessionId: String,
+        finishedTrack: FullTrackInfo?,
+        currentPlayingTrack: FullTrackInfo
+    ) {
+        try {
+            val feedbacksToSend = pendingWaveFeedbacks.toList()
+            pendingWaveFeedbacks.clear()
 
-                println("🌊 Волна: фоновое пополнение очереди (${feedbacksToSend.size} фидбеков, queue: $queueTransition)...")
-                val nextResponse = repository.getRotorNextTracks(
-                    radioSessionId = radioSessionId,
-                    feedbacks = feedbacksToSend,
-                    remainingQueue = queueTransition
-                )
-
-                waveBatchId = nextResponse.batchId
-                val newTracks = nextResponse.sequence.mapNotNull { it.track }
-                if (shouldSkipAiTracks() && newTracks.isNotEmpty()) {
-                    prefetchWaveTracksAi(newTracks)
+            val currentAlbumId = currentPlayingTrack.albums.firstOrNull()?.id ?: 0
+            val queueTransition = buildList {
+                add("${currentPlayingTrack.id}:$currentAlbumId")
+                waveTracks.drop(waveCurrentIndex + 1).forEach { track ->
+                    if (track.id != currentPlayingTrack.id) add("${track.id}:${track.albums.firstOrNull()?.id ?: 0}")
                 }
-                val existingIds = waveTracks.map { it.id }.toSet()
-                val pastIds = wavePastTracks.map { it.id }.toSet()
-                val forbiddenIds = buildSet {
-                    addAll(existingIds)
-                    addAll(pastIds)
-                    finishedTrack?.let { add(it.id) }
-                    add(currentPlayingTrack.id)
-                }
-                val filteredNew = newTracks
-                    .filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
-                    .distinctBy { it.id }
-                val finalNew = if (filteredNew.isNotEmpty()) {
-                    filteredNew
-                } else {
-                    newTracks
-                        .filter { it.id !in existingIds && it.id != finishedTrack?.id && it.id != currentPlayingTrack.id && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
-                        .distinctBy { it.id }
-                }
-                waveTracks.addAll(finalNew)
-                newTracks.forEach { t ->
-                    nextResponse.batchId?.let { b -> waveTrackBatchMap[t.id] = b }
-                }
-                nextResponse.sequence.forEach { item ->
-                    val t = item.track
-                    if (item.liked && t != null) {
-                        onTrackLiked?.invoke(t.id)
-                    }
-                }
-                println("🌊 Волна: Очередь успешно пополнена! Всего треков: ${waveTracks.size}")
-                playbackManager?.onQueueUpdated()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                println("WaveManager: Ошибка при фоновом пополнении Волны: ${e.message}")
             }
+
+            println("🌊 Волна: фоновое пополнение очереди (${feedbacksToSend.size} фидбеков, queue: $queueTransition)...")
+            val nextResponse = repository.getRotorNextTracks(
+                radioSessionId = radioSessionId,
+                feedbacks = feedbacksToSend,
+                remainingQueue = queueTransition
+            )
+
+            waveBatchId = nextResponse.batchId
+            val newTracks = nextResponse.sequence.mapNotNull { it.track }
+            if (shouldSkipAiTracks() && newTracks.isNotEmpty()) {
+                prefetchWaveTracksAi(newTracks)
+            }
+            val existingIds = waveTracks.map { it.id }.toSet()
+            val pastIds = wavePastTracks.map { it.id }.toSet()
+            val forbiddenIds = buildSet {
+                addAll(existingIds)
+                addAll(pastIds)
+                finishedTrack?.let { add(it.id) }
+                add(currentPlayingTrack.id)
+            }
+            val filteredNew = newTracks
+                .filter { it.id !in forbiddenIds && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                .distinctBy { it.id }
+            val finalNew = if (filteredNew.isNotEmpty()) {
+                filteredNew
+            } else {
+                newTracks
+                    .filter { it.id !in existingIds && it.id != finishedTrack?.id && it.id != currentPlayingTrack.id && !isTrackDisliked(it.id) && !isAiConfirmed(it) }
+                    .distinctBy { it.id }
+            }
+            waveTracks.addAll(finalNew)
+            newTracks.forEach { t ->
+                nextResponse.batchId?.let { b -> waveTrackBatchMap[t.id] = b }
+            }
+            nextResponse.sequence.forEach { item ->
+                val t = item.track
+                if (item.liked && t != null) {
+                    onTrackLiked?.invoke(t.id)
+                }
+            }
+            println("🌊 Волна: Очередь успешно пополнена! Всего треков: ${waveTracks.size}")
+            playbackManager?.onQueueUpdated()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            println("WaveManager: Ошибка при фоновом пополнении Волны: ${e.message}")
         }
     }
 
