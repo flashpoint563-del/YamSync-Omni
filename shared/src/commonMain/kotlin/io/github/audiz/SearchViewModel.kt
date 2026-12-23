@@ -236,6 +236,8 @@ class SearchViewModel(
     val isWaveLoading: Boolean get() = waveManager.isWaveLoading
     val activeWaveTrack: FullTrackInfo? get() = waveManager.activeWaveTrack
     val currentWaveTrack: FullTrackInfo? get() = waveManager.currentWaveTrack
+    internal val playerWaveTrack: FullTrackInfo?
+        get() = PlaybackQueueManager.matchingWaveTrack(playerTrackId, currentWaveTrack)
     val wavePastTracks: androidx.compose.runtime.snapshots.SnapshotStateList<FullTrackInfo> get() = waveManager.wavePastTracks
     val waveFutureTracks: androidx.compose.runtime.snapshots.SnapshotStateList<FullTrackInfo> get() = waveManager.waveFutureTracks
     val currentWaveTitle: String? get() = waveManager.currentWaveTitle
@@ -593,9 +595,9 @@ class SearchViewModel(
     /** Поделиться текущим воспроизводимым треком через мессенджер (без скачивания на диск) */
     fun shareCurrentTrack() {
         val trackId = playerTrackId ?: currentWaveTrack?.id ?: return
-        val title = playerTrackTitle.ifBlank { currentWaveTrack?.title ?: "" }
-        val artist = playerArtistName.ifBlank { currentWaveTrack?.artists?.joinToString { it.name } ?: "" }
-        val albumId = playerAlbumId ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        val title = playerTrackTitle.ifBlank { playerWaveTrack?.title ?: "" }
+        val artist = playerArtistName.ifBlank { playerWaveTrack?.artists?.joinToString { it.name } ?: "" }
+        val albumId = playerAlbumId ?: playerWaveTrack?.albums?.firstOrNull()?.id
 
         // Если файл уже скачан или играет с диска — передаем его путь.
         // Иначе трек НЕ скачиваем на диск, передаем пустую строку (отправляется текстовая ссылка).
@@ -838,7 +840,7 @@ class SearchViewModel(
             return
         }
         val yandexId = info?.resolvedYandexTrackId() ?: playerTrackId ?: currentWaveTrack?.id ?: return
-        val albumId = playerAlbumId ?: info?.albums?.firstOrNull()?.id ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        val albumId = playerAlbumId ?: info?.albums?.firstOrNull()?.id ?: playerWaveTrack?.albums?.firstOrNull()?.id
         val title = playerTrackTitle.ifBlank { info?.title ?: "" }
         val artist = playerArtistName.ifBlank { info?.artists?.joinToString { it.name } ?: "" }
         if (playlistManager.isTrackLiked(yandexId)) {
@@ -853,7 +855,7 @@ class SearchViewModel(
         if (currentTrackOrigin == TrackOrigin.LOCAL_FILE) return
         val info = getCurrentPlayingTrackInfo()
         val yandexId = info?.resolvedYandexTrackId() ?: playerTrackId ?: currentWaveTrack?.id ?: return
-        val albumId = playerAlbumId ?: info?.albums?.firstOrNull()?.id ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        val albumId = playerAlbumId ?: info?.albums?.firstOrNull()?.id ?: playerWaveTrack?.albums?.firstOrNull()?.id
         val title = playerTrackTitle.ifBlank { info?.title ?: "" }
         val artist = playerArtistName.ifBlank { info?.artists?.joinToString { it.name } ?: "" }
         dislikeYandexTrack(yandexId, albumId, title, artist, deleteIfDownloaded = false)
@@ -864,7 +866,7 @@ class SearchViewModel(
         if (currentTrackOrigin == TrackOrigin.LOCAL_FILE) return
         val info = getCurrentPlayingTrackInfo()
         val yandexId = info?.resolvedYandexTrackId() ?: playerTrackId ?: currentWaveTrack?.id ?: return
-        val albumId = playerAlbumId ?: info?.albums?.firstOrNull()?.id ?: currentWaveTrack?.albums?.firstOrNull()?.id
+        val albumId = playerAlbumId ?: info?.albums?.firstOrNull()?.id ?: playerWaveTrack?.albums?.firstOrNull()?.id
         if (playlistManager.isTrackDisliked(yandexId)) {
             undislikeYandexTrack(yandexId, albumId)
         } else {
@@ -1128,6 +1130,24 @@ class SearchViewModel(
         onTrackSavedToDisk = { downloadManager.incrementDownloadVersion() },
         onTrackStarted = { trackId, title, artist, cover, isWave ->
             val playingInfo = playbackManager.findTrackInfo(trackId)
+            if (artist.isBlank() && trackId.toLongOrNull() != null) {
+                scope.launch {
+                    val details = try {
+                        repository.getTracksDetails(listOf(trackId)).result.firstOrNull { it.id == trackId }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (details != null && details.artists.any { it.name.isNotBlank() } &&
+                        playerTrackId == trackId && playerArtistName.isBlank()
+                    ) {
+                        playbackManager.refreshRestoredTrackMetadata(
+                            details.copy(coverUri = details.effectiveCoverUri ?: playerCoverUri)
+                        )
+                    }
+                }
+            }
             if (playingInfo != null) {
                 aiLabelingManager.prefetchTrack(
                     playingInfo.resolvedYandexTrackId() ?: playingInfo.id,
@@ -1349,7 +1369,7 @@ class SearchViewModel(
             }
             return playbackManager.coverUri
                 ?: getCurrentPlayingTrackInfo()?.effectiveCoverUri
-                ?: if (isWaveMode) currentWaveTrack?.effectiveCoverUri else null
+                ?: if (isWaveMode) playerWaveTrack?.effectiveCoverUri else null
         }
 
     val isNextTrackLoading: Boolean get() = playbackManager.isNextLoading

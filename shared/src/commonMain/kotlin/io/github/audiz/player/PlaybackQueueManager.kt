@@ -22,6 +22,10 @@ class PlaybackQueueManager {
         const val MAX_HISTORY_SIZE = 100
         const val RECENT_HISTORY_SIZE = 5
 
+        // The wave can still point to the previous song during queue or Auto transitions.
+        internal fun matchingWaveTrack(playerId: String?, wave: FullTrackInfo?): FullTrackInfo? =
+            wave?.takeIf { playerId == null || isSameTrack(it, playerId) }
+
         fun isSameTrack(track: FullTrackInfo, targetId: String?): Boolean {
             if (targetId == null) return false
             if (track.id == targetId || track.realId == targetId) return true

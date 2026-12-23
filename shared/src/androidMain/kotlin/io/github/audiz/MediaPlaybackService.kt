@@ -588,12 +588,13 @@ class MediaPlaybackService : MediaLibraryService() {
             }
 
             val currentInfo = vm.getCurrentPlayingTrackInfo()
-            val rawTitle = vm.playerTrackTitle.ifBlank { currentInfo?.title ?: MediaPlaybackBridge.currentTitle }
+            val useBridge = vm.playerTrackId == null && trackId != null && trackId == MediaPlaybackBridge.currentTrackId
+            val rawTitle = vm.playerTrackTitle.ifBlank { currentInfo?.title ?: MediaPlaybackBridge.currentTitle.takeIf { useBridge }.orEmpty() }
             val rawArtist = vm.playerArtistName.ifBlank {
-                currentInfo?.artists?.joinToString { it.name } ?: MediaPlaybackBridge.currentArtist
+                currentInfo?.artists?.joinToString { it.name } ?: MediaPlaybackBridge.currentArtist.takeIf { useBridge }.orEmpty()
             }
             val albumTitle = currentInfo?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() }
-                ?: MediaPlaybackBridge.currentAlbum.takeIf { it.isNotBlank() }
+                ?: MediaPlaybackBridge.currentAlbum.takeIf { useBridge && it.isNotBlank() }
                 ?: "Omni"
 
             val cleanNumericId = SloplessPolicy.normalizeYandexNumericId(trackId ?: currentInfo?.id)
@@ -608,7 +609,7 @@ class MediaPlaybackService : MediaLibraryService() {
                 showAiLabels = vm.showAiLabels
             )
 
-            val coverUri = vm.playerCoverUri ?: currentInfo?.coverUri ?: MediaPlaybackBridge.currentCoverUri
+            val coverUri = vm.playerCoverUri ?: currentInfo?.coverUri ?: MediaPlaybackBridge.currentCoverUri.takeIf { useBridge }
             val artworkUri = AutoArtworkContentProvider.buildCoverUri(service, coverUri, trackId ?: currentInfo?.id)
             val durationMs = vm.playerDurationMs.takeIf { it > 0L }
                 ?: currentInfo?.durationMs?.takeIf { it > 0L }

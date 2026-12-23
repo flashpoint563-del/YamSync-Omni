@@ -368,7 +368,7 @@ fun App() {
             }
 
             val isFirstPage = !showTracksScreen
-            val currentWave = searchViewModel.currentWaveTrack
+            val currentWave = searchViewModel.playerWaveTrack
             val hasTrackCandidate = searchViewModel.playerTrackId != null || currentWave != null || searchViewModel.plannedNextTrack != null
             val isWaveActiveOrPreloaded = searchViewModel.isWaveMode || (isFirstPage && searchViewModel.playerTrackId == null && currentWave != null)
 
@@ -444,7 +444,9 @@ fun App() {
 
             val playerBarState = PlayerBarState(
                 trackTitle = displayTitle,
-                artistName = displayArtist,
+                artistName = if (displayArtist.isBlank() && searchViewModel.playerTrackId != null) {
+                    "Неизвестный исполнитель"
+                } else displayArtist,
                 trackId = activeTrackIdForAi,
                 artistIds = activeArtistIdsForAi,
                 isPlaying = searchViewModel.playerIsPlaying,

@@ -12,6 +12,22 @@ import kotlin.test.assertTrue
 
 class PlaybackQueueManagerTest {
 
+    @Test
+    fun missingMetadataCannotBorrowPreviousWaveArtistOrCover() {
+        val previous = FullTrackInfo(
+            id = "34156581",
+            title = "Waiting (10 Years)",
+            artists = listOf(io.github.audiz.models.FullArtistInfo(name = "Low Roar")),
+            coverUri = "low-roar-cover"
+        )
+        val current = createDummyTrack("99699938", "Шанс")
+        val fallback = PlaybackQueueManager.matchingWaveTrack(current.id, previous)
+        assertEquals(null, fallback?.artists)
+        assertEquals(null, fallback?.coverUri)
+        assertEquals(previous, PlaybackQueueManager.matchingWaveTrack(null, previous))
+        assertEquals(previous, PlaybackQueueManager.matchingWaveTrack("34156581:4193502", previous))
+    }
+
     @AfterTest
     fun tearDown() {
         saveAppConfig(AppConfigKeys.PLAYER_SHUFFLE, "false")
