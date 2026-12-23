@@ -32,6 +32,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1564,7 +1565,11 @@ fun App() {
                 }
             } else {
                 FloatingBarsLayout(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().drawWithContent {
+                        // LiquidMorphShell paints an opaque full-screen rect only when expanded.
+                        // Keep layout and scroll state alive, and reveal them on the first drag.
+                        if (!isFullPlayerCovering) drawContent()
+                    },
                     bottomBar = {
                         renderBottomOverlay(Modifier)
                     }
