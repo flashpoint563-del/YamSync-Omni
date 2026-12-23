@@ -1,0 +1,30 @@
+trace,change,scene,window_s,do_frame,draw_frame
+old-visible,baseline,Краски в настройках,3,166,112
+old-hidden,baseline,Краски за экраном,3,165,108
+visible,visibility,Краски в настройках,3,166,106
+hidden,visibility,Краски за экраном,3,1,0
+returned,visibility,Краски после возврата,3,165,107
+snow-preview,visibility,Шёлк со снегом в настройках,3,165,166
+snow-hidden,visibility,Шёлк со снегом за экраном,3,1,0
+snow-return,visibility,Шёлк со снегом после возврата,3,166,165
+snow-paused,visibility,Снег на паузе,3,166,166
+covered,visibility,Снег под настройками на паузе,3,1,0
+uncovered,visibility,Снег после закрытия настроек,3,166,166
+partial,lyrics,Виден край карточки красок,3,166,114
+beyond,lyrics,Карточка полностью скрыта,3,1,0
+home,lyrics,Приложение свёрнуто со снегом на паузе,3,0,0
+restored,lyrics,Снег после возврата в приложение,3,166,166
+closed,lyrics,Плеер закрыт на паузе,3,1,0
+silk-live,lyrics,Шёлк без снега при воспроизведении,3,166,166
+silk-rest,lyrics,Шёлк без снега после затухания,3,1,0
+ink-coast,lyrics,Краски во время затухания,3,268,267
+ink-paused,lyrics,Краски после затухания,3,1,0
+lyrics,lyrics,Текст поверх красок,3,166,166
+lyrics-covered,lyrics,Текст под настройками при воспроизведении,3,25,12
+lyrics-back,lyrics,Возврат к тексту,3,166,165
+control-covered,lyrics,Обложка под настройками при воспроизведении,3,25,12
+fully-covered,progress,Обложка под настройками при воспроизведении,3,12,0
+text-live,progress,Текст поверх красок,3,165,165
+text-covered,progress,Текст под настройками при воспроизведении,3,13,0
+text-resumed,progress,Возврат к тексту,3,166,166
+rest-final,progress,Краски после затухания,3,1,0

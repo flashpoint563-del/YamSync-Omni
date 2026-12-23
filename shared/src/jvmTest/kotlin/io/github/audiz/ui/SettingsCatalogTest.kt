@@ -7,6 +7,14 @@ import kotlin.test.assertTrue
 class SettingsCatalogTest {
 
     @Test
+    fun displayRefreshRateSearchOpensAppearance() {
+        for (query in listOf("Частота экрана", "частота дисплея", "Гц", "refresh rate", "60 FPS")) {
+            val results = filterSettingsSearchEntries(query)
+            assertTrue(results.any { it.id == "player_background" && it.page == SettingsPage.APPEARANCE }, query)
+        }
+    }
+
+    @Test
     fun `blank or whitespace query returns no search entries`() {
         assertTrue(filterSettingsSearchEntries("").isEmpty())
         assertTrue(filterSettingsSearchEntries("   ").isEmpty())

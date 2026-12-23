@@ -93,6 +93,7 @@ fun SyncedLyricsPanel(
     syncedFontSize: TextUnit = 26.sp,
     unsyncedFontSize: TextUnit = 18.sp
 ) {
+    val isObscured = LocalBackdropObscured.current
     val isSynced = lyrics?.isSynced == true && lyrics.lines.isNotEmpty()
     val currentLiveProvider by rememberUpdatedState(livePositionProvider)
     val currentStateProvider by rememberUpdatedState(positionStateProvider)
@@ -111,7 +112,8 @@ fun SyncedLyricsPanel(
     }
 
     // Синхронизируем позицию при паузе, возобновлении или перемотке (в т.ч. когда currentPositionMs == 0L на мобильных)
-    LaunchedEffect(lyrics?.trackKey, isPlaying, isPaused, positionStateProvider) {
+    LaunchedEffect(lyrics?.trackKey, isPlaying, isPaused, positionStateProvider, isObscured) {
+        if (isObscured) return@LaunchedEffect
         val provider = positionStateProvider ?: return@LaunchedEffect
         snapshotFlow { provider() }
             .collect { statePos ->
@@ -127,8 +129,8 @@ fun SyncedLyricsPanel(
             }
     }
 
-    LaunchedEffect(currentPositionMs, isPlaying, isPaused, lyrics?.trackKey, positionStateProvider) {
-        if (positionStateProvider != null) return@LaunchedEffect
+    LaunchedEffect(currentPositionMs, isPlaying, isPaused, lyrics?.trackKey, positionStateProvider, isObscured) {
+        if (isObscured || positionStateProvider != null) return@LaunchedEffect
         val resolved = currentLiveProvider?.invoke()?.takeIf { it >= 0L } ?: currentPositionMs
         if (resolved >= 0L) {
             livePosMs = resolved
@@ -136,8 +138,8 @@ fun SyncedLyricsPanel(
     }
 
     val hasWordTimings = remember(lyrics) { lyrics?.lines?.any { it.words.isNotEmpty() } == true }
-    LaunchedEffect(isSynced, isPlaying, isPaused, lyrics?.trackKey, hasWordTimings, livePositionProvider) {
-        if (!isSynced || !isPlaying || isPaused || livePositionProvider == null) return@LaunchedEffect
+    LaunchedEffect(isSynced, isPlaying, isPaused, lyrics?.trackKey, hasWordTimings, livePositionProvider, isObscured) {
+        if (isObscured || !isSynced || !isPlaying || isPaused || livePositionProvider == null) return@LaunchedEffect
         while (true) {
             val pos = livePositionProvider()
             if (pos >= 0L) {
@@ -148,8 +150,8 @@ fun SyncedLyricsPanel(
     }
 
     // Синхронизация позиции во время скраббинга полосы прогресса
-    LaunchedEffect(isSynced, lyrics?.trackKey, scrubPositionProvider) {
-        if (!isSynced || scrubPositionProvider == null) return@LaunchedEffect
+    LaunchedEffect(isSynced, lyrics?.trackKey, scrubPositionProvider, isObscured) {
+        if (isObscured || !isSynced || scrubPositionProvider == null) return@LaunchedEffect
         snapshotFlow { scrubPositionProvider() }
             .collect { scrubPos ->
                 if (scrubPos != null && scrubPos >= 0L) {

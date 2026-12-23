@@ -564,7 +564,7 @@ private fun SettingsAppearancePage(
                     style = style,
                     selected = state.playerBackgroundStyle == style,
                     showSnow = state.playerSnow && style == PlayerBackgroundStyle.SILK,
-                    frameRate = state.inkFrameRate,
+                    frameRate = LocalInkLimits.current.frameRate(state.inkFrameRate),
                     quality = state.inkQuality
                 ) {
                     actions.onSavePlayerBackgroundStyle(style)
@@ -582,8 +582,9 @@ private fun SettingsAppearancePage(
         SettingsSection("Частота кадров")
         SettingsGroup {
             InkFrameRate.entries.forEachIndexed { index, rate ->
+                val label = rate.fps?.let { "$it FPS" } ?: "Частота экрана"
                 if (index > 0) SettingsDivider()
-                SettingsChoice("${rate.fps} FPS", state.inkFrameRate == rate) {
+                SettingsChoice(label, state.inkFrameRate == rate) {
                     actions.onSaveInkFrameRate(rate)
                 }
             }

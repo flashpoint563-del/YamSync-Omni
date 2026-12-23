@@ -6,7 +6,7 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * Общая сетка кадров (~30 fps) для декоративных анимаций: визуализаторов спектра и «дыхания» подсветки.
+ * В фиксированных режимах используется общая сетка кадров (~30 fps) для декоративных анимаций: визуализаторов спектра и «дыхания» подсветки.
  *
  * Окно Compose Desktop перерисовывается целиком, поэтому каждый запрошенный кадр стоит
  * одинаково дорого. Анимации, ждущие кадр через [DecorFrameTicker], пропускают каждый второй
@@ -14,7 +14,7 @@ import kotlin.time.TimeSource
  */
 private const val DECOR_FRAME_PERIOD_NS = 33_333_333L
 
-class DecorFrameTicker {
+class DecorFrameTicker(private val followDisplay: Boolean = false) {
     private var lastFrameNs = 0L
     private var lastFrameMark: TimeMark? = null
 
@@ -24,7 +24,7 @@ class DecorFrameTicker {
      */
     suspend fun awaitFrame(onFrame: (frameNs: Long, dtSeconds: Float) -> Unit) {
         val mark = lastFrameMark
-        if (lastFrameNs > 0L && mark != null) {
+        if (!followDisplay && lastFrameNs > 0L && mark != null) {
             val nextSlotNs = (lastFrameNs / DECOR_FRAME_PERIOD_NS + 1) * DECOR_FRAME_PERIOD_NS
             val elapsedNs = mark.elapsedNow().inWholeNanoseconds
             // Ждём начала следующего слота; ближайший после него vsync и станет кадром
@@ -34,7 +34,7 @@ class DecorFrameTicker {
         withFrameNanos { frameNs ->
             val dt = if (lastFrameNs > 0L) (frameNs - lastFrameNs) / 1_000_000_000f else 1f / 30f
             lastFrameNs = frameNs
-            lastFrameMark = TimeSource.Monotonic.markNow()
+            if (!followDisplay) lastFrameMark = TimeSource.Monotonic.markNow()
             onFrame(frameNs, dt)
         }
     }

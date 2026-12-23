@@ -455,11 +455,12 @@ fun NowPlayingIndicator(
     val effectivePlaying = isPlaying && !isObscured
     val frameState = remember { mutableStateOf(AudioVisualizer.advanceFrame(0.016f, effectivePlaying)) }
 
-    LaunchedEffect(effectivePlaying) {
+    val followDisplay = LocalDisplayDecor.current
+    LaunchedEffect(effectivePlaying, followDisplay) {
         if (!effectivePlaying) {
             frameState.value = AudioVisualizer.advanceFrame(0.016f, false)
         } else {
-            val ticker = DecorFrameTicker()
+            val ticker = DecorFrameTicker(followDisplay)
             while (isActive) {
                 ticker.awaitFrame { _, dt ->
                     frameState.value = AudioVisualizer.advanceFrame(dt.coerceIn(0.005f, 0.05f), true)

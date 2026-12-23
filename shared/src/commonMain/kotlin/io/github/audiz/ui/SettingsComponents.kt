@@ -27,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -223,8 +225,15 @@ internal fun PlayerStyleChoice(
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().clip(SettingsTokens.group).background(colors.surface)) {
+    var inViewport by remember(selected) { mutableStateOf(false) }
+    val visibility = if (selected) Modifier.onGloballyPositioned {
+        // Include the scroll container's clip, even when the row is behind the header.
+        inViewport = !it.boundsInWindow().isEmpty
+    } else Modifier
+    Box(Modifier.fillMaxWidth().then(visibility).clip(SettingsTokens.group).background(colors.surface)) {
         if (selected) {
+            val windowVisible = LocalInkLimits.current.visible
+            val previewActive = { windowVisible && inViewport }
             val dark = isAppThemeDark()
             val ink = style == PlayerBackgroundStyle.FLUID_GLITTER
             LiquidMeshBackground(
@@ -236,11 +245,13 @@ internal fun PlayerStyleChoice(
                 isDark = dark,
                 inkFrameRate = frameRate, inkQuality = quality,
                 backgroundStyle = style, resetKey = style.key, preview = true,
+                isActiveProvider = previewActive,
                 modifier = Modifier.matchParentSize().alpha(if (!dark) .27f else if (ink) .48f else .38f)
             )
             if (showSnow) {
                 PlayerSnowBackground(
                     change = null, frameRate = frameRate, quality = quality,
+                    isActiveProvider = previewActive,
                     modifier = Modifier.matchParentSize().alpha(if (dark) .55f else .38f)
                 )
             }

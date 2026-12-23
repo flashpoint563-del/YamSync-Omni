@@ -52,6 +52,7 @@ import io.github.audiz.dsp.AudioVisualizer
 import io.github.audiz.player.SleepTimerMath
 import io.github.audiz.ui.BouncingMarqueeText
 import io.github.audiz.ui.DecorFrameTicker
+import io.github.audiz.ui.LocalDisplayDecor
 import io.github.audiz.ui.LocalBackdropObscured
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -1137,14 +1138,15 @@ fun WinampSpectrumCanvas(
     val scopePath = remember { Path() }
     var scopeTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(effectivePlaying, mode) {
-        if (mode == WinampVisualizerMode.OFF) {
+    val followDisplay = LocalDisplayDecor.current
+    LaunchedEffect(effectivePlaying, mode, followDisplay, isObscured) {
+        if (isObscured || mode == WinampVisualizerMode.OFF) {
             pauseDecayFactor = 0f
             return@LaunchedEffect
         }
         if (effectivePlaying) {
             pauseDecayFactor = 1f
-            val ticker = DecorFrameTicker()
+            val ticker = DecorFrameTicker(followDisplay)
             if (mode == WinampVisualizerMode.SPECTRUM) {
                 while (isActive) {
                     ticker.awaitFrame { _, dt ->
@@ -1160,7 +1162,7 @@ fun WinampSpectrumCanvas(
                 }
             }
         } else {
-            val ticker = DecorFrameTicker()
+            val ticker = DecorFrameTicker(followDisplay)
             while (isActive && pauseDecayFactor > 0.001f) {
                 ticker.awaitFrame { _, dt ->
                     val safeDt = dt.coerceIn(0.005f, 0.05f)
@@ -1410,17 +1412,22 @@ fun WinampMiniSpectrum(
     }
     var pauseDecayFactor by remember { mutableFloatStateOf(if (effectivePlaying) 1f else 0f) }
 
-    LaunchedEffect(effectivePlaying) {
+    val followDisplay = LocalDisplayDecor.current
+    LaunchedEffect(effectivePlaying, followDisplay, isObscured) {
+        if (isObscured) {
+            pauseDecayFactor = 0f
+            return@LaunchedEffect
+        }
         if (effectivePlaying) {
             pauseDecayFactor = 1f
-            val ticker = DecorFrameTicker()
+            val ticker = DecorFrameTicker(followDisplay)
             while (isActive) {
                 ticker.awaitFrame { _, dt ->
                     frameState.value = AudioVisualizer.advanceFrame(dt.coerceIn(0.005f, 0.05f), true)
                 }
             }
         } else {
-            val ticker = DecorFrameTicker()
+            val ticker = DecorFrameTicker(followDisplay)
             while (isActive && pauseDecayFactor > 0.001f) {
                 ticker.awaitFrame { _, dt ->
                     val safeDt = dt.coerceIn(0.005f, 0.05f)

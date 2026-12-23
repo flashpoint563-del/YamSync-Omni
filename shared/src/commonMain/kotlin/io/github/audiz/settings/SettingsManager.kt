@@ -83,15 +83,13 @@ class SettingsManager(
     }
 
     var inkFrameRate by mutableStateOf(
-        loadAppConfig(AppConfigKeys.INK_FRAME_RATE)?.let { stored ->
-            InkFrameRate.entries.firstOrNull { it.fps.toString() == stored }
-        } ?: InkFrameRate.FPS_60
+        InkFrameRate.fromKey(loadAppConfig(AppConfigKeys.INK_FRAME_RATE))
     )
         private set
 
     fun saveInkFrameRate(value: InkFrameRate) {
         inkFrameRate = value
-        saveAppConfig(AppConfigKeys.INK_FRAME_RATE, value.fps.toString())
+        saveAppConfig(AppConfigKeys.INK_FRAME_RATE, value.key)
     }
 
     var inkQuality by mutableStateOf(

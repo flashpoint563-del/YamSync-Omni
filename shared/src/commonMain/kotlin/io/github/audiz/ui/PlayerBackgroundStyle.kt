@@ -26,8 +26,16 @@ enum class PlayerBackgroundStyle(
     }
 }
 
-enum class InkFrameRate(val fps: Int) {
-    FPS_30(30), FPS_60(60)
+enum class InkFrameRate(val key: String, val fps: Int?) {
+    FPS_30("30", 30),
+    FPS_60("60", 60),
+    DISPLAY("display", null);
+
+    internal val fixedIntervalNs = fps?.let { 1_000_000_000L / it }
+
+    companion object {
+        fun fromKey(key: String?): InkFrameRate = entries.firstOrNull { it.key == key } ?: FPS_60
+    }
 }
 
 enum class InkQuality(val key: String, val title: String, val pixels: Int, val meshWidth: Int) {
@@ -39,13 +47,34 @@ enum class InkQuality(val key: String, val title: String, val pixels: Int, val m
 // Carry fractional deadlines across refreshes, including 60 fps on 90 Hz screens.
 internal class BackgroundCadence {
     private var next = 0L
-    fun reset() { next = 0L }
+    private var previous = Long.MIN_VALUE
+    private var lastRate: InkFrameRate? = null
 
-    fun accept(now: Long, rate: InkFrameRate): Boolean {
-        if (now + 500_000L < next) return false
-        val interval = 1_000_000_000L / rate.fps
-        if (next == 0L || now - next >= interval) next = now
-        next += interval
-        return true
+    fun reset() {
+        previous = Long.MIN_VALUE
+        next = 0L
+    }
+
+    // Zero marks a skipped frame or a new time origin after suspension.
+    fun elapsedNs(now: Long, rate: InkFrameRate): Long {
+        val elapsed = now - previous
+        if (previous == Long.MIN_VALUE || elapsed > 250_000_000L || elapsed < 0L) {
+            previous = now
+            next = 0L
+            return 0L
+        }
+        if (elapsed == 0L) return 0L
+        if (rate != lastRate) {
+            lastRate = rate
+            next = 0L
+        }
+        val interval = rate.fixedIntervalNs
+        if (interval != null) {
+            if (now + 500_000L < next) return 0L
+            if (next == 0L || now - next >= interval) next = now
+            next += interval
+        }
+        previous = now
+        return elapsed
     }
 }

@@ -233,7 +233,14 @@ fun App() {
         val hazeState = remember { HazeState() }
         var selectedTrackForSourceDialog by remember { mutableStateOf<FullTrackInfo?>(null) }
         val trackForSourceDialog = searchViewModel.requestedTrackSourceDialog ?: selectedTrackForSourceDialog
+        val inkLimits = io.github.audiz.ui.rememberInkLimits()
+        val displayDecor = inkLimits.frameRate(searchViewModel.inkFrameRate) == io.github.audiz.ui.InkFrameRate.DISPLAY
+        var settingsExpanded by rememberSaveable { mutableStateOf(false) }
+        val playerObscured = settingsExpanded || !inkLimits.visible
         CompositionLocalProvider(
+            LocalBackdropObscured provides playerObscured,
+            io.github.audiz.ui.LocalInkLimits provides inkLimits,
+            io.github.audiz.ui.LocalDisplayDecor provides displayDecor,
             LocalHazeState provides hazeState,
             LocalAppDesignStyle provides searchViewModel.appDesignStyle,
             LocalLiquidAccentPalette provides accentPalette,
@@ -257,7 +264,6 @@ fun App() {
                 isAlbumScreen = searchViewModel.trackListCoordinator.currentAlbumDetails != null,
                 hasArtistProfileError = searchViewModel.trackListCoordinator.artistProfileError != null
             )
-            var settingsExpanded by rememberSaveable { mutableStateOf(false) }
             var isMobilePlayerExpanded by remember {
                 mutableStateOf(loadAppConfig(AppConfigKeys.MOBILE_PLAYER_EXPANDED) == "true")
             }
@@ -429,6 +435,13 @@ fun App() {
                     ?: emptyList())
             }
 
+            // Stop observing playback ticks behind opaque settings or a hidden window.
+            // On reveal all progress indicators read the current position immediately.
+            val hiddenPositionMs = if (playerObscured) {
+                remember(searchViewModel) { searchViewModel.playerPositionMs }
+            } else null
+            val uiPosition = { hiddenPositionMs ?: searchViewModel.playerPositionMs }
+
             val playerBarState = PlayerBarState(
                 trackTitle = displayTitle,
                 artistName = displayArtist,
@@ -436,7 +449,7 @@ fun App() {
                 artistIds = activeArtistIdsForAi,
                 isPlaying = searchViewModel.playerIsPlaying,
                 isPaused = searchViewModel.playerIsPaused,
-                currentPositionMs = if (isMobileUi) 0L else searchViewModel.playerPositionMs,
+                currentPositionMs = if (isMobileUi) 0L else uiPosition(),
                 durationMs = searchViewModel.playerDurationMs,
                 bitrate = searchViewModel.playerBitrate,
                 audioFormat = searchViewModel.playerAudioFormat,
@@ -669,7 +682,7 @@ fun App() {
                     }
                 },
                 livePositionProvider = { searchViewModel.getLivePlaybackPositionMs() },
-                positionStateProvider = { searchViewModel.playerPositionMs }
+                positionStateProvider = uiPosition
             )
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -903,7 +916,7 @@ fun App() {
             val dejaVuPlayerTransition = remember(liquidMorphProgressProvider) {
                 DejaVuPlayerTransition(liquidMorphProgressProvider)
             }
-            CompositionLocalProvider(LocalBackdropObscured provides isFullPlayerCovering) {
+            CompositionLocalProvider(LocalBackdropObscured provides (playerObscured || isFullPlayerCovering)) {
             val renderBottomOverlay: @Composable (Modifier) -> Unit = { overlayModifier ->
                 Column(
                     modifier = overlayModifier
@@ -1203,7 +1216,7 @@ fun App() {
                                                 isPlaying = searchViewModel.playerIsPlaying,
                                                 isPaused = searchViewModel.playerIsPaused,
                                                 playbackPositionMs = 0L,
-                                                playbackPositionProvider = { searchViewModel.playerPositionMs },
+                                                playbackPositionProvider = uiPosition,
                                                 playbackDurationMs = searchViewModel.playerDurationMs,
                                                 onTogglePlayPause = { searchViewModel.togglePlayPause() },
                                                 onStopPlayback = { searchViewModel.stopPlayback() },

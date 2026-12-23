@@ -221,6 +221,7 @@ internal actual fun LiquidMeshSurface(
             }
             rememberPaintTextures(phaseProvider, bassProvider, energyProvider, inkSeed, palette, preview)
         } else null
+        val uniforms = remember(activeShader) { MeshUniforms(activeShader) }
         val paint = remember { Paint() }
         val renderNode = remember(backgroundStyle) {
             RenderNode("LiquidMeshBg").apply {
@@ -259,36 +260,20 @@ internal actual fun LiquidMeshSurface(
             val targetW = if (hwAccelerated) (w * downscale).roundToInt().coerceAtLeast(1) else w.roundToInt().coerceAtLeast(1)
             val targetH = if (hwAccelerated) (h * downscale).roundToInt().coerceAtLeast(1) else h.roundToInt().coerceAtLeast(1)
 
-            activeShader.setFloatUniform("uSize", targetW.toFloat(), targetH.toFloat())
-            if (fluid == null) activeShader.setFloatUniform("uTime", phaseProvider())
-            for (i in 0 until 9) {
-                val c = colors.getOrElse(i) { baseColor }
-                activeShader.setFloatUniform("uColor$i", c.red, c.green, c.blue, 1f)
-            }
-            activeShader.setFloatUniform("uBaseColor", baseColor.red, baseColor.green, baseColor.blue, 1f)
-            if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-                activeShader.setFloatUniform(
-                    "uShimmerAccent",
-                    shimmerAccent.red,
-                    shimmerAccent.green,
-                    shimmerAccent.blue,
-                    1f
-                )
-                for (i in 0 until 9) {
-                    val old = palette.previous[i]
-                    activeShader.setFloatUniform("uOld$i", old.red, old.green, old.blue, 1f)
-                }
-                activeShader.setFloatUniform("inkGeometry",
-                    (targetH.toFloat() / targetW).coerceIn(.38f, 2.08f),
-                    inkEdgeWidth(targetW, targetH))
-                requireNotNull(fluid).bind(activeShader)
+            uniforms.update(
+                targetW, targetH, colors, baseColor, isDark,
+                if (fluid != null) palette.previous else null, shimmerAccent
+            )
+            if (fluid == null) {
+                activeShader.setFloatUniform("uTime", phaseProvider())
+            } else {
+                fluid.bind(activeShader)
                 activeShader.setFloatUniform("uTreble", trebleProvider())
             }
             activeShader.setFloatUniform("uVibrancy", currentVibrancy)
             activeShader.setFloatUniform("uEnergy", currentEnergy)
             activeShader.setFloatUniform("uFlowBlend", currentFlowBlend)
             activeShader.setFloatUniform("uIntensity", currentIntensity)
-            activeShader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
 
             // Сброс и повторное назначение гарантирует обновление native SkShader uniform-ов на Android HWUI
             paint.shader = null
@@ -316,7 +301,9 @@ internal actual fun LiquidMeshSurface(
                         blurState[0] = 0f
                         renderNode.setRenderEffect(null)
                     }
-                    renderNode.setPosition(0, 0, targetW, targetH)
+                    if (renderNode.width != targetW || renderNode.height != targetH) {
+                        renderNode.setPosition(0, 0, targetW, targetH)
+                    }
                     val recCanvas = renderNode.beginRecording(targetW, targetH)
                     if (isFluidStyle && currentLyricsT == 0f) {
                         scene?.opaqueBounds()?.let { rect ->
@@ -367,6 +354,65 @@ internal actual fun LiquidMeshSurface(
 }
 
 
+private val meshColors = Array(9) { "uColor$it" }
+private val oldInkColors = Array(9) { "uOld$it" }
+
+// One cache per RuntimeShader. Palette lists are immutable snapshots of the two ramps.
+@androidx.annotation.RequiresApi(33)
+private class MeshUniforms(private val shader: RuntimeShader) {
+    private var width = 0
+    private var height = 0
+    private var current: List<Color>? = null
+    private var previous: List<Color>? = null
+    private var base = Color.Unspecified
+    private var shimmer = Color.Unspecified
+    private var dark: Boolean? = null
+
+    private fun setColor(name: String, color: Color) {
+        shader.setFloatUniform(name, color.red, color.green, color.blue, 1f)
+    }
+
+    private fun setRamp(names: Array<String>, next: List<Color>, last: List<Color>?, fallback: Color) {
+        if (next === last && base == fallback) return
+        for (i in names.indices) {
+            val color = next.getOrElse(i) { fallback }
+            if (last == null || color != last.getOrElse(i) { base }) setColor(names[i], color)
+        }
+    }
+
+    fun update(
+        w: Int, h: Int, colors: List<Color>, baseColor: Color, isDark: Boolean,
+        oldColors: List<Color>?, accent: Color
+    ) {
+        if (width != w || height != h) {
+            shader.setFloatUniform("uSize", w.toFloat(), h.toFloat())
+            if (oldColors != null) {
+                shader.setFloatUniform("inkGeometry", (h.toFloat() / w).coerceIn(.38f, 2.08f), inkEdgeWidth(w, h))
+            }
+            width = w
+            height = h
+        }
+        setRamp(meshColors, colors, current, baseColor)
+        if (oldColors != null) {
+            setRamp(oldInkColors, oldColors, previous, baseColor)
+            previous = oldColors
+            if (shimmer != accent) {
+                setColor("uShimmerAccent", accent)
+                shimmer = accent
+            }
+        }
+        current = colors
+        if (base != baseColor) {
+            setColor("uBaseColor", baseColor)
+            base = baseColor
+        }
+        if (dark != isDark) {
+            shader.setFloatUniform("uIsDark", if (isDark) 1f else 0f)
+            dark = isDark
+        }
+    }
+}
+
 // Three triplets of concentrations per atlas. Only the worker touches the
 // numerical buffers. Two completed states are sampled together by the GPU.
 @androidx.annotation.RequiresApi(33)
@@ -379,7 +425,10 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
             setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
         }
     }
-    private var current by mutableIntStateOf(0)
+    private var generation by mutableIntStateOf(0)
+    private val current get() = generation and 1
+    private var boundShader: RuntimeShader? = null
+    private var boundGeneration = -1
     private val pearl = FloatArray(2)
     private val grains = Array(2) { fluid.flecks.copyOf() }
     private val points = Array(8) { FloatArray(fluid.flecks.size) }
@@ -432,21 +481,32 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
     }
 
     fun publish() {
-        current = 1 - current
-        writeAtlas(maps[current])
-        fluid.flecks.copyInto(grains[current])
-        pearl[current] = fluid.release
-        detail[current] = fluid.current.detail
+        val next = 1 - current
+        writeAtlas(maps[next])
+        fluid.flecks.copyInto(grains[next])
+        pearl[next] = fluid.release
+        detail[next] = fluid.current.detail
+        generation++
     }
 
     fun bind(shader: RuntimeShader) {
-        shader.setFloatUniform("uGrid", atlas.width.toFloat(), atlas.bandHeight.toFloat())
+        // Two publishes can happen between draws, restoring the same indices
+        // with different pixels. Only interpolation frames can reuse the bindings.
+        val version = generation
+        val index = version and 1
+        if (boundShader !== shader) {
+            shader.setFloatUniform("uGrid", atlas.width.toFloat(), atlas.bandHeight.toFloat())
+        }
+        if (boundShader !== shader || boundGeneration != version) {
+            shader.setInputBuffer("previousInk", shaders[1 - index])
+            shader.setInputBuffer("currentInk", shaders[index])
+            boundShader = shader
+            boundGeneration = version
+        }
         val blend = atlas.blend
-        val pulse = pearl[1 - current] + (pearl[current] - pearl[1 - current]) * blend
+        val pulse = pearl[1 - index] + (pearl[index] - pearl[1 - index]) * blend
         shader.setFloatUniform("uPearl", 4f * pulse * (1f - pulse))
         shader.setFloatUniform("uBlend", blend)
-        shader.setInputBuffer("previousInk", shaders[1 - current])
-        shader.setInputBuffer("currentInk", shaders[current])
     }
 }
 

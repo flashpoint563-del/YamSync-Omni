@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription as iconDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -366,7 +367,7 @@ fun LiquidGlassFullPlayerSheet(
                 label = "lyricsProgress"
             )
             val ink = state.playerBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
-            val limits = rememberInkLimits()
+            val limits = LocalInkLimits.current
             var coverLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var backgroundLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var coverReady by remember(state.coverUri, coverBitmap, state.isLyricsVisible, ink) {
@@ -378,13 +379,17 @@ fun LiquidGlassFullPlayerSheet(
                     coverReady = true
                 }
             }
-            val backgroundFps = if (limits.capFrames || state.isQueueOpen || isMorphing || state.isLyricsVisible)
-                InkFrameRate.FPS_30 else state.inkFrameRate
+            val backgroundFps = limits.frameRate(
+                state.inkFrameRate,
+                reduceForScene = state.isQueueOpen || isMorphing || state.isLyricsVisible
+            )
+            // Lyrics and glass panels still sample the live background.
+            val backgroundActive = {
+                limits.visible && !state.isConfigActive && readProgress() > 0.04f
+            }
             val meshMotionState = rememberLiquidMeshMotionState(
                 isPlaying = isTrackPlaying,
-                isActiveProvider = {
-                    (!isMorphing || readProgress() > 0.04f) && limits.visible && !state.isConfigActive
-                },
+                isActiveProvider = backgroundActive,
                 resetKey = state.coverUri,
                 inkFrameRate = backgroundFps,
                 backgroundStyle = state.playerBackgroundStyle
@@ -396,7 +401,7 @@ fun LiquidGlassFullPlayerSheet(
                         isMorphing -> .30f
                         else -> 1f - .60f * lyricsProgress
                     }
-                    visible * minOf(limits.scale, meshMotionState.loadScale.value)
+                    visible * limits.renderScale(backgroundFps, meshMotionState.loadScale.value)
                 },
                 opaqueBounds = {
                     val bg = backgroundLayout
@@ -432,7 +437,6 @@ fun LiquidGlassFullPlayerSheet(
                         color3 = meshColor3,
                         isPlaying = isTrackPlaying,
                         isDark = isDark,
-                        isActiveProvider = { !isMorphing || readProgress() > 0.04f },
                         color4 = meshColor4,
                         meshColors = ambilightPalette?.meshColors.orEmpty(),
                         fluidAccents = ambilightPalette?.fluidAccents.orEmpty(),
@@ -468,82 +472,60 @@ fun LiquidGlassFullPlayerSheet(
                                     translationY = bf * 64.dp.toPx()
                                 }
                             }
-                            .drawBehind {
-                                val w = size.width.coerceAtLeast(1f)
-                                val h = size.height.coerceAtLeast(1f)
-                                val baseDim = kotlin.math.min(w, h) * 0.88f
-                                val dragFrac = (coverOffsetX.value / w).coerceIn(-1f, 1f)
-                                val shiftX = dragFrac * baseDim * 0.14f * (1f - lyricsProgress)
-                                val phase = meshMotionState.phase
-                                val energy = meshMotionState.energy
-                                val fb = meshMotionState.flowBlend
-                                val smoothEnvelope = 0.90f + 0.10f * energy * fb
-                                val glowRadius = baseDim * 0.80f
-                                val glowStrength = animatedPlayGlow * animatedLyricsGlow * smoothEnvelope
-                                val centerX = w * 0.50f
-                                val centerY = h * 0.38f
+                            .drawWithCache {
+                                val left = SilkSpot(glowLeft)
+                                val right = SilkSpot(glowRight)
+                                val mid = SilkSpot(glowCenter)
+                                onDrawBehind {
+                                    val w = size.width.coerceAtLeast(1f)
+                                    val h = size.height.coerceAtLeast(1f)
+                                    val baseDim = kotlin.math.min(w, h) * 0.88f
+                                    val dragFrac = (coverOffsetX.value / w).coerceIn(-1f, 1f)
+                                    val shiftX = dragFrac * baseDim * 0.14f * (1f - lyricsProgress)
+                                    val phase = meshMotionState.phase
+                                    val energy = meshMotionState.energy
+                                    val fb = meshMotionState.flowBlend
+                                    val smoothEnvelope = 0.90f + 0.10f * energy * fb
+                                    val glowRadius = baseDim * 0.80f
+                                    val glowStrength = animatedPlayGlow * animatedLyricsGlow * smoothEnvelope
+                                    val centerX = w * 0.50f
+                                    val centerY = h * 0.38f
 
-                                fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
+                                    fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
 
-                                val leftCenter = Offset(
-                                    centerX + baseDim * lerpF(-0.26f, 0.28f * sin(phase * 0.52f) - 0.12f, fb) + shiftX,
-                                    centerY + baseDim * lerpF(0.16f, 0.22f * cos(phase * 0.44f) + 0.08f, fb)
-                                )
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            glowLeft.copy(
-                                                alpha = ((if (isDark) 0.24f else 0.15f) * glowStrength).coerceAtMost(0.32f)
-                                            ),
-                                            Color.Transparent
-                                        ),
-                                        center = leftCenter,
-                                        radius = glowRadius
-                                    ),
-                                    radius = glowRadius,
-                                    center = leftCenter
-                                )
-                                val rightCenter = Offset(
-                                    centerX + baseDim * lerpF(0.28f, 0.28f * cos(phase * 0.48f + 1.1f) + 0.12f, fb) + shiftX,
-                                    centerY + baseDim * lerpF(-0.16f, 0.22f * sin(phase * 0.39f + 0.6f) - 0.08f, fb)
-                                )
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            glowRight.copy(
-                                                alpha = ((if (isDark) 0.22f else 0.14f) * glowStrength).coerceAtMost(0.30f)
-                                            ),
-                                            Color.Transparent
-                                        ),
-                                        center = rightCenter,
-                                        radius = glowRadius
-                                    ),
-                                    radius = glowRadius,
-                                    center = rightCenter
-                                )
-                                val midCenter = Offset(
-                                    centerX + baseDim * 0.14f * cos(phase * 0.62f + 2.2f) * fb + shiftX,
-                                    centerY + baseDim * lerpF(0.04f, 0.16f * sin(phase * 0.55f + 1.0f), fb)
-                                )
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            glowCenter.copy(
-                                                alpha = ((if (isDark) 0.18f else 0.10f) * glowStrength).coerceAtMost(0.24f)
-                                            ),
-                                            Color.Transparent
-                                        ),
-                                        center = midCenter,
-                                        radius = glowRadius * 0.86f
-                                    ),
-                                    radius = glowRadius * 0.86f,
-                                    center = midCenter
-                                )
+                                    val leftCenter = Offset(
+                                        centerX + baseDim * lerpF(-0.26f, 0.28f * sin(phase * 0.52f) - 0.12f, fb) + shiftX,
+                                        centerY + baseDim * lerpF(0.16f, 0.22f * cos(phase * 0.44f) + 0.08f, fb)
+                                    )
+                                    left.draw(
+                                        this, leftCenter, glowRadius,
+                                        ((if (isDark) 0.24f else 0.15f) * glowStrength).coerceAtMost(0.32f)
+                                    )
+                                    val rightCenter = Offset(
+                                        centerX + baseDim * lerpF(0.28f, 0.28f * cos(phase * 0.48f + 1.1f) + 0.12f, fb) + shiftX,
+                                        centerY + baseDim * lerpF(-0.16f, 0.22f * sin(phase * 0.39f + 0.6f) - 0.08f, fb)
+                                    )
+                                    right.draw(
+                                        this, rightCenter, glowRadius,
+                                        ((if (isDark) 0.22f else 0.14f) * glowStrength).coerceAtMost(0.30f)
+                                    )
+                                    val midCenter = Offset(
+                                        centerX + baseDim * 0.14f * cos(phase * 0.62f + 2.2f) * fb + shiftX,
+                                        centerY + baseDim * lerpF(0.04f, 0.16f * sin(phase * 0.55f + 1.0f), fb)
+                                    )
+                                    mid.draw(
+                                        this, midCenter, glowRadius * 0.86f,
+                                        ((if (isDark) 0.18f else 0.10f) * glowStrength).coerceAtMost(0.24f)
+                                    )
+                                }
                             }
                     )
                 }
-                if (!ink && state.playerSnow && limits.visible && !state.isConfigActive) {
-                    PlayerSnowBackground(state.lastTrackChange, backgroundFps, state.inkQuality, Modifier.fillMaxSize())
+                if (!ink && state.playerSnow) {
+                    PlayerSnowBackground(
+                        state.lastTrackChange, backgroundFps, state.inkQuality,
+                        Modifier.fillMaxSize(), isActiveProvider = backgroundActive
+                    )
                 }
             }
 

@@ -23,6 +23,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.audiz.TrackPlaySource
 import io.github.audiz.player.TrackChange
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
@@ -50,6 +51,7 @@ private class SnowPlane(atlas: ImageBitmap, layer: Int, tile: Int, resolution: I
 }
 
 private class SnowDust(count: Int, density: Float) {
+    var clock = 0f
     private val seeds = FloatArray(count * 2) { Random.nextFloat() }
     val points = FloatArray(seeds.size)
     val paint = Paint().apply {
@@ -148,7 +150,13 @@ private class SnowCrystal(val layer: Int, pattern: Int, val plane: SnowPlane, de
 }
 
 @Composable
-internal fun PlayerSnowBackground(change: TrackChange?, frameRate: InkFrameRate, quality: InkQuality, modifier: Modifier = Modifier) {
+internal fun PlayerSnowBackground(
+    change: TrackChange?,
+    frameRate: InkFrameRate,
+    quality: InkQuality,
+    modifier: Modifier = Modifier,
+    isActiveProvider: () -> Boolean
+) {
     val atlas = imageResource(Res.drawable.snow_crystals)
     val tile = atlas.width / PATTERNS
     if (tile == 0) return
@@ -188,20 +196,19 @@ internal fun PlayerSnowBackground(change: TrackChange?, frameRate: InkFrameRate,
     var bounds by remember { mutableStateOf(IntSize.Zero) }
     var frame by remember { mutableIntStateOf(0) }
     val latestChange by rememberUpdatedState(change)
+    val isActive by rememberUpdatedState(isActiveProvider)
 
     LaunchedEffect(lifecycle, bounds, crystals, dust) {
         if (lifecycle != Lifecycle.State.RESUMED || bounds.width <= 0 || bounds.height <= 0) return@LaunchedEffect
         var observed = latestChange
         var gustAge = 2f
         var direction = 0f
-        var clock = 0f
         val cadence = BackgroundCadence()
-        var last = withFrameNanos { it }
-        while (true) withFrameNanos { now ->
-            val seconds = (now - last) / 1e9f
-            if (!cadence.accept(now, rate)) return@withFrameNanos
-            last = now
-            val dt = seconds.coerceAtMost(0.08f)
+        fun advance(now: Long) {
+            if (!isActive()) return
+            val elapsedNs = cadence.elapsedNs(now, rate)
+            if (elapsedNs == 0L) return
+            val dt = (elapsedNs / 1e9f).coerceAtMost(0.08f)
             val selected = latestChange
             if (selected != observed) {
                 direction = when (selected?.source) {
@@ -212,8 +219,8 @@ internal fun PlayerSnowBackground(change: TrackChange?, frameRate: InkFrameRate,
                 gustAge = 0f
                 observed = selected
             }
-            clock += dt
-            dust.update(clock, bounds.width.toFloat(), bounds.height.toFloat(), density)
+            dust.clock += dt
+            dust.update(dust.clock, bounds.width.toFloat(), bounds.height.toFloat(), density)
             for (glint in glints) glint.advance(dt)
             gustAge += dt
             val t = (gustAge / 1.15f).coerceAtMost(1f)
@@ -224,7 +231,7 @@ internal fun PlayerSnowBackground(change: TrackChange?, frameRate: InkFrameRate,
                     pass.advance(crystal, dt, gust, (bounds.width + crystal.diameter) / density)
                     continue
                 }
-                val sway = sin(clock * 0.7f + crystal.phase) * 5f
+                val sway = sin(dust.clock * 0.7f + crystal.phase) * 5f
                 val wind = gust * (95f + 25f * crystal.layer)
                 val diameter = crystal.diameter
                 crystal.x = (1f + crystal.x + (sway + wind) * dt * density / (bounds.width + diameter)) % 1f
@@ -232,6 +239,16 @@ internal fun PlayerSnowBackground(change: TrackChange?, frameRate: InkFrameRate,
                 crystal.angle = (crystal.angle + (crystal.spin + gust * 32f) * dt) % 360f
             }
             frame++
+        }
+
+        // Keep the particle field and wind, but never integrate time spent off screen.
+        while (true) {
+            if (!isActive()) {
+                cadence.reset()
+                snapshotFlow { isActive() }.first { it }
+                observed = latestChange
+            }
+            withFrameNanos(::advance)
         }
     }
 

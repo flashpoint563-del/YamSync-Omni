@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import io.github.audiz.dsp.AudioVisualizer
@@ -201,7 +203,7 @@ fun rememberLiquidMeshMotionState(
         var sampleTime = 0L
         var frames = 0
         var healthyWindows = 0
-        var lastRenderedNanos = 0L
+        var previousRate = frameRate
         var momentum = 0f
         var lastSeenResetKey = currentResetKey
         var settleToHome = false
@@ -228,16 +230,23 @@ fun rememberLiquidMeshMotionState(
                 sampleTime = 0L
                 frames = 0
                 cadence.reset()
-                lastRenderedNanos = 0L
                 snapshotFlow { shouldTick() }.first { it }
                 continue
             }
 
             val isFluidStyle = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
-            val rate = if (isFluidStyle && !preview && loadScale.floatValue <= .55f)
-                InkFrameRate.FPS_30 else frameRate
-            val targetIntervalNs = 1_000_000_000L / rate.fps
             withInfiniteAnimationFrameNanos { frameNanos ->
+                val selectedRate = frameRate
+                if (previousRate != selectedRate) {
+                    sampleTime = 0L
+                    frames = 0
+                    healthyWindows = 0
+                    previousRate = selectedRate
+                }
+                val rate = if (selectedRate != InkFrameRate.DISPLAY && isFluidStyle &&
+                    !preview && loadScale.floatValue <= .55f
+                ) InkFrameRate.FPS_30 else selectedRate
+                val targetIntervalNs = rate.fixedIntervalNs
                 val latestKey = currentResetKey
                 if (latestKey != lastSeenResetKey) {
                     lastSeenResetKey = latestKey
@@ -257,18 +266,13 @@ fun rememberLiquidMeshMotionState(
                 }
 
                 if (!currentIsActive()) {
-                    lastRenderedNanos = 0L
+                    cadence.reset()
                     return@withInfiniteAnimationFrameNanos
                 }
 
-                if (lastRenderedNanos == 0L) {
-                    lastRenderedNanos = frameNanos
-                    return@withInfiniteAnimationFrameNanos
-                }
-
-                val elapsedNs = frameNanos - lastRenderedNanos
-                if (!cadence.accept(frameNanos, rate)) return@withInfiniteAnimationFrameNanos
-                if (isFluidStyle && !preview) {
+                val elapsedNs = cadence.elapsedNs(frameNanos, rate)
+                if (elapsedNs == 0L) return@withInfiniteAnimationFrameNanos
+                if (isFluidStyle && !preview && targetIntervalNs != null) {
                     // Average presented intervals over two seconds. A single slow
                     // frame or a brief transition should not lower the budget.
                     sampleTime += elapsedNs
@@ -288,7 +292,6 @@ fun rememberLiquidMeshMotionState(
                 }
 
                 val dtSec = (elapsedNs.coerceIn(0L, 90_000_000L)) / 1_000_000_000f
-                lastRenderedNanos = frameNanos
 
                 val playing = currentIsPlaying
                 val isFluidStyleNow = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
@@ -751,6 +754,89 @@ internal fun rememberFallbackGrainBrush(): ShaderBrush {
     }
 }
 
+// Position is a canvas translation, not part of the shader. Compare the packed
+// stop color so sub-step alpha changes reuse the brush without extra rounding.
+internal class SilkSpot(private val color: Color) {
+    private var lastTint = Color.Unspecified
+    private var lastRadius = 0f
+    private lateinit var brush: Brush
+
+    fun brushFor(radius: Float, alpha: Float): Brush {
+        val tint = color.copy(alpha = alpha)
+        if (tint != lastTint || radius != lastRadius) {
+            brush = Brush.radialGradient(
+                colors = listOf(tint, Color.Transparent),
+                center = Offset.Zero,
+                radius = radius
+            )
+            lastTint = tint
+            lastRadius = radius
+        }
+        return brush
+    }
+
+    fun draw(scope: DrawScope, center: Offset, radius: Float, alpha: Float) {
+        val gradient = brushFor(radius, alpha)
+        scope.translate(center.x, center.y) {
+            drawCircle(gradient, radius = radius, center = Offset.Zero)
+        }
+    }
+}
+
+internal fun silkSpots(colors: List<Color>, quality: InkQuality): Array<SilkSpot?> =
+    Array(min(colors.size, 9)) { i ->
+        // Preserve the corners and centre on the reduced Silk mesh.
+        when {
+            quality == InkQuality.ECONOMY && i % 2 == 1 -> null
+            quality == InkQuality.BALANCED && (i == 1 || i == 7) -> null
+            else -> SilkSpot(colors[i])
+        }
+    }
+
+internal fun silkCenter(index: Int, w: Float, h: Float, phase: Float, motionBlend: Float): Offset {
+    fun blend(a: Float, b: Float) = a + (b - a) * motionBlend
+
+    return when (index) {
+        0 -> Offset(
+            w * blend(0.14f, 0.14f + 0.34f * (1f - cos(phase * 0.72f)) + 0.08f * sin(phase * 1.13f)),
+            h * blend(0.13f, 0.13f + 0.24f * (1f - cos(phase * 0.58f)) + 0.12f * sin(phase * 0.44f))
+        )
+        1 -> Offset(
+            w * blend(0.50f, 0.50f + 0.32f * sin(phase * 0.65f)),
+            h * blend(0.12f, 0.12f + 0.26f * (1f - cos(phase * 0.53f)))
+        )
+        2 -> Offset(
+            w * blend(0.86f, 0.86f - 0.34f * (1f - cos(phase * 0.69f)) - 0.08f * sin(phase * 1.07f)),
+            h * blend(0.13f, 0.13f + 0.24f * (1f - cos(phase * 0.55f)) + 0.10f * sin(phase * 0.41f))
+        )
+        3 -> Offset(
+            w * blend(0.11f, 0.11f + 0.36f * (1f - cos(phase * 0.61f))),
+            h * blend(0.37f, 0.37f + 0.24f * sin(phase * 0.52f))
+        )
+        4 -> Offset(
+            w * blend(0.50f, 0.50f + 0.32f * sin(phase * 0.76f)),
+            h * blend(0.37f, 0.37f - 0.22f * sin(phase * 0.63f) + 0.14f * (1f - cos(phase * 0.49f)))
+        )
+        5 -> Offset(
+            w * blend(0.89f, 0.89f - 0.36f * (1f - cos(phase * 0.66f))),
+            h * blend(0.37f, 0.37f + 0.26f * sin(phase * 0.48f))
+        )
+        6 -> Offset(
+            w * blend(0.14f, 0.14f + 0.34f * (1f - cos(phase * 0.63f)) + 0.08f * sin(phase * 0.95f)),
+            h * blend(0.67f, 0.67f - 0.24f * (1f - cos(phase * 0.57f)) + 0.10f * sin(phase * 0.43f))
+        )
+        7 -> Offset(
+            w * blend(0.50f, 0.50f + 0.30f * sin(phase * 0.68f)),
+            h * blend(0.69f, 0.69f - 0.25f * (1f - cos(phase * 0.54f)))
+        )
+        8 -> Offset(
+            w * blend(0.86f, 0.86f - 0.34f * (1f - cos(phase * 0.67f)) - 0.08f * sin(phase * 0.91f)),
+            h * blend(0.67f, 0.67f - 0.24f * (1f - cos(phase * 0.51f)) - 0.10f * sin(phase * 0.46f))
+        )
+        else -> error("Invalid Silk zone: $index")
+    }
+}
+
 @Composable
 internal fun LiquidMeshFallbackCanvas(
     colors: List<Color>,
@@ -776,6 +862,24 @@ internal fun LiquidMeshFallbackCanvas(
             trebleProvider, intensityProvider, inkSeed, inkQuality, preview, modifier)
         return
     }
+    val spots = remember(colors, inkQuality) { silkSpots(colors, inkQuality) }
+    val shade = remember(isDark) {
+        Brush.verticalGradient(
+            colors = if (isDark) {
+                listOf(
+                    Color.Transparent,
+                    Color(0xFF0E0E13).copy(alpha = 0.14f),
+                    Color(0xFF0E0E13).copy(alpha = 0.42f)
+                )
+            } else {
+                listOf(
+                    Color(0xFFF3F4F8).copy(alpha = 0.08f),
+                    Color(0xFFF3F4F8).copy(alpha = 0.16f),
+                    Color(0xFFF3F4F8).copy(alpha = 0.38f)
+                )
+            }
+        )
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
         val phase = phaseProvider()
         val vibrancy = vibrancyProvider()
@@ -791,82 +895,11 @@ internal fun LiquidMeshFallbackCanvas(
         val h = size.height.coerceAtLeast(1f)
         val radiusBase = max(w, h) * (0.44f + 0.10f * fb)
 
-        fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
-        val motionBlend = fb
-
-        val centers = arrayOf(
-            Offset(
-                w * lerpF(0.14f, 0.14f + 0.34f * (1f - cos(phase * 0.72f)) + 0.08f * sin(phase * 1.13f), motionBlend),
-                h * lerpF(0.13f, 0.13f + 0.24f * (1f - cos(phase * 0.58f)) + 0.12f * sin(phase * 0.44f), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.50f, 0.50f + 0.32f * sin(phase * 0.65f), motionBlend),
-                h * lerpF(0.12f, 0.12f + 0.26f * (1f - cos(phase * 0.53f)), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.86f, 0.86f - 0.34f * (1f - cos(phase * 0.69f)) - 0.08f * sin(phase * 1.07f), motionBlend),
-                h * lerpF(0.13f, 0.13f + 0.24f * (1f - cos(phase * 0.55f)) + 0.10f * sin(phase * 0.41f), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.11f, 0.11f + 0.36f * (1f - cos(phase * 0.61f)), motionBlend),
-                h * lerpF(0.37f, 0.37f + 0.24f * sin(phase * 0.52f), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.50f, 0.50f + 0.32f * sin(phase * 0.76f), motionBlend),
-                h * lerpF(0.37f, 0.37f - 0.22f * sin(phase * 0.63f) + 0.14f * (1f - cos(phase * 0.49f)), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.89f, 0.89f - 0.36f * (1f - cos(phase * 0.66f)), motionBlend),
-                h * lerpF(0.37f, 0.37f + 0.26f * sin(phase * 0.48f), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.14f, 0.14f + 0.34f * (1f - cos(phase * 0.63f)) + 0.08f * sin(phase * 0.95f), motionBlend),
-                h * lerpF(0.67f, 0.67f - 0.24f * (1f - cos(phase * 0.57f)) + 0.10f * sin(phase * 0.43f), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.50f, 0.50f + 0.30f * sin(phase * 0.68f), motionBlend),
-                h * lerpF(0.69f, 0.69f - 0.25f * (1f - cos(phase * 0.54f)), motionBlend)
-            ),
-            Offset(
-                w * lerpF(0.86f, 0.86f - 0.34f * (1f - cos(phase * 0.67f)) - 0.08f * sin(phase * 0.91f), motionBlend),
-                h * lerpF(0.67f, 0.67f - 0.24f * (1f - cos(phase * 0.51f)) - 0.10f * sin(phase * 0.46f), motionBlend)
-            ),
-        )
-
-        for (i in 0 until min(colors.size, centers.size)) {
-            // Preserve the corners and centre on the reduced Silk mesh.
-            if (inkQuality == InkQuality.ECONOMY && i % 2 == 1) continue
-            if (inkQuality == InkQuality.BALANCED && (i == 1 || i == 7)) continue
-            val c = centers[i]
-            val col = colors[i]
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(col.copy(alpha = blobAlpha), Color.Transparent),
-                    center = c,
-                    radius = radiusBase
-                ),
-                radius = radiusBase,
-                center = c
-            )
+        for (i in spots.indices) {
+            val spot = spots[i] ?: continue
+            spot.draw(this, silkCenter(i, w, h, phase, fb), radiusBase, blobAlpha)
         }
-
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = if (isDark) {
-                    listOf(
-                        Color.Transparent,
-                        Color(0xFF0E0E13).copy(alpha = 0.14f),
-                        Color(0xFF0E0E13).copy(alpha = 0.42f)
-                    )
-                } else {
-                    listOf(
-                        Color(0xFFF3F4F8).copy(alpha = 0.08f),
-                        Color(0xFFF3F4F8).copy(alpha = 0.16f),
-                        Color(0xFFF3F4F8).copy(alpha = 0.38f)
-                    )
-                }
-            )
-        )
+        drawRect(brush = shade)
     }
 }
 
@@ -914,7 +947,18 @@ internal data class InkLimits(
     val visible: Boolean = true,
     val scale: Float = 1f,
     val capFrames: Boolean = false
-)
+) {
+    // A previous fixed-rate sampling window must not limit display-synced rendering.
+    fun renderScale(rate: InkFrameRate, loadScale: Float): Float =
+        if (rate == InkFrameRate.DISPLAY) scale else minOf(scale, loadScale)
+
+    fun frameRate(selected: InkFrameRate, reduceForScene: Boolean = false): InkFrameRate =
+        if (capFrames || (reduceForScene && selected != InkFrameRate.DISPLAY)) InkFrameRate.FPS_30
+        else selected
+}
+
+internal val LocalInkLimits = androidx.compose.runtime.compositionLocalOf { InkLimits() }
+internal val LocalDisplayDecor = androidx.compose.runtime.compositionLocalOf { false }
 
 @Composable
 internal expect fun rememberInkLimits(): InkLimits
