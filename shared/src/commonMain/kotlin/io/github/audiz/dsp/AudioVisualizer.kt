@@ -39,6 +39,9 @@ object AudioVisualizer {
     val twentyFiveBand: TwentyFiveBandVisualizer = TwentyFiveBandVisualizer()
     val pcmAnalyzer: PcmSpectrumAnalyzer = PcmSpectrumAnalyzer()
 
+    internal val bars = DisplayFrames(BAND_COUNT) { advanceFrame(it, true) }
+    internal val spectrum = DisplayFrames(SPECTRUM_BAND_COUNT) { advanceSpectrumFrame(it, true) }
+
     private val latestWaveform = FloatArray(WAVEFORM_POINTS)
     @Volatile
     private var lastWaveformTimeMs: Long = 0L
@@ -186,13 +189,15 @@ object AudioVisualizer {
     fun clearDelayQueue() {
         fiveBand.clearDelayQueue()
         twentyFiveBand.clearDelayQueue()
+        bars.reset()
+        spectrum.reset()
     }
 
     /**
      * 🎚 Обновить 5 полос напрямую (для платформ/источников с готовыми 5 полосами)
      */
     fun updateBands(b1: Float, b2: Float, b3: Float, b4: Float, b5: Float) {
-        val maxEnergy = maxOf(b1, b2, b3, b4, b5)
+        val maxEnergy = maxOf(maxOf(b1, b2, b3), b4, b5)
         if (maxEnergy > 0.02f) {
             markAudible()
         }
@@ -221,7 +226,7 @@ object AudioVisualizer {
         // 5. Treble / Air (~6766 - 20500 Гц, полосы 21..24)
         val b5 = groupEnergy(spectrum, 21, 24, peakWeight = 0.75f)
 
-        val maxEnergy = maxOf(b1, b2, b3, b4, b5)
+        val maxEnergy = maxOf(maxOf(b1, b2, b3), b4, b5)
         if (maxEnergy > 0.02f) {
             markAudible()
         }
@@ -307,6 +312,8 @@ object AudioVisualizer {
         pcmAnalyzer.reset()
         fiveBand.reset()
         twentyFiveBand.reset()
+        bars.reset()
+        spectrum.reset()
         io.github.audiz.synchronized(latestWaveform) {
             latestWaveform.fill(0f)
             lastWaveformTimeMs = 0L

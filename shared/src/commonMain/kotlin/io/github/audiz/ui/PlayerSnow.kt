@@ -3,8 +3,9 @@ package io.github.audiz.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.rotate
+import androidx.compose.ui.graphics.withSave
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
@@ -53,6 +54,7 @@ private class SnowPlane(atlas: ImageBitmap, layer: Int, tile: Int, resolution: I
 private class SnowDust(count: Int, density: Float) {
     var clock = 0f
     private val seeds = FloatArray(count * 2) { Random.nextFloat() }
+    private val fallScale = FloatArray(count) { 1f + seeds[it * 2] }
     val points = FloatArray(seeds.size)
     val paint = Paint().apply {
         color = Color.White.copy(alpha = .21f)
@@ -61,10 +63,11 @@ private class SnowDust(count: Int, density: Float) {
 
     fun update(time: Float, width: Float, height: Float, density: Float) {
         val drift = sin(time * .45f) * 7f * density
+        val reverseDrift = drift * -.6f
         val fall = time * 9f * density
         for (i in points.indices step 2) {
-            points[i] = (seeds[i] * width + width + drift * (if (i % 4 == 0) 1f else -.6f)) % width
-            points[i + 1] = (seeds[i + 1] * height + fall * (1f + seeds[i])) % height
+            points[i] = (seeds[i] * width + width + (if (i % 4 == 0) drift else reverseDrift)) % width
+            points[i + 1] = (seeds[i + 1] * height + fall * fallScale[i / 2]) % height
         }
     }
 }
@@ -144,6 +147,10 @@ private class SnowCrystal(val layer: Int, pattern: Int, val plane: SnowPlane, de
     }
     val diameter = (2f * radiiDp[layer] * (1f + Random.nextFloat() * 0.18f) * density)
         .roundToInt().coerceAtLeast(1)
+    val windScale = 95f + 25f * layer
+    val radius = diameter * .5f
+    // A rotated square always fits inside its circumcircle.
+    val extent = radius * 1.414214f
     var highlight = 0f
     val source = plane.source(pattern)
     val spriteSize = IntSize(diameter, diameter)
@@ -195,11 +202,14 @@ internal fun PlayerSnowBackground(
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     var bounds by remember { mutableStateOf(IntSize.Zero) }
     var frame by remember { mutableIntStateOf(0) }
+    val spritePaint = remember { Paint().apply { filterQuality = FilterQuality.Low } }
     val latestChange by rememberUpdatedState(change)
     val isActive by rememberUpdatedState(isActiveProvider)
 
     LaunchedEffect(lifecycle, bounds, crystals, dust) {
         if (lifecycle != Lifecycle.State.RESUMED || bounds.width <= 0 || bounds.height <= 0) return@LaunchedEffect
+        val width = bounds.width.toFloat()
+        val height = bounds.height.toFloat()
         var observed = latestChange
         var gustAge = 2f
         var direction = 0f
@@ -220,23 +230,25 @@ internal fun PlayerSnowBackground(
                 observed = selected
             }
             dust.clock += dt
-            dust.update(dust.clock, bounds.width.toFloat(), bounds.height.toFloat(), density)
+            dust.update(dust.clock, width, height, density)
             for (glint in glints) glint.advance(dt)
             gustAge += dt
             val t = (gustAge / 1.15f).coerceAtMost(1f)
             val gust = direction * sin(t * PI).toFloat() * (1f - 0.45f * t)
+            val swayPhase = dust.clock * .7f
+            val spinWind = gust * 32f
             for (crystal in crystals) {
                 val pass = crystal.pass
                 if (pass != null) {
-                    pass.advance(crystal, dt, gust, (bounds.width + crystal.diameter) / density)
+                    pass.advance(crystal, dt, gust, (width + crystal.diameter) / density)
                     continue
                 }
-                val sway = sin(dust.clock * 0.7f + crystal.phase) * 5f
-                val wind = gust * (95f + 25f * crystal.layer)
+                val sway = sin(swayPhase + crystal.phase) * 5f
+                val wind = gust * crystal.windScale
                 val diameter = crystal.diameter
-                crystal.x = (1f + crystal.x + (sway + wind) * dt * density / (bounds.width + diameter)) % 1f
-                crystal.y = (crystal.y + crystal.fall * dt * density / (bounds.height + diameter)) % 1f
-                crystal.angle = (crystal.angle + (crystal.spin + gust * 32f) * dt) % 360f
+                crystal.x = (1f + crystal.x + (sway + wind) * dt * density / (width + diameter)) % 1f
+                crystal.y = (crystal.y + crystal.fall * dt * density / (height + diameter)) % 1f
+                crystal.angle = (crystal.angle + (crystal.spin + spinWind) * dt) % 360f
             }
             frame++
         }
@@ -254,21 +266,27 @@ internal fun PlayerSnowBackground(
 
     Canvas(modifier.graphicsLayer().onSizeChanged { bounds = it }) {
         frame
-        drawIntoCanvas { it.drawRawPoints(PointMode.Points, dust.points, dust.paint) }
-        for (crystal in crystals) {
-            if ((crystal.pass?.elapsed ?: 0f) < 0f) continue
-            val diameter = crystal.diameter
-            val left = (crystal.x * (size.width + diameter) - diameter).roundToInt()
-            val top = (crystal.y * (size.height + diameter) - diameter).roundToInt()
-            rotate(crystal.angle, Offset(left + diameter * 0.5f, top + diameter * 0.5f)) {
-                drawImage(
-                    image = crystal.plane.image,
-                    srcOffset = crystal.source,
-                    srcSize = crystal.plane.size,
-                    dstOffset = IntOffset(left, top),
-                    dstSize = crystal.spriteSize,
-                    alpha = crystal.opacity + crystal.highlight
-                )
+        val width = size.width
+        val height = size.height
+        drawIntoCanvas { canvas ->
+            canvas.drawRawPoints(PointMode.Points, dust.points, dust.paint)
+            for (crystal in crystals) {
+                if ((crystal.pass?.elapsed ?: 0f) < 0f) continue
+                val diameter = crystal.diameter
+                val left = (crystal.x * (width + diameter) - diameter).roundToInt()
+                val top = (crystal.y * (height + diameter) - diameter).roundToInt()
+                val cx = left + crystal.radius
+                val cy = top + crystal.radius
+                val extent = crystal.extent
+                if (cx < -extent || cx > width + extent || cy < -extent || cy > height + extent) continue
+                spritePaint.alpha = crystal.opacity + crystal.highlight
+                canvas.withSave {
+                    canvas.rotate(crystal.angle, cx, cy)
+                    canvas.drawImageRect(
+                        crystal.plane.image, crystal.source, crystal.plane.size,
+                        IntOffset(left, top), crystal.spriteSize, spritePaint
+                    )
+                }
             }
         }
     }

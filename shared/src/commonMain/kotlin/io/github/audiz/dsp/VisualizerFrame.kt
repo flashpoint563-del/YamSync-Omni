@@ -1,5 +1,48 @@
 package io.github.audiz.dsp
 
+import io.github.audiz.synchronized
+
+/** All indicators driven by the same frame clock share one read-only physics snapshot. */
+internal class DisplayFrames(count: Int, private val source: Source) {
+    fun interface Source {
+        fun advance(dt: Float): VisualizerFrame
+    }
+
+    val resting = VisualizerFrame(
+        FloatArray(count) { VisualizerConstants.RESTING_LEVEL },
+        FloatArray(count) { VisualizerConstants.RESTING_LEVEL }
+    )
+    private var lastTimeNs = Long.MIN_VALUE
+    private var frame = resting
+
+    fun at(timeNs: Long, initialDt: Float): VisualizerFrame = synchronized(this) {
+        if (timeNs != lastTimeNs) {
+            // A newly attached indicator may have a different ticker interval.
+            val dt = if (lastTimeNs != Long.MIN_VALUE && timeNs > lastTimeNs &&
+                timeNs - lastTimeNs <= 50_000_000L
+            ) (timeNs - lastTimeNs) / 1_000_000_000f else initialDt
+            frame = source.advance(dt.coerceIn(.005f, .05f))
+            lastTimeNs = timeNs
+        }
+        frame
+    }
+
+    fun reset() = synchronized(this) {
+        lastTimeNs = Long.MIN_VALUE
+        frame = resting
+    }
+
+    // Pausing one view must not clear the delay queue of another visible indicator.
+    fun fade(previous: VisualizerFrame, dt: Float): VisualizerFrame {
+        val floor = VisualizerConstants.RESTING_LEVEL
+        val levels = FloatArray(previous.levels.size) { i ->
+            val level = previous.levels[i]
+            maxOf(floor, level - (level - floor) * (dt * 8f))
+        }
+        return VisualizerFrame(levels, resting.peakCaps)
+    }
+}
+
 /**
  * 📦 Кадр спектрального визуализатора Winamp Pro для отрисовки в UI
  * @property levels Текущие высоты столбиков (0.0 .. 1.0)

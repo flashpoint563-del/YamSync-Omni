@@ -396,21 +396,16 @@ fun CoverSpectrumVisualizer(
     val isObscured = LocalBackdropObscured.current
     val effectivePlaying = isPlaying && !isObscured
     val frameState = remember {
-        mutableStateOf(AudioVisualizer.advanceSpectrumFrame(0.016f, effectivePlaying))
+        mutableStateOf(AudioVisualizer.spectrum.resting)
     }
 
     LaunchedEffect(effectivePlaying) {
         if (!effectivePlaying) {
-            frameState.value = AudioVisualizer.advanceSpectrumFrame(0.016f, false)
+            frameState.value = AudioVisualizer.spectrum.resting
         } else {
-            var lastTimeNs = 0L
             while (isActive) {
                 withFrameNanos { nowNs ->
-                    val dt = if (lastTimeNs > 0L) {
-                        ((nowNs - lastTimeNs) / 1_000_000_000f).coerceIn(0.005f, 0.05f)
-                    } else 0.016f
-                    lastTimeNs = nowNs
-                    frameState.value = AudioVisualizer.advanceSpectrumFrame(dt, true)
+                    frameState.value = AudioVisualizer.spectrum.at(nowNs, .016f)
                 }
             }
         }

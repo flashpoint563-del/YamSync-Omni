@@ -61,7 +61,7 @@ class FiveBandVisualizer(
     private val peakCapLevels = FloatArray(BAND_COUNT) { RESTING_LEVEL }
     private val peakCapVelocities = FloatArray(BAND_COUNT) { 0f }
     private val peakCapHoldTimers = FloatArray(BAND_COUNT) { 0f }
-    private val prevRaw5 = FloatArray(BAND_COUNT) { 0f }
+    private val raw = FloatArray(BAND_COUNT)
     private var fluidBassPeak: Float = RESTING_LEVEL
 
     private val _levels = MutableStateFlow(FloatArray(BAND_COUNT) { RESTING_LEVEL })
@@ -107,42 +107,29 @@ class FiveBandVisualizer(
      * 🌊 Неразрушающее чтение актуальных целевых энергий 5 полос для фоновых декоративных эффектов.
      * Не затрагивает баллистику/таймеры [advanceFrame], но дочитывает созревшие чанки из очереди задержки.
      */
-    fun peekTargetBands(isPlaying: Boolean): FloatArray {
-        if (!isPlaying) return FloatArray(BAND_COUNT) { RESTING_LEVEL }
-        synchronized(currentLevels) {
-            val now = currentTime()
-            drainMatured5(now)
-            val isDataRecent = (now - lastUpdateTimeMs) < (350L + latencyCompensationMs) || delayQueue5.isNotEmpty()
-            if (!isDataRecent) return FloatArray(BAND_COUNT) { RESTING_LEVEL }
-            return targetLevels.copyOf()
-        }
-    }
+    fun peekTargetBands(isPlaying: Boolean): FloatArray =
+        FloatArray(BAND_COUNT).also { readTargetBands(it, isPlaying, consumeBass = false) }
 
-    /**
-     * 🔊 Читает целевые энергии 5 полос и сбрасывает защёлку пика баса между кадрами UI,
-     * чтобы короткие удары бочки (например 0.1 с) не терялись при 24-30 FPS.
-     */
-    fun consumeFluidBassAndTargetBands(isPlaying: Boolean): FloatArray {
-        if (!isPlaying) {
-            synchronized(currentLevels) {
-                fluidBassPeak = RESTING_LEVEL
-            }
-            return FloatArray(BAND_COUNT) { RESTING_LEVEL }
-        }
+    fun consumeFluidBassAndTargetBands(isPlaying: Boolean): FloatArray =
+        FloatArray(BAND_COUNT).also { readTargetBands(it, isPlaying, consumeBass = true) }
+
+    // Only the main fluid background consumes the peak held between display frames.
+    internal fun readTargetBands(dst: FloatArray, isPlaying: Boolean, consumeBass: Boolean) {
         synchronized(currentLevels) {
-            val now = currentTime()
-            drainMatured5(now)
-            val isDataRecent = (now - lastUpdateTimeMs) < (350L + latencyCompensationMs) || delayQueue5.isNotEmpty()
-            if (!isDataRecent) {
-                fluidBassPeak = RESTING_LEVEL
-                return FloatArray(BAND_COUNT) { RESTING_LEVEL }
+            if (isPlaying) {
+                val now = currentTime()
+                drainMatured5(now)
+                if (now - lastUpdateTimeMs < 350L + latencyCompensationMs || delayQueue5.isNotEmpty()) {
+                    targetLevels.copyInto(dst)
+                    if (consumeBass) {
+                        dst[0] = max(dst[0], fluidBassPeak)
+                        fluidBassPeak = targetLevels[0]
+                    }
+                    return
+                }
             }
-            val result = targetLevels.copyOf()
-            if (fluidBassPeak > result[0]) {
-                result[0] = fluidBassPeak
-            }
-            fluidBassPeak = targetLevels[0]
-            return result
+            dst.fill(RESTING_LEVEL)
+            if (consumeBass) fluidBassPeak = RESTING_LEVEL
         }
     }
 
@@ -150,7 +137,7 @@ class FiveBandVisualizer(
      * 🎚 Обновить 5 полос из нормализованных значений энергии (0.0 .. 1.0).
      */
     fun updateBands(b1: Float, b2: Float, b3: Float, b4: Float, b5: Float) {
-        val maxEnergy = maxOf(b1, b2, b3, b4, b5)
+        val maxEnergy = maxOf(maxOf(b1, b2, b3), b4, b5)
         if (maxEnergy > 0.02f) {
             onAudibleEnergyDetected?.invoke()
         }
@@ -176,7 +163,11 @@ class FiveBandVisualizer(
             val raw3 = b4.coerceIn(0f, 1f)
             val raw4 = b5.coerceIn(0f, 1f)
 
-            val raw = floatArrayOf(softCappedB1, raw1, raw2, raw3, raw4)
+            raw[0] = softCappedB1
+            raw[1] = raw1
+            raw[2] = raw2
+            raw[3] = raw3
+            raw[4] = raw4
 
             var currentMax = 0f
             for (i in 0 until BAND_COUNT) {
@@ -193,7 +184,6 @@ class FiveBandVisualizer(
             for (i in 0 until BAND_COUNT) {
                 val normalized = (raw[i] * autoGain).coerceIn(0f, 1f)
                 val t = normalized.pow(dynamicExp).coerceIn(0f, 1f)
-                prevRaw5[i] = t
                 targetLevels[i] = t
                 if (i == 0 && t > fluidBassPeak) {
                     fluidBassPeak = t
@@ -332,7 +322,6 @@ class FiveBandVisualizer(
                 peakCapLevels[j] = RESTING_LEVEL
                 peakCapVelocities[j] = 0f
                 peakCapHoldTimers[j] = 0f
-                prevRaw5[j] = 0f
             }
             trackPeakEma = 0.5f
             lastUpdateTimeMs = 0L

@@ -1131,7 +1131,7 @@ fun WinampSpectrumCanvas(
     val isObscured = LocalBackdropObscured.current
     val effectivePlaying = isPlaying && !isObscured && mode != WinampVisualizerMode.OFF
     val frameState = remember {
-        mutableStateOf(AudioVisualizer.advanceSpectrumFrame(0.016f, effectivePlaying && mode == WinampVisualizerMode.SPECTRUM))
+        mutableStateOf(AudioVisualizer.spectrum.resting)
     }
     var pauseDecayFactor by remember { mutableFloatStateOf(if (effectivePlaying) 1f else 0f) }
     val waveformBuffer = remember { FloatArray(AudioVisualizer.WAVEFORM_POINTS) }
@@ -1149,8 +1149,8 @@ fun WinampSpectrumCanvas(
             val ticker = DecorFrameTicker(followDisplay)
             if (mode == WinampVisualizerMode.SPECTRUM) {
                 while (isActive) {
-                    ticker.awaitFrame { _, dt ->
-                        frameState.value = AudioVisualizer.advanceSpectrumFrame(dt.coerceIn(0.005f, 0.05f), true)
+                    ticker.awaitFrame { nowNs, dt ->
+                        frameState.value = AudioVisualizer.spectrum.at(nowNs, dt)
                     }
                 }
             } else {
@@ -1167,7 +1167,7 @@ fun WinampSpectrumCanvas(
                 ticker.awaitFrame { _, dt ->
                     val safeDt = dt.coerceIn(0.005f, 0.05f)
                     if (mode == WinampVisualizerMode.SPECTRUM) {
-                        frameState.value = AudioVisualizer.advanceSpectrumFrame(safeDt, false)
+                        frameState.value = AudioVisualizer.spectrum.fade(frameState.value, safeDt)
                     } else {
                         scopeTick++
                     }
@@ -1176,7 +1176,7 @@ fun WinampSpectrumCanvas(
             }
             pauseDecayFactor = 0f
             if (mode == WinampVisualizerMode.SPECTRUM) {
-                frameState.value = AudioVisualizer.advanceSpectrumFrame(0.016f, false)
+                frameState.value = AudioVisualizer.spectrum.resting
             } else {
                 waveformBuffer.fill(0f)
                 scopeTick++
@@ -1408,7 +1408,7 @@ fun WinampMiniSpectrum(
     val isObscured = LocalBackdropObscured.current
     val effectivePlaying = isPlaying && !isObscured
     val frameState = remember {
-        mutableStateOf(AudioVisualizer.advanceFrame(0.016f, effectivePlaying))
+        mutableStateOf(AudioVisualizer.bars.resting)
     }
     var pauseDecayFactor by remember { mutableFloatStateOf(if (effectivePlaying) 1f else 0f) }
 
@@ -1422,8 +1422,8 @@ fun WinampMiniSpectrum(
             pauseDecayFactor = 1f
             val ticker = DecorFrameTicker(followDisplay)
             while (isActive) {
-                ticker.awaitFrame { _, dt ->
-                    frameState.value = AudioVisualizer.advanceFrame(dt.coerceIn(0.005f, 0.05f), true)
+                ticker.awaitFrame { nowNs, dt ->
+                    frameState.value = AudioVisualizer.bars.at(nowNs, dt)
                 }
             }
         } else {
@@ -1431,12 +1431,12 @@ fun WinampMiniSpectrum(
             while (isActive && pauseDecayFactor > 0.001f) {
                 ticker.awaitFrame { _, dt ->
                     val safeDt = dt.coerceIn(0.005f, 0.05f)
-                    frameState.value = AudioVisualizer.advanceFrame(safeDt, false)
+                    frameState.value = AudioVisualizer.bars.fade(frameState.value, safeDt)
                     pauseDecayFactor = (pauseDecayFactor - safeDt * 2.4f).coerceAtLeast(0f)
                 }
             }
             pauseDecayFactor = 0f
-            frameState.value = AudioVisualizer.advanceFrame(0.016f, false)
+            frameState.value = AudioVisualizer.bars.resting
         }
     }
 

@@ -325,7 +325,8 @@ private class AndroidLiquidGlassNode(
         val variant: LiquidGlassVariant,
         val isDarkTheme: Boolean,
         val refractionScale: Float,
-        val captureScale: Float
+        val captureScale: Float,
+        val density: Float
     )
 
     fun updateParams(
@@ -512,7 +513,8 @@ private class AndroidLiquidGlassNode(
             variant = variant,
             isDarkTheme = isDarkTheme,
             refractionScale = activeRefractionScale,
-            captureScale = s
+            captureScale = s,
+            density = density.density
         )
 
         if (cachedEffect == null || cachedKey != key) {

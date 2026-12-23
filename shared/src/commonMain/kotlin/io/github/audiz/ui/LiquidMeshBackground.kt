@@ -199,6 +199,7 @@ fun rememberLiquidMeshMotionState(
     val loadScale = remember { mutableFloatStateOf(1f) }
     val frameRate by rememberUpdatedState(inkFrameRate)
     LaunchedEffect(preview) {
+        val bands = FloatArray(AudioVisualizer.BAND_COUNT)
         val cadence = BackgroundCadence()
         var sampleTime = 0L
         var frames = 0
@@ -295,11 +296,7 @@ fun rememberLiquidMeshMotionState(
 
                 val playing = currentIsPlaying
                 val isFluidStyleNow = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
-                val bands = if (isFluidStyleNow) {
-                    if (preview) AudioVisualizer.peekTargetBands(playing) else AudioVisualizer.consumeFluidBassBands(playing)
-                } else {
-                    AudioVisualizer.peekTargetBands(playing)
-                }
+                AudioVisualizer.fiveBand.readTargetBands(bands, playing, consumeBass = isFluidStyleNow && !preview)
                 val normScale = 1f / (1f - AudioVisualizer.RESTING_LEVEL).coerceAtLeast(0.01f)
                 if (isFluidStyleNow) {
                     // Fast impulse, slower transport. Integrate with elapsed time so a
