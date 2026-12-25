@@ -32,16 +32,16 @@ internal class InkAtlas(columns: Int, rows: Int, seed: Int) {
         for (k in 0..2) {
             packLayer(k, fluid.pigments[k * 3], fluid.pigments[k * 3 + 1], fluid.pigments[k * 3 + 2])
         }
-        packLayer(3, fluid.fibers, fluid.cells, fluid.fresh)
+        packLayer(3, fluid.fibers, null, fluid.fresh)
         packLayer(4, fluid.deep, fluid.surface, fluid.folds)
     }
 
-    private fun packLayer(layer: Int, r: FloatArray, g: FloatArray, b: FloatArray) {
+    private fun packLayer(layer: Int, r: FloatArray, g: FloatArray?, b: FloatArray) {
         // Pigments are already filtered by the solver. Optical tracers only
         // need correction for the display; leave their transport untouched.
         val optical = layer >= 3
         reconstruction.expand(r, red, suppressChecks = optical)
-        reconstruction.expand(g, green, suppressChecks = optical)
+        if (g == null) green.fill(0f) else reconstruction.expand(g, green, suppressChecks = optical)
         reconstruction.expand(b, blue, suppressChecks = optical)
         val offset = layer * red.size
         for (i in red.indices) {
@@ -52,17 +52,15 @@ internal class InkAtlas(columns: Int, rows: Int, seed: Int) {
         }
     }
 
-    suspend fun advance(seconds: Float, palette: Any?, bass: () -> Float, energy: () -> Float, publish: () -> Unit) {
+    suspend fun advance(seconds: Float, palette: Any?, publish: () -> Unit) {
         if (seconds <= 0f) return
         if (!fluid.needsStep(seconds)) {
-            fluid.advance(seconds, 0f, 0f)
+            fluid.advance(seconds)
         } else {
-            val impulse = bass()
-            val motion = energy()
             val advanced = withContext(Dispatchers.Default) {
                 fluid.palette(palette)
                 val before = fluid.travel
-                fluid.advance(seconds, impulse, motion)
+                fluid.advance(seconds)
                 val stepped = before != fluid.travel
                 if (stepped) pack()
                 stepped
@@ -77,14 +75,10 @@ internal class InkAtlas(columns: Int, rows: Int, seed: Int) {
 internal fun RunInkSimulation(
     atlas: InkAtlas,
     phaseProvider: () -> Float,
-    bassProvider: () -> Float,
-    energyProvider: () -> Float,
     paletteKey: Any?,
     publish: () -> Unit,
 ) {
     val phase by rememberUpdatedState(phaseProvider)
-    val bass by rememberUpdatedState(bassProvider)
-    val energy by rememberUpdatedState(energyProvider)
     val palette by rememberUpdatedState(paletteKey)
     val upload by rememberUpdatedState(publish)
     LaunchedEffect(atlas) {
@@ -93,7 +87,7 @@ internal fun RunInkSimulation(
         snapshotFlow { phase() }.collect { currentPhase ->
             val seconds = inkElapsed(currentPhase - previousPhase)
             previousPhase = currentPhase
-            atlas.advance(seconds, palette, bass, energy, upload)
+            atlas.advance(seconds, palette, upload)
         }
     }
 }

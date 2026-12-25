@@ -30,9 +30,6 @@ internal fun InkFallback(
     palette: InkPalette,
     base: Color,
     phaseProvider: () -> Float,
-    bassProvider: () -> Float,
-    energyProvider: () -> Float,
-    trebleProvider: () -> Float,
     intensityProvider: () -> Float,
     seed: Int,
     quality: InkQuality,
@@ -43,8 +40,6 @@ internal fun InkFallback(
         if (preview) InkGrid(quality.meshWidth * 2 / 3, quality.meshWidth * 10 / 9, seed) else InkGrid(quality.meshWidth, quality.meshWidth * 2, seed)
     }
     val phase by rememberUpdatedState(phaseProvider)
-    val bass by rememberUpdatedState(bassProvider)
-    val energy by rememberUpdatedState(energyProvider)
     val history by rememberUpdatedState(palette)
     LaunchedEffect(mesh) {
         mesh.fluid.palette(history.key)
@@ -52,7 +47,7 @@ internal fun InkFallback(
         snapshotFlow { phase() }.collect { now ->
             val seconds = inkElapsed(now - previous)
             previous = now
-            if (seconds > 0f) mesh.advance(seconds, history.key, bass, energy)
+            if (seconds > 0f) mesh.advance(seconds, history.key)
         }
     }
 
@@ -65,7 +60,7 @@ internal fun InkFallback(
         scale(size.width, size.height, Offset.Zero) {
             drawContext.canvas.drawVertices(vertices, BlendMode.Modulate, paint)
         }
-        val gold = Color(0xFFFFCE82).copy(alpha = (.21f + .15f * trebleProvider()) * intensity)
+        val gold = Color(0xFFFFCE82).copy(alpha = .21f * intensity)
         val dots = mesh.samples.dots
         val oldDots = mesh.prior.dots
         for (i in dots.indices step 2) {
@@ -101,7 +96,7 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
     private val depthScale = FloatArray(points.size) { i -> 1f - .42f * points[i].y * points[i].y }
     private val shades = MutableList(points.size) { Color.Black }
     private val sources = fluid.pigments.toList() + listOf(
-        fluid.fresh, fluid.cells, fluid.deep, fluid.surface, fluid.folds, fluid.interfaceStrength
+        fluid.fresh, fluid.deep, fluid.surface, fluid.folds, fluid.interfaceStrength
     )
 
     inner class Frame {
@@ -128,23 +123,21 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
     var blend by mutableFloatStateOf(1f)
         private set
 
-    suspend fun advance(seconds: Float, track: Any?, bass: () -> Float, energy: () -> Float) {
+    suspend fun advance(seconds: Float, track: Any?) {
         // Preserve even a rapid A → B → A palette change between physics steps.
         fluid.palette(track)
         if (fluid.needsStep(seconds)) {
-            val impulse = bass()
-            val motion = energy()
             // The worker never writes either frame currently used for interpolation.
             val next = spare
             withContext(Dispatchers.Default) {
-                fluid.advance(seconds, impulse, motion)
+                fluid.advance(seconds)
                 next.capture()
             }
             spare = prior
             prior = samples
             samples = next
         } else {
-            fluid.advance(seconds, 0f, 0f)
+            fluid.advance(seconds)
         }
         blend = fluid.fraction
     }
@@ -157,7 +150,7 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
             return old + (frame[k][i] - old) * blend
         }
         for (i in points.indices) {
-            val fold = mix(13, i)
+            val fold = mix(12, i)
             val fresh = mix(9, i)
             var r = 0f
             var g = 0f
@@ -176,17 +169,16 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
             }
             val depth = intensity * depthScale[i]
             val light = depth * (1.04f - .09f * fold) / total.coerceAtLeast(.02f)
-            val glint = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f) + .05f * mix(14, i) * fold
+            val glint = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f) + .05f * mix(13, i) * fold
             val shade = Color(
                 (r * light + base.red * (1f - depth) + glint).coerceAtMost(1f),
                 (g * light + base.green * (1f - depth) + glint * .78f).coerceAtMost(1f),
                 (b * light + base.blue * (1f - depth) + glint * .4f).coerceAtMost(1f)
             )
-            val lower = lerp(colors[1], colors[7], mix(11, i))
-            val upper = lerp(colors[3], colors[5], mix(12, i))
+            val lower = lerp(colors[1], colors[7], mix(10, i))
+            val upper = lerp(colors[3], colors[5], mix(11, i))
             val layered = lerp(shade, lower, .12f * depth)
-            val veil = lerp(layered, upper, .09f * depth)
-            shades[i] = lerp(veil, colors[2], mix(10, i) * .55f)
+            shades[i] = lerp(layered, upper, .09f * depth)
         }
         return Vertices(VertexMode.Triangles, points, points, shades, indices)
     }

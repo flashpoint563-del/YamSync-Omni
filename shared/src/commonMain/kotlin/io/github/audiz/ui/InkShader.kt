@@ -20,14 +20,11 @@ uniform half4 uColor8;
 uniform half4 uBaseColor;
 uniform half4 uShimmerAccent;
 uniform float uVibrancy;
-uniform float uEnergy;
-uniform float uFlowBlend;
 uniform float uIntensity;
 uniform float uIsDark;
 uniform shader previousInk;
 uniform shader currentInk;
 uniform float2 uGrid;
-uniform float uTreble;
 uniform float uPearl;
 uniform half4 uOld0;
 uniform half4 uOld1;
@@ -58,7 +55,6 @@ half3 inkNoise(float2 p) {
 
 half4 main(float2 fragCoord) {
     float2 uv = clamp(fragCoord / max(uSize, float2(1.0)), 0.0, 1.0);
-    float fb = uFlowBlend;
     float liveMix = clamp((uVibrancy - 0.86) / 0.14, 0.0, 1.0);
     float detail = 1.0 - 0.64 * smoothstep(0.50, 0.88, uv.y);
 
@@ -69,7 +65,6 @@ half4 main(float2 fragCoord) {
     float veil = float(layers.g) - 0.5;
     float strain = float(layers.b);
     float tracer = float(material.r) - 0.5;
-    float cell = smoothstep(0.055, 0.30, float(material.g));
     half fresh = material.b;
     float2 p = (uv - 0.5) * float2(1.0, inkGeometry.x);
     // Anchor the fine structure in transported material coordinates.
@@ -144,21 +139,19 @@ half4 main(float2 fragCoord) {
     float pearl = smoothstep(0.40, 0.94, silk) * strain * (0.45 + veil);
     mesh = mix(mesh, metal, half(detail * (0.40 * suspension * 0.31 + 0.43 * seams * 1.28)));
     mesh += half3(0.065, 0.082, 0.088) * half(detail * pearl);
-    float rim = 4.0 * cell * (1.0 - cell);
-    mesh = mix(mesh, mix(ink2, ink6, half(0.5 + tracer)), half(0.57 * cell));
-    mesh += metal * half(detail * (0.20 * rim + deposit * (0.065 * uTreble + 0.08 * cell + 0.36 * uPearl)));
+    mesh += metal * half(detail * deposit * 0.36 * uPearl);
     half luma = dot(mesh, half3(0.299, 0.587, 0.114));
     mesh = clamp(mix(half3(luma), mesh, half(1.04 + 0.065 * liveMix)), 0.0, 1.0);
 
     if (uIsDark > 0.5) {
         float topBoost = 1.0 - smoothstep(0.0, 0.94, uv.y) * 0.12;
-        float glowPresence = clamp((0.91 + 0.07 * liveMix + 0.02 * uEnergy * fb) * topBoost * uIntensity, 0.50, 0.99);
+        float glowPresence = clamp((0.91 + 0.07 * liveMix) * topBoost * uIntensity, 0.50, 0.99);
         mesh = mix(uBaseColor.rgb, mesh, half(glowPresence));
         float bottomScrim = smoothstep(0.58, 0.99, uv.y) * 0.36;
         mesh = mix(mesh, half3(0.045, 0.045, 0.065), half(bottomScrim));
     } else {
         float topBoost = 1.0 - smoothstep(0.0, 0.94, uv.y) * 0.12;
-        float glowPresence = clamp((0.82 + 0.09 * liveMix + 0.04 * uEnergy * fb) * topBoost * uIntensity, 0.44, 0.94);
+        float glowPresence = clamp((0.82 + 0.09 * liveMix) * topBoost * uIntensity, 0.44, 0.94);
         mesh = mix(uBaseColor.rgb, mesh, half(glowPresence));
         float bottomScrim = smoothstep(0.60, 0.99, uv.y) * 0.28;
         mesh = mix(mesh, half3(0.955, 0.96, 0.98), half(bottomScrim));

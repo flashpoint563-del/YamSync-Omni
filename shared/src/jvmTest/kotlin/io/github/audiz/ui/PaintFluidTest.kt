@@ -27,13 +27,13 @@ class PaintFluidTest {
     }
 
     @Test
-    fun eachPigmentAccountsForInflowAndOutflowUnderImpulses() {
+    fun eachPigmentAccountsForInflowAndOutflowDuringSteadyFlow() {
         val fluid = PaintFluid(32, 54, 17)
         fun mass(dye: FloatArray) = (1..52).sumOf { y ->
             (1..30).sumOf { x -> dye[y * 32 + x].toDouble() }
         }
         val initial = fluid.pigments.map(::mass)
-        repeat(300) { fluid.advance(1f / 30f, if (it % 12 == 0) 1f else 0f, .5f) }
+        repeat(300) { fluid.advance(1f / 30f) }
         fluid.pigments.forEachIndexed { index, dye ->
             assertTrue(dye.all { it in 0f..1f })
             assertEquals(initial[index] + fluid.exchangedMass[index], mass(dye), .01)
@@ -43,7 +43,7 @@ class PaintFluidTest {
     @Test
     fun sustainedFlowDoesNotDevelopAlternatingGridNoise() {
         val fluid = PaintFluid(48, 96, 7)
-        repeat(900) { fluid.advance(1f / 30f, .6f, .45f) }
+        repeat(900) { fluid.advance(1f / 30f) }
         for (dye in fluid.pigments) {
             var roughness = 0f
             for (y in 2..93) for (x in 2..45) {
@@ -61,7 +61,7 @@ class PaintFluidTest {
         val dye = fluid.pigments[4]
         dye.fill(0f)
         for (x in 20..28) for (y in 44..52) dye[y * 48 + x] = 1f
-        repeat(30) { fluid.advance(1f / 30f, .4f, .4f) }
+        repeat(30) { fluid.advance(1f / 30f) }
         var xMass = 0f
         var yMass = 0f
         var mass = 0f
@@ -73,7 +73,7 @@ class PaintFluidTest {
         }
         assertTrue(xMass / mass < 24f)
         assertTrue(yMass / mass < 43f)
-        repeat(600) { fluid.advance(1f / 30f, .4f, .4f) }
+        repeat(600) { fluid.advance(1f / 30f) }
         val occupied = (12..83).count { y -> fluid.pigments.any { it[y * 48 + 24] > .3f } }
         assertTrue(occupied > 50, "occupied = $occupied")
     }
@@ -90,37 +90,32 @@ class PaintFluidTest {
         }
         val center = 12 * 25 + 12
         assertEquals(0f, dye[center])
-        repeat(16) { fluid.advance(1f / 30f, 0f, 0f) }
+        repeat(16) { fluid.advance(1f / 30f) }
         // Both drops have travelled two cells up and one left with the current.
         val bridge = center - 2 * 25 - 1
         assertTrue((bridge - 3..bridge + 3).all { dye[it] > .45f })
     }
 
     @Test
-    fun bassChangesTheInletWithoutTranslatingTheWholeImage() {
-        val quiet = PaintFluid(48, 96, 7)
-        val loud = PaintFluid(48, 96, 7)
-        repeat(8) {
-            quiet.advance(1f / 30f, 0f, .4f)
-            loud.advance(1f / 30f, 1f, .4f)
+    fun fixedStepsMatchAcrossDisplayIntervals() {
+        val fast = PaintFluid(24, 40, 413)
+        val slow = PaintFluid(24, 40, 413)
+        repeat(200) { fast.advance(.025f) }
+        repeat(50) { slow.advance(.1f) }
+        for (k in fast.pigments.indices) {
+            kotlin.test.assertContentEquals(fast.pigments[k], slow.pigments[k])
         }
-        fun difference(x: Int, y: Int) = loud.pigments.indices.sumOf {
-            val i = y * 48 + x
-            kotlin.math.abs(loud.pigments[it][i] - quiet.pigments[it][i]).toDouble()
-        }
-        assertTrue(difference(44, 90) > difference(10, 10) + .001)
-        assertTrue(loud.flecks.all { it in 0f..1f })
-        assertTrue(loud.fibers.all { it in 0f..1f })
+        kotlin.test.assertContentEquals(fast.flecks, slow.flecks)
     }
 
     @Test
     fun slowCoastUsesEveryFractionOfTheStep() {
         val fluid = PaintFluid(24, 40, 4)
-        fluid.advance(.05f, .5f, .5f)
+        fluid.advance(.05f)
         val before = fluid.travel
         repeat(24) {
             val fraction = fluid.fraction
-            fluid.advance(.001f, 0f, 0f)
+            fluid.advance(.001f)
             assertTrue(fluid.fraction > fraction)
             assertEquals(before, fluid.travel)
         }
@@ -130,9 +125,9 @@ class PaintFluidTest {
     fun changingTracksLeavesOldPaintUntilTheNewInletReachesIt() {
         val fluid = PaintFluid(32, 54, 7)
         fluid.palette("first")
-        fluid.advance(.04f, .2f, .4f)
+        fluid.advance(.04f)
         fluid.palette("second")
-        repeat(20) { fluid.advance(1f / 30f, .5f, .3f) }
+        repeat(20) { fluid.advance(1f / 30f) }
         assertTrue(fluid.fresh[52 * 32 + 30] > fluid.fresh[27 * 32 + 16])
         assertTrue(fluid.fresh[27 * 32 + 16] in .01f.. .3f)
     }
@@ -144,8 +139,7 @@ class PaintFluidTest {
         var overlap = false
         var collision = false
         repeat(18000) { step ->
-            val power = if (step % 540 < 130) .96f else .1f
-            current.update(step / 30f, power, power)
+            current.update(step / 30f)
             if (current.corner != corners.last()) {
                 assertTrue(current.corner !in corners.takeLast(2))
                 corners.add(current.corner)
@@ -158,25 +152,21 @@ class PaintFluidTest {
     }
 
     @Test
-    fun changingCurrentsKeepDyesAndCellsBounded() {
+    fun changingCurrentsKeepDyesAndFlecksBounded() {
         val fluid = PaintFluid(24, 40, 47)
-        var peak = 0f
         repeat(2100) { step ->
-            fluid.advance(1f / 30f, if (step % 120 < 25) .95f else .14f, .7f)
+            fluid.advance(1f / 30f)
             if (step % 30 == 0) {
-                peak = maxOf(peak, fluid.cells.max())
                 assertTrue(fluid.pigments.all { dye -> dye.all { it in 0f..1f } })
                 assertTrue(fluid.flecks.all { it in 0f..1f })
-                assertTrue(fluid.cells.all { it in 0f..1f })
             }
         }
-        assertTrue(peak > .1f)
     }
 
     @Test
     fun closedImpactCornerSplitsTheStreamAlongBothWalls() {
         val current = InkCurrent(17)
-        current.update(1f, .4f, .3f)
+        current.update(1f)
         for (i in 0..38) {
             val t = i * .01f
             assertEquals(0f, current.stream(t, 0f), .00001f)
@@ -201,7 +191,7 @@ class PaintFluidTest {
         for (i in 1..3) {
             val time = i * 6f
             current.observe(time, 14, 18, u, v)
-            current.update(time, 0f, 0f)
+            current.update(time)
         }
         assertEquals(3, current.sideZone)
         assertTrue(current.stream(0f, .32f) < current.stream(0f, .39f))
@@ -219,8 +209,8 @@ class PaintFluidTest {
         b.deep.copyInto(b.surface)
         repeat(150) {
             if (it == 60) b.palette("second")
-            a.advance(1f / 30f, .32f, .41f)
-            b.advance(1f / 30f, .32f, .41f)
+            a.advance(1f / 30f)
+            b.advance(1f / 30f)
         }
         assertTrue(a.deep.indices.count { kotlin.math.abs(a.deep[it] - a.surface[it]) > .05f } > 100)
         assertTrue(a.folds.max() > .1f)

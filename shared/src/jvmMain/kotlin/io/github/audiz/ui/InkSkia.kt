@@ -39,14 +39,10 @@ internal fun InkSkia(
     base: Color,
     phase: () -> Float,
     vibrancy: () -> Float,
-    energy: () -> Float,
-    flowBlend: () -> Float,
     intensity: () -> Float,
     seed: Int,
     quality: InkQuality,
     palette: InkPalette,
-    bass: () -> Float,
-    treble: () -> Float,
     preview: Boolean,
     isDark: Boolean,
     modifier: Modifier,
@@ -56,7 +52,7 @@ internal fun InkSkia(
         val atlas = if (preview) InkAtlas(width * 7 / 9, width * 4 / 3, seed) else InkAtlas(width, width * 2, seed)
         SkiaInkTextures(effect, atlas)
     }
-    RunInkSimulation(textures.atlas, phase, bass, energy, palette.key, textures::publish)
+    RunInkSimulation(textures.atlas, phase, palette.key, textures::publish)
 
     val accent = remember(colors, base) { computeShimmerAccent(colors, base) }
     val scene = LocalInkScene.current
@@ -70,10 +66,7 @@ internal fun InkSkia(
         val builder = textures.builder
         textures.configure(targetWidth, targetHeight, colors, palette.previous, base, accent, isDark)
         builder.uniform("uVibrancy", vibrancy())
-        builder.uniform("uEnergy", energy())
-        builder.uniform("uFlowBlend", flowBlend())
         builder.uniform("uIntensity", intensity())
-        builder.uniform("uTreble", treble())
         textures.bind()
 
         textures.draw(drawContext.canvas.skiaCanvas, width, height, targetWidth, targetHeight)

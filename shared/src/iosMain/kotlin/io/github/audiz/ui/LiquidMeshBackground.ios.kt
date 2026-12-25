@@ -17,8 +17,6 @@ internal actual fun LiquidMeshSurface(
     inkSeed: Int,
     inkQuality: InkQuality,
     palette: InkPalette,
-    bassProvider: () -> Float,
-    trebleProvider: () -> Float,
     preview: Boolean,
     isDark: Boolean,
     backgroundStyle: PlayerBackgroundStyle,
@@ -37,8 +35,6 @@ internal actual fun LiquidMeshSurface(
         inkQuality = inkQuality,
         palette = palette,
         preview = preview,
-        bassProvider = bassProvider,
-        trebleProvider = trebleProvider,
         isDark = isDark,
         backgroundStyle = backgroundStyle,
         modifier = modifier

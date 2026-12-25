@@ -52,88 +52,12 @@ private const val SETTLE_TO_HOME_DURATION_SEC = 0.75f
 internal const val FLUID_BASE_FLOW_SPEED = 0.16f
 internal const val FLUID_START_TAU_SEC = 0.28f
 internal const val FLUID_PAUSE_COAST_TAU_SEC = 1.15f
-internal const val FLUID_BASS_ATTACK_TAU_SEC = 0.016f
-internal const val FLUID_BASS_RELEASE_TAU_SEC = 0.21f
-internal const val FLUID_BASS_PAUSE_RELEASE_TAU_SEC = 0.85f
-internal const val FLUID_BASS_MAX_BOOST = 9.50f
-internal const val FLUID_BASS_FLOOR_RISE_TAU_SEC = 0.90f
-internal const val FLUID_BASS_FLOOR_FALL_TAU_SEC = 0.35f
 
-internal fun computeFluidBassTarget(
-    bands: FloatArray,
-    isPlaying: Boolean,
-    restingLevel: Float = AudioVisualizer.RESTING_LEVEL,
-    bassFloor: Float = 0f
-): Float {
-    if (!isPlaying || bands.isEmpty()) return 0f
-    val normScale = 1f / (1f - restingLevel).coerceAtLeast(0.01f)
-    val subBass = ((bands.getOrElse(0) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f)
-    val lowBass = ((bands.getOrElse(1) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f)
-    val rawCombined = (subBass * 0.78f + lowBass * 0.22f).coerceIn(0f, 1f)
-    val floor = bassFloor.coerceIn(0f, 0.72f)
-    val transientExcess = ((rawCombined - floor * 0.78f) / (1f - floor * 0.78f).coerceAtLeast(0.18f)).coerceIn(0f, 1f)
-    val gated = ((rawCombined - 0.04f) / 0.96f).coerceIn(0f, 1f)
-    val blended = (transientExcess * 0.74f + gated * 0.26f).coerceIn(0f, 1f)
-    return (blended * sqrt(blended)).coerceIn(0f, 1f)
-}
-
-internal data class FluidMotionTickResult(
-    val nextSpeed: Float,
-    val nextBass: Float,
-    val nextBassFloor: Float,
-    val phaseDelta: Float
-)
-
-internal fun stepFluidMotion(
-    dtSec: Float,
-    isPlaying: Boolean,
-    currentSpeed: Float,
-    currentBass: Float,
-    bands: FloatArray,
-    flowBlend: Float,
-    restingLevel: Float = AudioVisualizer.RESTING_LEVEL,
-    currentBassFloor: Float = 0f
-): FluidMotionTickResult {
-    val safeDt = dtSec.coerceIn(0f, 0.25f)
-    val targetSpeed = if (isPlaying) 1f else 0f
-    val speedTau = if (isPlaying) FLUID_START_TAU_SEC else FLUID_PAUSE_COAST_TAU_SEC
-    val speedAlpha = 1f - exp(-safeDt / speedTau)
-    var nextSpeed = (currentSpeed + speedAlpha * (targetSpeed - currentSpeed)).coerceIn(0f, 1f)
-    if (!isPlaying && nextSpeed < 0.003f) nextSpeed = 0f
-
-    val normScale = 1f / (1f - restingLevel).coerceAtLeast(0.01f)
-    val subBass = if (isPlaying && bands.isNotEmpty()) ((bands.getOrElse(0) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f) else 0f
-    val lowBass = if (isPlaying && bands.isNotEmpty()) ((bands.getOrElse(1) { restingLevel } - restingLevel) * normScale).coerceIn(0f, 1f) else 0f
-    val rawCombined = (subBass * 0.78f + lowBass * 0.22f).coerceIn(0f, 1f)
-
-    val floorTau = when {
-        !isPlaying -> FLUID_PAUSE_COAST_TAU_SEC
-        rawCombined > currentBassFloor -> FLUID_BASS_FLOOR_RISE_TAU_SEC
-        else -> FLUID_BASS_FLOOR_FALL_TAU_SEC
-    }
-    val floorAlpha = 1f - exp(-safeDt / floorTau)
-    var nextBassFloor = (currentBassFloor + floorAlpha * ((if (isPlaying) rawCombined else 0f) - currentBassFloor)).coerceIn(0f, 1f)
-    if (!isPlaying && nextBassFloor < 0.003f) nextBassFloor = 0f
-
-    val bassTarget = computeFluidBassTarget(bands, isPlaying, restingLevel, currentBassFloor)
-    val bassTau = when {
-        !isPlaying -> FLUID_BASS_PAUSE_RELEASE_TAU_SEC
-        bassTarget > currentBass -> FLUID_BASS_ATTACK_TAU_SEC
-        else -> FLUID_BASS_RELEASE_TAU_SEC
-    }
-    val bassAlpha = 1f - exp(-safeDt / bassTau)
-    var nextBass = (currentBass + bassAlpha * (bassTarget - currentBass)).coerceIn(0f, 1f)
-    if (!isPlaying && nextBass < 0.003f) nextBass = 0f
-
-    val bassMultiplier = 1f + nextBass * FLUID_BASS_MAX_BOOST * (0.35f + 0.65f * nextBass)
-    val effectiveBlend = flowBlend.coerceIn(0f, 1f)
-    val phaseDelta = safeDt * nextSpeed * FLUID_BASE_FLOW_SPEED * bassMultiplier * effectiveBlend
-    return FluidMotionTickResult(
-        nextSpeed = nextSpeed,
-        nextBass = nextBass,
-        nextBassFloor = nextBassFloor,
-        phaseDelta = phaseDelta
-    )
+internal fun nextInkSpeed(dtSec: Float, playing: Boolean, speed: Float): Float {
+    val tau = if (playing) FLUID_START_TAU_SEC else FLUID_PAUSE_COAST_TAU_SEC
+    val target = if (playing) 1f else 0f
+    val next = speed + (target - speed) * (1f - exp(-dtSec.coerceIn(0f, .25f) / tau))
+    return if (!playing && next < .003f) 0f else next
 }
 
 /**
@@ -146,16 +70,12 @@ class LiquidMeshMotionState internal constructor(
     internal val vibrancyState: State<Float>,
     internal val energyState: State<Float>,
     internal val flowBlendState: State<Float>,
-    internal val bassState: State<Float> = mutableFloatStateOf(0f),
-    internal val midsState: State<Float> = mutableFloatStateOf(0f),
-    internal val trebleState: State<Float> = mutableFloatStateOf(0f),
     internal val loadScale: State<Float> = mutableFloatStateOf(1f),
 ) {
     val phase: Float get() = phaseState.value
     val vibrancy: Float get() = vibrancyState.value
     val energy: Float get() = energyState.value
     val flowBlend: Float get() = flowBlendState.value
-    val bass: Float get() = bassState.value
 }
 
 @Composable
@@ -190,11 +110,6 @@ fun rememberLiquidMeshMotionState(
     val energyState = remember { mutableFloatStateOf(0f) }
     val flowBlendState = remember { mutableFloatStateOf(0f) }
     val fluidSpeedState = remember { mutableFloatStateOf(if (isPlaying) 1f else 0f) }
-    val mids = remember { mutableFloatStateOf(0f) }
-    val treble = remember { mutableFloatStateOf(0f) }
-    val displacement = remember { mutableFloatStateOf(0f) }
-    val fluidBassState = remember { mutableFloatStateOf(0f) }
-    val fluidBassFloorState = remember { mutableFloatStateOf(0f) }
 
     val loadScale = remember { mutableFloatStateOf(1f) }
     val frameRate by rememberUpdatedState(inkFrameRate)
@@ -205,7 +120,6 @@ fun rememberLiquidMeshMotionState(
         var frames = 0
         var healthyWindows = 0
         var previousRate = frameRate
-        var momentum = 0f
         var lastSeenResetKey = currentResetKey
         var settleToHome = false
         var holdRemainingSec = if (currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) 0f else COVER_ALIGNED_HOLD_SEC
@@ -215,11 +129,7 @@ fun rememberLiquidMeshMotionState(
             if (!currentIsActive()) return false
             if (currentResetKey != lastSeenResetKey || settleToHome) return true
             if (currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-                return currentIsPlaying ||
-                    displacement.floatValue > 0.003f ||
-                    fluidSpeedState.floatValue > 0.003f ||
-                    fluidBassState.floatValue > 0.003f ||
-                    energyState.floatValue > 0.002f
+                return currentIsPlaying || fluidSpeedState.floatValue > 0f || energyState.floatValue > 0f
             }
             return currentIsPlaying ||
                 motionSpeedState.value > 0.001f ||
@@ -296,31 +206,18 @@ fun rememberLiquidMeshMotionState(
 
                 val playing = currentIsPlaying
                 val isFluidStyleNow = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
-                AudioVisualizer.fiveBand.readTargetBands(bands, playing, consumeBass = isFluidStyleNow && !preview)
-                val normScale = 1f / (1f - AudioVisualizer.RESTING_LEVEL).coerceAtLeast(0.01f)
-                if (isFluidStyleNow) {
-                    // Fast impulse, slower transport. Integrate with elapsed time so a
-                    // dropped frame cannot produce an oversized displacement.
-                    val pressure = computeFluidBassTarget(bands, playing, AudioVisualizer.RESTING_LEVEL,
-                        fluidBassFloorState.floatValue)
-                    val drive = 1f - exp(-3.2f * pressure)
-                    val tau = if (drive > momentum) 0.045f else 0.31f
-                    momentum += (drive - momentum) * (1f - exp(-dtSec / tau))
-                    displacement.floatValue += (momentum - displacement.floatValue) * (1f - exp(-dtSec / 0.095f))
-                    val mid = if (playing) ((bands[2] - AudioVisualizer.RESTING_LEVEL) *
-                        normScale).coerceIn(0f, 1f) else 0f
-                    mids.floatValue += (mid - mids.floatValue) * (1f - exp(-dtSec / .22f))
-                    val high = ((bands[3] * 0.35f + bands[4] * 0.65f - AudioVisualizer.RESTING_LEVEL) *
-                        normScale).coerceIn(0f, 1f)
-                    val target = if (playing) high else 0f
-                    treble.floatValue += (target - treble.floatValue) * (1f - exp(-dtSec / 0.18f))
+                val baseEnergyTarget = if (isFluidStyleNow || !playing) {
+                    0f
+                } else {
+                    AudioVisualizer.fiveBand.readTargetBands(bands, playing, consumeBass = false)
+                    val normScale = 1f / (1f - AudioVisualizer.RESTING_LEVEL).coerceAtLeast(0.01f)
+                    val weightedRaw = (
+                        (bands[0] * 0.25f + bands[1] * 0.25f + bands[2] * 0.30f +
+                            bands[3] * 0.14f + bands[4] * 0.06f - AudioVisualizer.RESTING_LEVEL) * normScale
+                        ).coerceIn(0f, 1f)
+                    val paceRaw = AudioVisualizer.currentPaceFactor().coerceIn(0f, 1f)
+                    (weightedRaw * 0.62f + paceRaw * 0.38f).coerceIn(0f, 1f)
                 }
-                val weightedRaw = (
-                    (bands[0] * 0.25f + bands[1] * 0.25f + bands[2] * 0.30f + bands[3] * 0.14f + bands[4] * 0.06f - AudioVisualizer.RESTING_LEVEL) *
-                        normScale
-                    ).coerceIn(0f, 1f)
-                val paceRaw = if (playing) AudioVisualizer.currentPaceFactor().coerceIn(0f, 1f) else 0f
-                val baseEnergyTarget = if (playing) (weightedRaw * 0.62f + paceRaw * 0.38f).coerceIn(0f, 1f) else 0f
 
                 if (settleToHome) {
                     val prevEnergy = energyState.floatValue
@@ -330,18 +227,7 @@ fun rememberLiquidMeshMotionState(
                     if (nextEnergy != prevEnergy) energyState.floatValue = nextEnergy
 
                     if (isFluidStyleNow) {
-                        val step = stepFluidMotion(
-                            dtSec = dtSec,
-                            isPlaying = playing,
-                            currentSpeed = fluidSpeedState.floatValue,
-                            currentBass = fluidBassState.floatValue,
-                            bands = bands,
-                            flowBlend = 0f,
-                            currentBassFloor = fluidBassFloorState.floatValue
-                        )
-                        fluidSpeedState.floatValue = step.nextSpeed
-                        fluidBassState.floatValue = step.nextBass
-                        fluidBassFloorState.floatValue = step.nextBassFloor
+                        fluidSpeedState.floatValue = nextInkSpeed(dtSec, playing, fluidSpeedState.floatValue)
                     }
 
                     flowProgress = (flowProgress - dtSec / SETTLE_TO_HOME_DURATION_SEC).coerceAtLeast(0f)
@@ -369,33 +255,11 @@ fun rememberLiquidMeshMotionState(
                         holdRemainingSec = (holdRemainingSec - dtSec).coerceAtLeast(0.15f)
                     }
 
-                    val step = stepFluidMotion(
-                        dtSec = dtSec,
-                        isPlaying = playing,
-                        currentSpeed = fluidSpeedState.floatValue,
-                        currentBass = fluidBassState.floatValue,
-                        bands = bands,
-                        flowBlend = flowBlendState.floatValue,
-                        currentBassFloor = fluidBassFloorState.floatValue
-                    )
-                    fluidSpeedState.floatValue = step.nextSpeed
-                    fluidBassState.floatValue = step.nextBass
-                    fluidBassFloorState.floatValue = step.nextBassFloor
-
-                    val fluidEnergyTarget = if (playing) max(baseEnergyTarget, step.nextBass * 0.92f) else 0f
-                    val prevEnergy = energyState.floatValue
-                    val energyTau = when {
-                        !playing -> FLUID_PAUSE_COAST_TAU_SEC
-                        fluidEnergyTarget > prevEnergy -> 0.08f
-                        else -> 0.35f
-                    }
-                    val energyAlpha = 1f - exp(-dtSec / energyTau)
-                    var nextEnergy = (prevEnergy + energyAlpha * (fluidEnergyTarget - prevEnergy)).coerceIn(0f, 1f)
-                    if (!playing && nextEnergy < 0.002f) nextEnergy = 0f
-                    if (nextEnergy != prevEnergy) energyState.floatValue = nextEnergy
-
-                    if (step.phaseDelta > 0f) {
-                        var nextPhase = phaseState.floatValue + dtSec * FLUID_BASE_FLOW_SPEED * step.nextSpeed * flowBlendState.floatValue
+                    energyState.floatValue = 0f
+                    val speed = nextInkSpeed(dtSec, playing, fluidSpeedState.floatValue)
+                    fluidSpeedState.floatValue = speed
+                    if (speed > 0f && flowBlendState.floatValue > 0f) {
+                        var nextPhase = phaseState.floatValue + dtSec * FLUID_BASE_FLOW_SPEED * speed * flowBlendState.floatValue
                         if (nextPhase >= 32f) nextPhase -= 32f
                         phaseState.floatValue = nextPhase
                     }
@@ -447,15 +311,12 @@ fun rememberLiquidMeshMotionState(
         }
     }
 
-    return remember(phaseState, vibrancyState, energyState, flowBlendState, fluidBassState) {
+    return remember(phaseState, vibrancyState, energyState, flowBlendState) {
         LiquidMeshMotionState(
             phaseState = phaseState,
             vibrancyState = vibrancyState,
             energyState = energyState,
             flowBlendState = flowBlendState,
-            bassState = displacement,
-            midsState = mids,
-            trebleState = treble,
             loadScale = loadScale,
         )
     }
@@ -550,16 +411,14 @@ fun LiquidMeshBackground(
         baseColor = baseColor,
         phaseProvider = { activeMotion.phase },
         vibrancyProvider = { activeMotion.vibrancy },
-        energyProvider = { if (isFluidStyle) activeMotion.midsState.value else activeMotion.energy },
+        energyProvider = { activeMotion.energy },
         flowBlendProvider = { activeMotion.flowBlend },
         intensityProvider = intensityProvider,
         lyricsProgressProvider = lyricsProgressProvider,
         inkSeed = inkSeed,
         inkQuality = inkQuality,
         palette = palette,
-        trebleProvider = { activeMotion.trebleState.value },
         preview = preview,
-        bassProvider = { if (isFluidStyle) activeMotion.bass else 0f },
         isDark = isDark,
         backgroundStyle = backgroundStyle,
         modifier = modifier
@@ -712,8 +571,6 @@ internal expect fun LiquidMeshSurface(
     inkSeed: Int,
     inkQuality: InkQuality = InkQuality.HIGH,
     palette: InkPalette,
-    bassProvider: () -> Float = { 0f },
-    trebleProvider: () -> Float = { 0f },
     preview: Boolean = false,
     isDark: Boolean,
     backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
@@ -847,16 +704,14 @@ internal fun LiquidMeshFallbackCanvas(
     inkSeed: Int,
     inkQuality: InkQuality = InkQuality.HIGH,
     palette: InkPalette,
-    trebleProvider: () -> Float = { 0f },
-    bassProvider: () -> Float = { 0f },
     preview: Boolean,
     isDark: Boolean,
     backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
     modifier: Modifier = Modifier
 ) {
     if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-        InkFallback(colors, palette, baseColor, phaseProvider, bassProvider, energyProvider,
-            trebleProvider, intensityProvider, inkSeed, inkQuality, preview, modifier)
+        InkFallback(colors, palette, baseColor, phaseProvider, intensityProvider,
+            inkSeed, inkQuality, preview, modifier)
         return
     }
     val spots = remember(colors, inkQuality) { silkSpots(colors, inkQuality) }

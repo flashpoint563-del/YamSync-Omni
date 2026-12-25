@@ -21,7 +21,6 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     val pigments = Array(9) { FloatArray(size) }
     private var time = 0f
     private var accumulator = 0f
-    private var strength = 0f
     private val scale = minOf(width, height).toFloat()
 
     private val origin = Random(seed).nextFloat() * 6.28f
@@ -36,13 +35,8 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     private val lagX = FloatArray(size)
     private val lagY = FloatArray(size)
     private val viscosity = floatArrayOf(.85f, .22f, .53f, .08f, .4f, .94f, .32f, .68f, .14f)
-    private var shear = 0f
-    val cells = FloatArray(size)
     val fresh = FloatArray(size) { 1f }
-    private val nextCells = FloatArray(size)
     private val nextFresh = FloatArray(size)
-    private var bloomAt = 7f
-    private var growUntil = 0f
     private var pearlAt = 15f
     var release = 0f
         private set
@@ -115,20 +109,18 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
 
     fun needsStep(seconds: Float) = accumulator + seconds >= STEP
 
-    fun advance(seconds: Float, bass: Float, energy: Float) {
+    fun advance(seconds: Float) {
         accumulator += seconds.coerceIn(0f, .10f)
         while (accumulator >= STEP) {
             accumulator -= STEP
-            strength += (bass - strength) * .216f
             time += STEP
-            shear += (energy - shear) * .175f
-            travel += (.32f + .11f * strength) / 32f
+            travel += .01f
             current.observe(time, width, height, flowX, flowY)
-            current.update(time, strength, shear)
+            current.update(time)
             feed()
             channel()
             composition()
-            velocity(shear)
+            velocity()
             interior { i, _, _ ->
                 flowX[i] += u[i]
                 flowY[i] += v[i]
@@ -169,35 +161,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
         }
     }
 
-    private fun bloom() {
-        // Seed adjacent droplets in a quiet pocket. The same flow stretches
-        // their shared concentration field and ultimately erodes the neck.
-        var best = -1f
-        var center = 0
-        for (k in 0..15) {
-            val i = random.nextInt(4, height - 4) * width + random.nextInt(4, width - 4)
-            val score = hold[i] - flowX[i] * flowX[i] - flowY[i] * flowY[i] - cells[i]
-            if (score > best) {
-                best = score
-                center = i
-            }
-        }
-        if (center == 0) return
-        val radius = (scale * .054f).coerceAtLeast(2.15f)
-        for (y in -3..3) for (x in -3..3) {
-            val i = center + y * width + x
-            val dx = kotlin.math.abs(x.toFloat()) - radius * .62f
-            val drop = (1f - (dx * dx + y * y) / (radius * radius)).coerceAtLeast(0f)
-            cells[i] = maxOf(cells[i], drop * .21f)
-        }
-    }
-
     private fun carryDetails() {
-        if (time >= bloomAt && current.detail > .76f && width > 9 && height > 9) {
-            bloom()
-            growUntil = time + 3.8f
-            bloomAt = time + 9f + random.nextFloat() * 15f
-        }
         if (time >= pearlAt && current.detail > .76f) {
             release = 1f
             pearlAt = time + 18f + random.nextFloat() * 28f
@@ -222,10 +186,6 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             scratch[i] = sample(fibers, sx, sy)
             val old = sample(fresh, sx, sy)
             nextFresh[i] = old + (1f - old) * .009f
-            val c = sample(cells, sx, sy)
-            val growth = if (time > growUntil) -.022f else .046f
-            nextCells[i] = (c + .016f * laplacian(cells, i) +
-                c * (growth * (1f - c) - .009f)).coerceIn(0f, 1f)
         }
         for (y in 1 until height - 1) {
             val row = y * width
@@ -236,7 +196,6 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             surface[i] = nextSurface[i]
             folds[i] = nextFolds[i] + .075f * laplacian(nextFolds, i)
             fresh[i] = nextFresh[i]
-            cells[i] = nextCells[i]
         }
         for (k in flecks.indices step 2) {
             val x = 1f + flecks[k] * (width - 3)
@@ -258,7 +217,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             for (dye in pigments) peak = maxOf(peak, dye[i])
             val edge = maxOf(interfaceStrength[i], 1f - kotlin.math.abs(peak - .5f) * 4f)
             val wall = minOf(x - 1f, width - 2f - x, y - 1f, height - 2f - y)
-            val lift = (release + .65f * strength + dx * dx + dy * dy).coerceIn(0f, 1f)
+            val lift = (release + dx * dx + dy * dy).coerceIn(0f, 1f)
             val drag = (1f - wall * .4f).coerceAtLeast(0f) * .8f
             val speed = (mobility + (1f - mobility) * lift * (if (group >= 17) .38f else .78f)) *
                 (1f - maxOf(.81f * edge, drag) * (1f - lift))
@@ -294,7 +253,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     private fun channel() {
         val w = width - 2f
         val h = height - 2f
-        val rate = .36f * (scale / 32f).coerceIn(.5f, 1.25f) * h * current.speed
+        val rate = .40f * (scale / 32f).coerceIn(.5f, 1.25f) * h * current.speed
         val phase = origin + time * .115f
         val left = .30f + .14f * sin(phase)
         val right = .70f + .14f * cos(phase * .82f)
@@ -318,7 +277,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
                 hold[i] = mask * mask * (3f - 2f * mask) * wall
                 val base = current.stream(fx, fy)
                 val pool = (ma * poolA + mb * poolB) / (ma + mb).coerceAtLeast(.0001f)
-                stream[i] = rate * (base + (pool - base) * hold[i] * .83f)
+                stream[i] = rate * (base + (pool - base) * hold[i] * .56f)
             }
         }
         // Smooth the potential, preserving both the wall flux and zero divergence.
@@ -334,9 +293,9 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
         }
     }
 
-    private fun velocity(energy: Float) {
+    private fun velocity() {
         // A broad shear carries smaller counter-rotating vortices past the frame.
-        val drive = (.005f + .009f * energy) * current.curl * (.68f + .32f * current.detail)
+        val drive = .009f * current.curl * (.68f + .32f * current.detail)
         val phase = time * .17f + origin
         val cx = width * (.50f + .31f * sin(phase))
         val cy = height * (.53f + .32f * cos(phase * .81f))
@@ -368,9 +327,10 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
                     val dx = x - centerX
                     val dy = y - centerY
                     val taper = (1f - (dx * dx + dy * dy) / (r * r)).coerceAtLeast(0f)
-                    val spin = force * taper * taper * 3f
-                    nextU[y * width + x] -= spin * dy
-                    nextV[y * width + x] += spin * dx
+                    val i = y * width + x
+                    val spin = force * taper * taper * (1f + 4f * interfaceStrength[i])
+                    nextU[i] -= spin * dy
+                    nextV[i] += spin * dx
                 }
             }
         }
@@ -430,11 +390,11 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
 
     private fun transport(dye: FloatArray, index: Int) {
         val thick = viscosity[index]
-        val mobility = .5f * (1.09f - .24f * thick)
-        val inertia = .62f * thick
+        val mobility = .5f * (1.12f - .30f * thick)
+        val inertia = .73f * thick
         val cohesion = .031f + .015f * thick
         val tension = .0125f + .0045f * thick
-        val diffusion = .004f * (1f - thick) * current.mixing
+        val diffusion = .0032f * (1f - thick) * current.mixing
         fun speed(now: Float, lag: Float) = mobility * (now + inertia * (lag - now))
         // Cahn-Hilliard chemical potential. Diffusion smooths the interface while
         // the double well keeps pigment-rich regions distinct over long runs.

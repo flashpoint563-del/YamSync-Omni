@@ -197,8 +197,6 @@ internal actual fun LiquidMeshSurface(
     inkSeed: Int,
     inkQuality: InkQuality,
     palette: InkPalette,
-    bassProvider: () -> Float,
-    trebleProvider: () -> Float,
     preview: Boolean,
     isDark: Boolean,
     backgroundStyle: PlayerBackgroundStyle,
@@ -219,7 +217,7 @@ internal actual fun LiquidMeshSurface(
                 noise.setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
                 activeShader.setInputBuffer("inkNoiseMap", noise)
             }
-            rememberPaintTextures(phaseProvider, bassProvider, energyProvider, inkSeed, palette, preview)
+            rememberPaintTextures(phaseProvider, inkSeed, palette, preview)
         } else null
         val uniforms = remember(activeShader) { MeshUniforms(activeShader) }
         val paint = remember { Paint() }
@@ -241,8 +239,6 @@ internal actual fun LiquidMeshSurface(
             val w = size.width.coerceAtLeast(1f)
             val h = size.height.coerceAtLeast(1f)
             val currentVibrancy = vibrancyProvider()
-            val currentEnergy = energyProvider()
-            val currentFlowBlend = flowBlendProvider()
             val currentIntensity = intensityProvider()
             val currentLyricsT = lyricsProgressProvider().coerceIn(0f, 1f)
             val nativeCanvas = drawContext.canvas.nativeCanvas
@@ -266,13 +262,12 @@ internal actual fun LiquidMeshSurface(
             )
             if (fluid == null) {
                 activeShader.setFloatUniform("uTime", phaseProvider())
+                activeShader.setFloatUniform("uEnergy", energyProvider())
+                activeShader.setFloatUniform("uFlowBlend", flowBlendProvider())
             } else {
                 fluid.bind(activeShader)
-                activeShader.setFloatUniform("uTreble", trebleProvider())
             }
             activeShader.setFloatUniform("uVibrancy", currentVibrancy)
-            activeShader.setFloatUniform("uEnergy", currentEnergy)
-            activeShader.setFloatUniform("uFlowBlend", currentFlowBlend)
             activeShader.setFloatUniform("uIntensity", currentIntensity)
 
             // Сброс и повторное назначение гарантирует обновление native SkShader uniform-ов на Android HWUI
@@ -327,7 +322,7 @@ internal actual fun LiquidMeshSurface(
                 } else {
                     nc.drawRect(0f, 0f, w, h, paint)
                 }
-                fluid?.drawGrains(nc, w, h, trebleProvider(), currentIntensity, scene?.budget() ?: 1f)
+                fluid?.drawGrains(nc, w, h, currentIntensity, scene?.budget() ?: 1f)
             }
         }
     } else {
@@ -344,8 +339,6 @@ internal actual fun LiquidMeshSurface(
             inkQuality = inkQuality,
             palette = palette,
             preview = preview,
-            bassProvider = bassProvider,
-            trebleProvider = trebleProvider,
             isDark = isDark,
             backgroundStyle = backgroundStyle,
             modifier = modifier
@@ -446,7 +439,7 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
         bitmap.setPixels(atlas.pixels, 0, atlas.width, 0, 0, atlas.width, atlas.height)
     }
 
-    fun drawGrains(canvas: android.graphics.Canvas, w: Float, h: Float, treble: Float, intensity: Float, budget: Float) {
+    fun drawGrains(canvas: android.graphics.Canvas, w: Float, h: Float, intensity: Float, budget: Float) {
         val old = grains[1 - current]
         val next = grains[current]
         val t = atlas.blend
@@ -474,7 +467,7 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
         gold.strokeWidth = (w * .0025f).coerceIn(1f, 4f)
         for (k in counts.indices) {
             if (counts[k] == 0) continue
-            gold.alpha = ((130f + 36f * treble) * intensity * activity * (k + 1) / counts.size)
+            gold.alpha = (130f * intensity * activity * (k + 1) / counts.size)
                 .toInt().coerceIn(0, 255)
             canvas.drawPoints(points[k], 0, counts[k], gold)
         }
@@ -514,8 +507,6 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
 @Composable
 private fun rememberPaintTextures(
     phaseProvider: () -> Float,
-    bassProvider: () -> Float,
-    energyProvider: () -> Float,
     inkSeed: Int,
     palette: InkPalette,
     preview: Boolean
@@ -523,6 +514,6 @@ private fun rememberPaintTextures(
     val textures = remember(preview, inkSeed) {
         if (preview) PaintTextures(28, 48, inkSeed) else PaintTextures(36, 72, inkSeed)
     }
-    RunInkSimulation(textures.atlas, phaseProvider, bassProvider, energyProvider, palette.key, textures::publish)
+    RunInkSimulation(textures.atlas, phaseProvider, palette.key, textures::publish)
     return textures
 }

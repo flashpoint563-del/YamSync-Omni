@@ -20,7 +20,6 @@ internal class InkCurrent(seed: Int) {
         val top = corner >= 2
         var gain = 0f
         var bend = 0f
-        var pulse = 0f
 
         // Flat ends close the walls outside the inlet and its matching drain.
         fun stream(x: Float, y: Float): Float {
@@ -28,7 +27,6 @@ internal class InkCurrent(seed: Int) {
             val b = if (top) 1f - y else y
             val z = (a - b - offset - bend * a * (1f - a) * b * (1f - b))
             val t = (z / width).coerceIn(-1f, 1f)
-            val gate = ((a + b - 1.38f) / .62f).coerceAtLeast(0f)
             val profile = width * t * (1f - t * t / 3f)
             // The incident jet hits a closed corner. Only two short slots,
             // well away from the impact, let paint escape along either wall.
@@ -40,7 +38,7 @@ internal class InkCurrent(seed: Int) {
             // Closed return lobes pull the two wall streams back into the bulk.
             val roll = (a - b) * a * b * (1f - a) * (1f - b) *
                 (1f - (a + b) / .92f).coerceAtLeast(0f)
-            return gain * (split * (1f + pulse * gate * gate) + 10f * roll)
+            return gain * (split + 10f * roll)
         }
     }
 
@@ -56,7 +54,7 @@ internal class InkCurrent(seed: Int) {
             val depth = when (edge) { 0 -> y; 1 -> 1f - x; 2 -> 1f - y; else -> x }
             if (depth >= .53f) return 0f
             val along = when (edge) { 0 -> x; 1 -> y; 2 -> 1f - x; else -> 1f - y }
-            val drain = center + if (center < .5f) .32f else -.32f
+            val drain = center + if (center < .5f) .36f else -.28f
             val feed = smooth((along - center) / width + .5f)
             val exit = smooth((along - drain) / .20f + .5f)
             return power * width * (exit - feed) * (1f - smooth(depth / .53f)) / 1.5f
@@ -144,8 +142,6 @@ internal class InkCurrent(seed: Int) {
     private var born = -10f
     private var clashAt = -30f
     private var lastClash = false
-    private var slow = 0f
-    private var quick = 0f
     private var style = Style.MARBLE
     private var lastStyle = Style.OIL
     private var styleAt = between(13f, 20f)
@@ -161,10 +157,7 @@ internal class InkCurrent(seed: Int) {
     val colliding get() = opposing != null
     val activeCount get() = 1 + (if (fading == null) 0 else 1) + (if (colliding) 1 else 0)
 
-    fun update(time: Float, bass: Float, mids: Float) {
-        val energy = bass * .55f + mids * .45f
-        quick += .077f * (energy - quick)
-        slow += .0075f * (energy - slow)
+    fun update(time: Float) {
         if (time >= styleAt) {
             var next: Style
             do {
@@ -180,8 +173,7 @@ internal class InkCurrent(seed: Int) {
         val t = smooth(progress)
         mixing = lastStyle.mixing + t * (style.mixing - lastStyle.mixing)
         curl = lastStyle.curl + t * (style.curl - lastStyle.curl)
-        speed = (lastStyle.speed + t * (style.speed - lastStyle.speed)) *
-            (1f + .3f * (quick - slow).coerceIn(-.6f, .4f))
+        speed = lastStyle.speed + t * (style.speed - lastStyle.speed)
 
         if (time >= changeAt) {
             var next: Int
@@ -198,7 +190,7 @@ internal class InkCurrent(seed: Int) {
         val age = time - born
         if (age >= fall) fading = null
         if (!lastClash && age > 9f && time + 9f < changeAt && time - clashAt > 22f &&
-            (quick - slow > .16f || rng.nextFloat() < .0022f)) {
+            rng.nextFloat() < .0022f) {
             opposing = Jet((corner + 2) % 4, -.09f - jet.offset, .29f, .83f)
             lastClash = true
             clashAt = time
@@ -208,13 +200,12 @@ internal class InkCurrent(seed: Int) {
         val clash = smooth(elapsed / 3f) * smooth((9f - elapsed) / 4f)
         fade = smooth((time - switched) / 4f)
         if (fade >= 1f) previous = null
-        sideGain = (1f + .14f * bass) * (1f - .42f * clash)
+        sideGain = .85f * (1f - .42f * clash)
         val overlap = if (fading == null) 0f else smooth(age / rise) * (1f - smooth(age / fall))
-        detail = (1f - .58f * clash - .45f * overlap - .13f * quick).coerceIn(.35f, 1f)
+        detail = (1f - .58f * clash - .45f * overlap).coerceIn(.35f, 1f)
         fun drive(j: Jet, weight: Float) {
             j.gain = weight * j.power * (if (j.left == j.top) 1f else -1f)
             j.bend = .85f * sin(time * .27f + j.corner * 1.6f) + .45f * sin(time * .41f)
-            j.pulse = .49f * bass
         }
         drive(jet, (if (born < 0f) 1f else smooth(age / rise)) * (1f - .29f * clash))
         fading?.let { drive(it, 1f - smooth(age / fall)) }

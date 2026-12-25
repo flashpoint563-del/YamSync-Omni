@@ -15,7 +15,6 @@ class BlueInkActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
-        val reactive = intent.getBooleanExtra("reactive", false)
         val seed = intent.getIntExtra("seed", 1035)
         setContent {
             // Samples from BlueInk at 1 s. The same renderer runs in the player.
@@ -30,11 +29,9 @@ class BlueInkActivity : ComponentActivity() {
             LiquidMeshSurface(
                 colors = colors, baseColor = Color(0xFF123C68),
                 phaseProvider = { motion.phase }, vibrancyProvider = { 1f },
-                energyProvider = { if (reactive) motion.midsState.value else 0f },
+                energyProvider = { 0f },
                 flowBlendProvider = { 1f }, intensityProvider = { 1f },
                 inkSeed = seed, palette = remember { InkPalette(seed, colors) },
-                bassProvider = { if (reactive) motion.bass else 0f },
-                trebleProvider = { if (reactive) motion.trebleState.value else 0f },
                 isDark = true, backgroundStyle = PlayerBackgroundStyle.FLUID_GLITTER
             )
         }
