@@ -64,6 +64,8 @@ half4 main(float2 fragCoord) {
     float under = float(layers.r) - 0.5;
     float veil = float(layers.g) - 0.5;
     float strain = float(layers.b);
+    float boundary = smoothstep(0.13, 0.66, float(material.g));
+    float stretch = smoothstep(0.18, 0.68, strain);
     float tracer = float(material.r) - 0.5;
     half fresh = material.b;
     float2 p = (uv - 0.5) * float2(1.0, inkGeometry.x);
@@ -76,14 +78,18 @@ half4 main(float2 fragCoord) {
     half3 b = dyeAt(coord + float2(0.0, uGrid.y));
     half3 c = dyeAt(coord + float2(0.0, uGrid.y * 2.0));
     half mass = dot(a + b + c, half3(1.0));
-    half contrast = half(0.68 + 0.32 * strain);
-    half3 wa = mix(a, a * a, contrast);
-    half3 wb = mix(b, b * b, contrast);
-    half3 wc = mix(c, c * c, contrast);
-    half sharp = half(smoothstep(0.26, 0.82, strain) * 0.65);
-    wa *= mix(half3(1.0), a, sharp);
-    wb *= mix(half3(1.0), b, sharp);
-    wc *= mix(half3(1.0), c, sharp);
+    half3 peaks = max(max(a, b), c);
+    half peak = max(max(peaks.r, peaks.g), peaks.b);
+    float dominance = float(peak) / max(float(mass), 0.01);
+    float seam = boundary * (0.32 + 0.68 * stretch);
+    // Relative weights keep the sharpening independent of the total paint mass.
+    half3 ra = a / max(peak, half(0.01));
+    half3 rb = b / max(peak, half(0.01));
+    half3 rc = c / max(peak, half(0.01));
+    half sharp = half(0.48 + 0.52 * seam);
+    half3 wa = a * mix(half3(1.0), ra * ra * ra, sharp);
+    half3 wb = b * mix(half3(1.0), rb * rb * rb, sharp);
+    half3 wc = c * mix(half3(1.0), rc * rc * rc, sharp);
     half total = dot(wa + wb + wc, half3(1.0));
     half3 ink0 = mix(uOld0.rgb, uColor0.rgb, fresh);
     half3 ink1 = mix(uOld1.rgb, uColor1.rgb, fresh);
@@ -110,8 +116,9 @@ half4 main(float2 fragCoord) {
     float clouds = inkNoise(float2(under, tracer) * 4.7 + fold * 0.8).r;
     half3 lower = mix(ink1, ink7, half(under + 0.5));
     half3 upper = mix(ink3, ink5, half(veil + 0.5));
-    mesh = mix(mesh, lower, half(0.06 + 0.14 * clouds));
-    mesh = mix(mesh, upper, half(0.055 + 0.14 * abs(veil) + 0.07 * strain));
+    float layerOpacity = 1.0 - 0.65 * max(seam, smoothstep(0.48, 0.90, dominance));
+    mesh = mix(mesh, lower, half(layerOpacity * (0.06 + 0.14 * clouds)));
+    mesh = mix(mesh, upper, half(layerOpacity * (0.055 + 0.14 * abs(veil) + 0.07 * strain)));
     float concentration = clamp(float(mass), 0.0, 1.65);
     mesh *= half(1.08 - 0.08 * concentration - 0.06 * strain);
     mesh += half3(0.045, 0.052, 0.056) * half((1.0 - smoothstep(0.15, 1.0, concentration)) * clouds);
@@ -130,7 +137,19 @@ half4 main(float2 fragCoord) {
     float shadow = 1.0 - smoothstep(0.0, 0.064, abs(band - 0.093));
     float light = 0.28 * strand + 0.13 * grain + 0.068 * (fiber - 0.5)
                 + 0.075 * (silk - 0.5) - 0.09 * shadow;
-    mesh *= half(1.0 + detail * light);
+    // Two nested bands follow the pigment interface. Material coordinates
+    // vary their position and brightness as the pigments stretch.
+    float veinDistance = abs(dominance - (0.62 + 0.08 * bend));
+    float shoulder = 1.0 - smoothstep(0.034, 0.076 + aa, veinDistance);
+    float lineWidth = 0.019 + aa;
+    float coreAttenuation = 0.019 / lineWidth;
+    float core = (1.0 - smoothstep(0.004, lineWidth, veinDistance)) * coreAttenuation;
+    // At small render sizes the broadened core loses peak brightness. Fade
+    // the shoulder with it so it cannot hide the light center in previews.
+    float shoulderAttenuation = mix(1.0, coreAttenuation, smoothstep(0.014, 0.019, aa));
+    float vein = seam * smoothstep(0.20, 0.90, mineral + 0.23 * float(silk));
+    float seamLight = vein * (core * 0.36 - shoulder * 0.18 * shoulderAttenuation);
+    mesh *= half(1.0 + detail * light + seamLight);
     half3 metal = mix(half3(1.0, 0.76, 0.36), uShimmerAccent.rgb, half(0.19));
     float edge = clamp(1.0 - float(dot(a,a) + dot(b,b) + dot(c,c)) /
         max(0.01, float(mass * mass)), 0.0, 1.0);
@@ -141,7 +160,21 @@ half4 main(float2 fragCoord) {
     mesh += half3(0.065, 0.082, 0.088) * half(detail * pearl);
     mesh += metal * half(detail * deposit * 0.36 * uPearl);
     half luma = dot(mesh, half3(0.299, 0.587, 0.114));
-    mesh = clamp(mix(half3(luma), mesh, half(1.04 + 0.065 * liveMix)), 0.0, 1.0);
+    mesh = clamp(mix(half3(luma), mesh, half(1.04 + 0.065 * liveMix + 0.14 * boundary)), 0.0, 1.0);
+    // Restore some of the mixture's own chroma where two pigments compete.
+    // Scale along the existing hue and stop before any RGB channel clips.
+    half maximum = max(max(mesh.r, mesh.g), mesh.b);
+    half minimum = min(min(mesh.r, mesh.g), mesh.b);
+    float saturation = float(maximum - minimum) / max(float(maximum), 0.01);
+    float competition = smoothstep(0.38, 0.49, dominance) * (1.0 - smoothstep(0.58, 0.72, dominance));
+    float restore = 0.74 * boundary * competition * (1.0 - smoothstep(0.14, 0.40, saturation));
+    if (restore > 0.0) {
+        half mixedLuma = dot(mesh, half3(0.299, 0.587, 0.114));
+        half gamutLimit = min((1.0 - mixedLuma) / max(maximum - mixedLuma, half(0.001)),
+            mixedLuma / max(mixedLuma - minimum, half(0.001)));
+        half scale = min(half(1.0 + restore), max(half(1.0), gamutLimit));
+        mesh = mix(half3(mixedLuma), mesh, scale);
+    }
 
     if (uIsDark > 0.5) {
         float topBoost = 1.0 - smoothstep(0.0, 0.94, uv.y) * 0.12;

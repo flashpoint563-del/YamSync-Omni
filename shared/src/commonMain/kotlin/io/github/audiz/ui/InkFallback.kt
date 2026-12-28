@@ -95,6 +95,7 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
 
     private val depthScale = FloatArray(points.size) { i -> 1f - .42f * points[i].y * points[i].y }
     private val shades = MutableList(points.size) { Color.Black }
+    private val pigmentSamples = FloatArray(9)
     private val sources = fluid.pigments.toList() + listOf(
         fluid.fresh, fluid.deep, fluid.surface, fluid.folds, fluid.interfaceStrength
     )
@@ -156,20 +157,32 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
             var g = 0f
             var b = 0f
             var total = 0f
+            var mass = 0f
             var peak = 0f
-            for (k in 0..8) {
+            for (k in pigmentSamples.indices) {
                 val value = mix(k, i)
-                val weight = value * (.32f + .68f * value + .22f * fold * (value - .5f))
+                pigmentSamples[k] = value
+                mass += value
+                peak = maxOf(peak, value)
+            }
+            val boundary = smoothInkRange(.13f, .66f, mix(13, i))
+            val stretch = smoothInkRange(.18f, .68f, fold)
+            val seam = boundary * (.32f + .68f * stretch)
+            val sharp = .48f + .52f * seam
+            val normalization = 1f / peak.coerceAtLeast(.01f)
+            for (k in pigmentSamples.indices) {
+                val value = pigmentSamples[k]
+                val relative = value * normalization
+                val weight = value * (1f - sharp + sharp * relative * relative * relative)
                 val color = lerp(palette.previous[k], colors[k], fresh)
                 r += weight * color.red
                 g += weight * color.green
                 b += weight * color.blue
                 total += weight
-                peak = maxOf(peak, value)
             }
             val depth = intensity * depthScale[i]
             val light = depth * (1.04f - .09f * fold) / total.coerceAtLeast(.02f)
-            val glint = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f) + .05f * mix(13, i) * fold
+            val glint = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f) + .05f * boundary * fold
             val shade = Color(
                 (r * light + base.red * (1f - depth) + glint).coerceAtMost(1f),
                 (g * light + base.green * (1f - depth) + glint * .78f).coerceAtMost(1f),
@@ -177,9 +190,39 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
             )
             val lower = lerp(colors[1], colors[7], mix(10, i))
             val upper = lerp(colors[3], colors[5], mix(11, i))
-            val layered = lerp(shade, lower, .12f * depth)
-            shades[i] = lerp(layered, upper, .09f * depth)
+            val dominance = peak / mass.coerceAtLeast(.01f)
+            val layerOpacity = 1f - .65f * maxOf(seam, smoothInkRange(.48f, .90f, dominance))
+            val layered = lerp(shade, lower, .12f * depth * layerOpacity)
+            val mixed = lerp(layered, upper, .09f * depth * layerOpacity)
+            shades[i] = restoreInkChroma(mixed, boundary, dominance)
         }
         return Vertices(VertexMode.Triangles, points, points, shades, indices)
+    }
+
+    private fun restoreInkChroma(color: Color, boundary: Float, dominance: Float): Color {
+        val competition = smoothInkRange(.38f, .49f, dominance) *
+            (1f - smoothInkRange(.58f, .72f, dominance))
+        if (competition == 0f || boundary == 0f) return color
+        val maximum = maxOf(color.red, color.green, color.blue)
+        val minimum = minOf(color.red, color.green, color.blue)
+        val saturation = (maximum - minimum) / maximum.coerceAtLeast(.01f)
+        val restore = .74f * boundary * competition * (1f - smoothInkRange(.14f, .40f, saturation))
+        if (restore == 0f) return color
+        val luma = .299f * color.red + .587f * color.green + .114f * color.blue
+        val gamutLimit = minOf(
+            (1f - luma) / (maximum - luma).coerceAtLeast(.001f),
+            luma / (luma - minimum).coerceAtLeast(.001f)
+        )
+        val scale = (1f + restore).coerceAtMost(gamutLimit.coerceAtLeast(1f))
+        return Color(
+            (luma + (color.red - luma) * scale).coerceIn(0f, 1f),
+            (luma + (color.green - luma) * scale).coerceIn(0f, 1f),
+            (luma + (color.blue - luma) * scale).coerceIn(0f, 1f)
+        )
+    }
+
+    private fun smoothInkRange(min: Float, max: Float, value: Float): Float {
+        val t = ((value - min) / (max - min)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 }

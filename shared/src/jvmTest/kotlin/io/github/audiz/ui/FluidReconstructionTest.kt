@@ -30,6 +30,18 @@ class FluidReconstructionTest {
     }
 
     @Test
+    fun atlasPacksBoundaryStrengthWithoutReplacingTheOtherMaterialChannels() {
+        val atlas = InkAtlas(36, 72, 1035)
+        val offset = 3 * atlas.width * atlas.bandHeight
+        val material = atlas.pixels.sliceArray(offset until offset + atlas.width * atlas.bandHeight)
+        val edges = material.map { it ushr 8 and 255 }
+        assertTrue(edges.any { it > 128 })
+        assertTrue(edges.any { it == 0 })
+        assertTrue(material.any { (it ushr 16 and 255) in 1..254 })
+        assertTrue(material.filterIndexed { i, _ -> edges[i] > 128 }.all { (it and 255) == 255 })
+    }
+
+    @Test
     fun suppressesAlternatingDiagonalsBeforeTextureSampling() {
         val grid = InkReconstruction(6, 6)
         val src = FloatArray(36) { i -> ((i % 6 + i / 6) % 2).toFloat() }

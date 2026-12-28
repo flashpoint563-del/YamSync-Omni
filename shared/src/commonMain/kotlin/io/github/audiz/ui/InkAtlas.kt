@@ -32,16 +32,16 @@ internal class InkAtlas(columns: Int, rows: Int, seed: Int) {
         for (k in 0..2) {
             packLayer(k, fluid.pigments[k * 3], fluid.pigments[k * 3 + 1], fluid.pigments[k * 3 + 2])
         }
-        packLayer(3, fluid.fibers, null, fluid.fresh)
+        packLayer(3, fluid.fibers, fluid.interfaceStrength, fluid.fresh)
         packLayer(4, fluid.deep, fluid.surface, fluid.folds)
     }
 
-    private fun packLayer(layer: Int, r: FloatArray, g: FloatArray?, b: FloatArray) {
+    private fun packLayer(layer: Int, r: FloatArray, g: FloatArray, b: FloatArray) {
         // Pigments are already filtered by the solver. Optical tracers only
         // need correction for the display; leave their transport untouched.
         val optical = layer >= 3
         reconstruction.expand(r, red, suppressChecks = optical)
-        if (g == null) green.fill(0f) else reconstruction.expand(g, green, suppressChecks = optical)
+        reconstruction.expand(g, green, suppressChecks = optical)
         reconstruction.expand(b, blue, suppressChecks = optical)
         val offset = layer * red.size
         for (i in red.indices) {

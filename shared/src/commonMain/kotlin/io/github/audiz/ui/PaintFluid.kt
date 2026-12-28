@@ -70,6 +70,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     init {
         // Start midway through a pour. The same continuous source supplies both inlets.
         interior { i, x, y -> source(i, x, y) }
+        composition()
     }
 
     private fun source(i: Int, x: Int, y: Int) {
