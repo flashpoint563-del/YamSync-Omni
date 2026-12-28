@@ -121,20 +121,33 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             channel()
             composition()
             velocity()
-            interior { i, _, _ ->
+            var peakFlow = 0f
+            var peakLag = 0f
+            interior { i, x, y ->
                 flowX[i] += u[i]
                 flowY[i] += v[i]
                 val response = if (time <= STEP) 1f else .14f - .06f * density[i]
                 lagX[i] += response * (flowX[i] - lagX[i])
                 lagY[i] += response * (flowY[i] - lagY[i])
+                // Left and top faces live in the halo. Right and bottom are already updated.
+                if (x == 1) lagX[i - 1] += response * (flowX[i - 1] - lagX[i - 1])
+                if (y == 1) lagY[i - width] += response * (flowY[i - width] - lagY[i - width])
+                peakFlow = maxOf(peakFlow, outflow(flowX, flowY, i))
+                peakLag = maxOf(peakLag, outflow(lagX, lagY, i))
             }
             carryDetails()
-            // Two half steps keep diagonal advection and fourth-order diffusion
-            // stable at the fastest part of the inlet.
             pigments.forEachIndexed { index, dye ->
-                transport(dye, index)
-                transport(dye, index)
+                val thick = viscosity[index]
+                val mobility = 1.15f - .37f * thick
+                val inertia = .87f * thick
+                // The weighted peaks bound the outgoing flux even if the maxima are
+                // in different cells. Keep at least two steps for fourth-order diffusion.
+                val bound = mobility * ((1f - inertia) * peakFlow + inertia * peakLag)
+                val steps = maxOf(2, kotlin.math.ceil(bound / MAX_COURANT).toInt())
+                val dt = 1f / steps
+                repeat(steps) { transport(dye, index, dt, mobility * dt, inertia) }
                 dampInkChecks(dye, width, height, scratch, .085f)
+                dampInkStripes(dye, width, height, scratch)
             }
         }
     }
@@ -277,7 +290,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
                 hold[i] = mask * mask * (3f - 2f * mask) * wall
                 val base = current.stream(fx, fy)
                 val pool = (ma * poolA + mb * poolB) / (ma + mb).coerceAtLeast(.0001f)
-                stream[i] = rate * (base + (pool - base) * hold[i] * .56f)
+                stream[i] = rate * (base + (pool - base) * hold[i] * .36f)
             }
         }
         // Smooth the potential, preserving both the wall flux and zero divergence.
@@ -308,8 +321,10 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             val dy = y - cy
             val ax = x - sideX
             val ay = y - sideY
-            val torque = drive * radius / (radius2 + dx * dx + dy * dy)
-            val counter = drive * radius * .65f / (.32f * radius2 + ax * ax + ay * ay)
+            // Concentrate rotation where adjacent pigments slide past each other.
+            val shearDrive = drive * (.48f + .72f * interfaceStrength[i])
+            val torque = shearDrive * radius / (radius2 + dx * dx + dy * dy)
+            val counter = shearDrive * radius * .65f / (.32f * radius2 + ax * ax + ay * ay)
             val sx = (x - u[i] - flowX[i]).coerceIn(.01f, width - 1.01f)
             val sy = (y - v[i] - flowY[i]).coerceIn(.01f, height - 1.01f)
             nextU[i] = sample(u, sx, sy) * .969f + .042f * laplacian(u, i) - torque * dy + counter * ay
@@ -328,7 +343,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
                     val dy = y - centerY
                     val taper = (1f - (dx * dx + dy * dy) / (r * r)).coerceAtLeast(0f)
                     val i = y * width + x
-                    val spin = force * taper * taper * (1f + 4f * interfaceStrength[i])
+                    val spin = force * taper * taper * (.25f + 5f * interfaceStrength[i])
                     nextU[i] -= spin * dy
                     nextV[i] += spin * dx
                 }
@@ -343,8 +358,9 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
         }
         // Face velocities use the same discrete divergence as the pressure solve.
         interior { i, x, y ->
-            nextU[i] = scratch[i] * (1f - .55f * hold[i])
-            nextV[i] = transported[i] * (1f - .55f * hold[i])
+            val mobility = 1f - .36f * hold[i]
+            nextU[i] = scratch[i] * mobility
+            nextV[i] = transported[i] * mobility
             // Partial slip. Redirect incident momentum along closed walls.
             if (x == 1 || x == width - 2) {
                 val side = if (x == 1) -1f else 1f
@@ -388,19 +404,21 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     private fun laplacian(field: FloatArray, i: Int) =
         field[i - 1] + field[i + 1] + field[i - width] + field[i + width] - 4f * field[i]
 
-    private fun transport(dye: FloatArray, index: Int) {
+    private fun outflow(horizontal: FloatArray, vertical: FloatArray, i: Int): Float =
+        maxOf(0f, horizontal[i]) + maxOf(0f, -horizontal[i - 1]) +
+            maxOf(0f, vertical[i]) + maxOf(0f, -vertical[i - width])
+
+    private fun transport(dye: FloatArray, index: Int, dt: Float, mobility: Float, inertia: Float) {
         val thick = viscosity[index]
-        val mobility = .5f * (1.12f - .30f * thick)
-        val inertia = .73f * thick
         val cohesion = .031f + .015f * thick
         val tension = .0125f + .0045f * thick
-        val diffusion = .0032f * (1f - thick) * current.mixing
+        val diffusion = .00256f * (1f - thick) * current.mixing
         fun speed(now: Float, lag: Float) = mobility * (now + inertia * (lag - now))
         // Cahn-Hilliard chemical potential. Diffusion smooths the interface while
         // the double well keeps pigment-rich regions distinct over long runs.
         interior { i, _, _ ->
             val c = dye[i]
-            scratch[i] = .5f * (diffusion * c + cohesion * c * (1f - c) * (1f - 2f * c) -
+            scratch[i] = dt * (diffusion * c + cohesion * c * (1f - c) * (1f - 2f * c) -
                 tension * (.92f + .16f * resistance[i]) * laplacian(dye, i))
             transported[i] = c
         }
@@ -412,14 +430,14 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
         for (y in 1 until height - 1) {
             val left = y * width + 1
             val right = left + width - 3
-            boundary(index, left, left - 1, flowX[left - 1] * mobility, dye)
-            boundary(index, right, right + 1, -flowX[right] * mobility, dye)
+            boundary(index, left, left - 1, speed(flowX[left - 1], lagX[left - 1]), dye)
+            boundary(index, right, right + 1, -speed(flowX[right], lagX[right]), dye)
         }
         for (x in 1 until width - 1) {
             val top = width + x
             val bottom = (height - 2) * width + x
-            boundary(index, top, top - width, flowY[top - width] * mobility, dye)
-            boundary(index, bottom, bottom + width, -flowY[bottom] * mobility, dye)
+            boundary(index, top, top - width, speed(flowY[top - width], lagY[top - width]), dye)
+            boundary(index, bottom, bottom + width, -speed(flowY[bottom], lagY[bottom]), dye)
         }
         for (y in 1 until height - 1) {
             val offset = y * width
@@ -457,6 +475,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
 
     private companion object {
         const val STEP = 1f / 20f
+        const val MAX_COURANT = .8f
     }
 }
 
@@ -468,6 +487,37 @@ internal fun inkElapsed(delta: Float): Float =
 internal fun inkFleckFade(x: Float, y: Float): Float {
     val t = (minOf(x, y, 1f - x, 1f - y) * 24f).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
+}
+
+// Require three alternating pairs along one axis. A single seam or a narrow
+// ribbon cannot trigger the filter. All exchanges use the same unmodified field.
+internal fun dampInkStripes(field: FloatArray, width: Int, height: Int, delta: FloatArray) {
+    delta.fill(0f)
+    fun check(start: Int, stride: Int) {
+        val a = field[start]
+        val b = field[start + stride]
+        val c = field[start + 2 * stride]
+        if ((a - b) * (c - b) <= 0f) return
+        val d = field[start + 3 * stride]
+        val e = field[start + 4 * stride]
+        val f = field[start + 5 * stride]
+        val gap = if (a > b) minOf(a, c, e) - maxOf(b, d, f)
+            else minOf(b, d, f) - maxOf(a, c, e)
+        if (gap <= 0f) return
+        // At most six windows per axis touch each cell. 12 * .04 < .5.
+        val transfer = if (a > b) .04f * gap else -.04f * gap
+        for (pair in 0..2) {
+            val i = start + 2 * pair * stride
+            delta[i] -= transfer
+            delta[i + stride] += transfer
+        }
+    }
+    for (y in 1 until height - 1) for (x in 1 until width - 6) check(y * width + x, 1)
+    for (y in 1 until height - 6) for (x in 1 until width - 1) check(y * width + x, width)
+    for (y in 1 until height - 1) for (x in 1 until width - 1) {
+        val i = y * width + x
+        field[i] += delta[i]
+    }
 }
 
 // Only exchange the gap between strictly separated diagonals. Each cell belongs

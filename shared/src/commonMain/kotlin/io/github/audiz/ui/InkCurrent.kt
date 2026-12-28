@@ -50,12 +50,16 @@ internal class InkCurrent(seed: Int) {
     // Clockwise coordinates along one wall. A compact inlet and a displaced
     // drain have equal flux. The normal taper turns the stream into the pool.
     private class SideJet(val zone: Int, val edge: Int, val center: Float, val power: Float, val width: Float) {
+        // Bend the inlet towards its drain only inside the pool, keeping the wall flux intact.
+        private val skew = if (center < .5f) .32f else -.21f
+
         fun stream(x: Float, y: Float): Float {
             val depth = when (edge) { 0 -> y; 1 -> 1f - x; 2 -> 1f - y; else -> x }
             if (depth >= .53f) return 0f
             val along = when (edge) { 0 -> x; 1 -> y; 2 -> 1f - x; else -> 1f - y }
             val drain = center + if (center < .5f) .36f else -.28f
-            val feed = smooth((along - center) / width + .5f)
+            val inlet = center + skew * depth
+            val feed = smooth((along - inlet) / width + .5f)
             val exit = smooth((along - drain) / .20f + .5f)
             return power * width * (exit - feed) * (1f - smooth(depth / .53f)) / 1.5f
         }
@@ -200,11 +204,11 @@ internal class InkCurrent(seed: Int) {
         val clash = smooth(elapsed / 3f) * smooth((9f - elapsed) / 4f)
         fade = smooth((time - switched) / 4f)
         if (fade >= 1f) previous = null
-        sideGain = .85f * (1f - .42f * clash)
+        sideGain = .72f * (1f - .42f * clash)
         val overlap = if (fading == null) 0f else smooth(age / rise) * (1f - smooth(age / fall))
         detail = (1f - .58f * clash - .45f * overlap).coerceIn(.35f, 1f)
         fun drive(j: Jet, weight: Float) {
-            j.gain = weight * j.power * (if (j.left == j.top) 1f else -1f)
+            j.gain = 1.12f * weight * j.power * (if (j.left == j.top) 1f else -1f)
             j.bend = .85f * sin(time * .27f + j.corner * 1.6f) + .45f * sin(time * .41f)
         }
         drive(jet, (if (born < 0f) 1f else smooth(age / rise)) * (1f - .29f * clash))

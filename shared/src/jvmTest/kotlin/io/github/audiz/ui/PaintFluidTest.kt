@@ -27,6 +27,63 @@ class PaintFluidTest {
     }
 
     @Test
+    fun stripeDampingConservesMassAndProtectsSingleRibbons() {
+        for (vertical in listOf(false, true)) {
+            val field = FloatArray(12 * 10) { i ->
+                val position = if (vertical) i / 12 else i % 12
+                (position % 2).toFloat()
+            }
+            val original = field.copyOf()
+            dampInkStripes(field, 12, 10, FloatArray(field.size))
+            assertEquals(original.sum(), field.sum(), .0001f)
+            for (i in field.indices) {
+                if (i / 12 in 1..8 && i % 12 in 1..10) {
+                    assertTrue(field[i] > 0f && field[i] < 1f)
+                } else {
+                    assertEquals(original[i], field[i])
+                }
+            }
+        }
+        val ribbon = FloatArray(120) { if (it % 12 == it / 12) 1f else 0f }
+        val original = ribbon.copyOf()
+        dampInkStripes(ribbon, 12, 10, FloatArray(120))
+        assertTrue(original.contentEquals(ribbon))
+    }
+
+    @Test
+    fun blueInkDoesNotAlternateAlongWallsOrAcrossTheStream() {
+        val fluid = PaintFluid(36, 72, 1035)
+        fun checkLine(dye: FloatArray, start: Int, stride: Int) {
+            var lowEven = 1f
+            var highEven = 0f
+            var lowOdd = 1f
+            var highOdd = 0f
+            for (j in 0..6) {
+                val value = dye[start + j * stride]
+                if (j % 2 == 0) {
+                    lowEven = minOf(lowEven, value)
+                    highEven = maxOf(highEven, value)
+                } else {
+                    lowOdd = minOf(lowOdd, value)
+                    highOdd = maxOf(highOdd, value)
+                }
+            }
+            val gap = maxOf(lowEven - highOdd, lowOdd - highEven)
+            if (gap >= .05f) kotlin.test.fail("Alternating pigment at $start, stride=$stride, gap=$gap")
+        }
+        repeat(7) {
+            repeat(20) { fluid.advance(.05f) }
+            for (dye in fluid.pigments) {
+                for (y in 1..70) for (x in 1..34) {
+                    val i = y * fluid.width + x
+                    if (x + 6 <= 34) checkLine(dye, i, 1)
+                    if (y + 6 <= 70) checkLine(dye, i, fluid.width)
+                }
+            }
+        }
+    }
+
+    @Test
     fun eachPigmentAccountsForInflowAndOutflowDuringSteadyFlow() {
         val fluid = PaintFluid(32, 54, 17)
         fun mass(dye: FloatArray) = (1..52).sumOf { y ->
@@ -76,6 +133,33 @@ class PaintFluidTest {
         repeat(600) { fluid.advance(1f / 30f) }
         val occupied = (12..83).count { y -> fluid.pigments.any { it[y * 48 + 24] > .3f } }
         assertTrue(occupied > 50, "occupied = $occupied")
+    }
+
+    @Test
+    fun lessViscousPigmentPullsAheadInTheSameStream() {
+        val fluid = PaintFluid(48, 96, 1035)
+        val thin = fluid.pigments[3]
+        val thick = fluid.pigments[5]
+        for (dye in listOf(thin, thick)) {
+            dye.fill(0f)
+            for (y in 45..51) for (x in 21..27) dye[y * fluid.width + x] = .5f
+        }
+        repeat(12) { fluid.advance(.05f) }
+
+        // Exclude the new paint entering through the outer edges.
+        fun centerY(dye: FloatArray): Float {
+            var mass = 0f
+            var moment = 0f
+            for (y in 24..64) for (x in 8..38) {
+                val value = dye[y * fluid.width + x]
+                mass += value
+                moment += value * y
+            }
+            return moment / mass
+        }
+        val slow = centerY(thick)
+        val fast = centerY(thin)
+        assertTrue(slow < 48f && slow - fast > 2f, "thin=$fast, thick=$slow")
     }
 
     @Test

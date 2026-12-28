@@ -90,7 +90,7 @@ fun rememberLiquidMeshMotionState(
     val currentIsPlaying by rememberUpdatedState(isPlaying)
     val currentIsActive by rememberUpdatedState(isActiveProvider)
     val currentResetKey by rememberUpdatedState(resetKey)
-    val currentBackgroundStyle by rememberUpdatedState(backgroundStyle)
+    val isFluidStyle = backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
 
     val motionSpeedState = animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
@@ -98,23 +98,20 @@ fun rememberLiquidMeshMotionState(
         label = "liquidMeshMotionSpeed"
     )
     val vibrancyState = animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.86f,
-        animationSpec = tween(
-            durationMillis = if (backgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) 900 else 240,
-            easing = FastOutSlowInEasing
-        ),
+        targetValue = if (isFluidStyle || isPlaying) 1f else 0.86f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "liquidMeshVibrancy"
     )
 
-    val phaseState = remember { mutableFloatStateOf(0f) }
-    val energyState = remember { mutableFloatStateOf(0f) }
-    val flowBlendState = remember { mutableFloatStateOf(0f) }
-    val fluidSpeedState = remember { mutableFloatStateOf(if (isPlaying) 1f else 0f) }
+    val phaseState = remember(isFluidStyle) { mutableFloatStateOf(0f) }
+    val energyState = remember(isFluidStyle) { mutableFloatStateOf(0f) }
+    val flowBlendState = remember(isFluidStyle) { mutableFloatStateOf(0f) }
+    val fluidSpeedState = remember(isFluidStyle) { mutableFloatStateOf(if (isPlaying) 1f else 0f) }
 
     val loadScale = remember { mutableFloatStateOf(1f) }
     val frameRate by rememberUpdatedState(inkFrameRate)
-    LaunchedEffect(preview) {
-        val bands = FloatArray(AudioVisualizer.BAND_COUNT)
+    LaunchedEffect(preview, isFluidStyle) {
+        val bands = if (isFluidStyle) null else FloatArray(AudioVisualizer.BAND_COUNT)
         val cadence = BackgroundCadence()
         var sampleTime = 0L
         var frames = 0
@@ -122,15 +119,13 @@ fun rememberLiquidMeshMotionState(
         var previousRate = frameRate
         var lastSeenResetKey = currentResetKey
         var settleToHome = false
-        var holdRemainingSec = if (currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) 0f else COVER_ALIGNED_HOLD_SEC
+        var holdRemainingSec = COVER_ALIGNED_HOLD_SEC
         var flowProgress = 0f
 
         fun shouldTick(): Boolean {
             if (!currentIsActive()) return false
+            if (isFluidStyle) return currentIsPlaying || fluidSpeedState.floatValue > 0f
             if (currentResetKey != lastSeenResetKey || settleToHome) return true
-            if (currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-                return currentIsPlaying || fluidSpeedState.floatValue > 0f || energyState.floatValue > 0f
-            }
             return currentIsPlaying ||
                 motionSpeedState.value > 0.001f ||
                 energyState.floatValue > 0.002f
@@ -145,7 +140,6 @@ fun rememberLiquidMeshMotionState(
                 continue
             }
 
-            val isFluidStyle = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
             withInfiniteAnimationFrameNanos { frameNanos ->
                 val selectedRate = frameRate
                 if (previousRate != selectedRate) {
@@ -159,13 +153,9 @@ fun rememberLiquidMeshMotionState(
                 ) InkFrameRate.FPS_30 else selectedRate
                 val targetIntervalNs = rate.fixedIntervalNs
                 val latestKey = currentResetKey
-                if (latestKey != lastSeenResetKey) {
+                if (!isFluidStyle && latestKey != lastSeenResetKey) {
                     lastSeenResetKey = latestKey
-                    if (currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER) {
-                        // Keep the stream moving while new cover pigments arrive.
-                        settleToHome = false
-                        holdRemainingSec = 0f
-                    } else if (flowProgress > 0.02f) {
+                    if (flowProgress > 0.02f) {
                         settleToHome = true
                     } else {
                         flowProgress = 0f
@@ -205,8 +195,24 @@ fun rememberLiquidMeshMotionState(
                 val dtSec = (elapsedNs.coerceIn(0L, 90_000_000L)) / 1_000_000_000f
 
                 val playing = currentIsPlaying
-                val isFluidStyleNow = currentBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
-                val baseEnergyTarget = if (isFluidStyleNow || !playing) {
+                // Ink follows simulation time. Only playback controls its ramp and coast.
+                if (bands == null) {
+                    if (playing) {
+                        flowProgress = (flowProgress + dtSec / FLOW_RAMP_DURATION_SEC).coerceAtMost(1f)
+                        val blend = flowProgress * flowProgress * (3f - 2f * flowProgress)
+                        if (flowBlendState.floatValue != blend) flowBlendState.floatValue = blend
+                    }
+                    val speed = nextInkSpeed(dtSec, playing, fluidSpeedState.floatValue)
+                    fluidSpeedState.floatValue = speed
+                    if (speed > 0f && flowBlendState.floatValue > 0f) {
+                        var nextPhase = phaseState.floatValue + dtSec * FLUID_BASE_FLOW_SPEED * speed * flowBlendState.floatValue
+                        if (nextPhase >= 32f) nextPhase -= 32f
+                        phaseState.floatValue = nextPhase
+                    }
+                    return@withInfiniteAnimationFrameNanos
+                }
+
+                val baseEnergyTarget = if (!playing) {
                     0f
                 } else {
                     AudioVisualizer.fiveBand.readTargetBands(bands, playing, consumeBass = false)
@@ -226,42 +232,16 @@ fun rememberLiquidMeshMotionState(
                     if (!playing && nextEnergy < 0.002f) nextEnergy = 0f
                     if (nextEnergy != prevEnergy) energyState.floatValue = nextEnergy
 
-                    if (isFluidStyleNow) {
-                        fluidSpeedState.floatValue = nextInkSpeed(dtSec, playing, fluidSpeedState.floatValue)
-                    }
-
                     flowProgress = (flowProgress - dtSec / SETTLE_TO_HOME_DURATION_SEC).coerceAtLeast(0f)
                     val blend = flowProgress * flowProgress * (3f - 2f * flowProgress)
                     flowBlendState.floatValue = blend
-                    var nextPhase = phaseState.floatValue + dtSec * (if (isFluidStyleNow) 0.16f else 0.32f) * blend
+                    var nextPhase = phaseState.floatValue + dtSec * 0.32f * blend
                     if (nextPhase > 1256.637f) nextPhase -= 1256.637f
                     phaseState.floatValue = nextPhase
                     if (flowProgress <= 0f) {
                         settleToHome = false
                         phaseState.floatValue = 0f
                         holdRemainingSec = COVER_ALIGNED_HOLD_SEC
-                    }
-                } else if (isFluidStyleNow) {
-                    if (playing && holdRemainingSec > 0f) {
-                        holdRemainingSec = (holdRemainingSec - dtSec).coerceAtLeast(0f)
-                        if (flowBlendState.floatValue != 0f) flowBlendState.floatValue = 0f
-                        if (phaseState.floatValue != 0f) phaseState.floatValue = 0f
-                        flowProgress = 0f
-                    } else if (playing) {
-                        flowProgress = (flowProgress + dtSec / FLOW_RAMP_DURATION_SEC).coerceAtMost(1f)
-                        val blend = flowProgress * flowProgress * (3f - 2f * flowProgress)
-                        if (flowBlendState.floatValue != blend) flowBlendState.floatValue = blend
-                    } else if (flowProgress <= 0.001f && holdRemainingSec > 0.15f) {
-                        holdRemainingSec = (holdRemainingSec - dtSec).coerceAtLeast(0.15f)
-                    }
-
-                    energyState.floatValue = 0f
-                    val speed = nextInkSpeed(dtSec, playing, fluidSpeedState.floatValue)
-                    fluidSpeedState.floatValue = speed
-                    if (speed > 0f && flowBlendState.floatValue > 0f) {
-                        var nextPhase = phaseState.floatValue + dtSec * FLUID_BASE_FLOW_SPEED * speed * flowBlendState.floatValue
-                        if (nextPhase >= 32f) nextPhase -= 32f
-                        phaseState.floatValue = nextPhase
                     }
                 } else {
                     val prevEnergy = energyState.floatValue
