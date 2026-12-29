@@ -105,7 +105,8 @@ fun LiquidGlassFullPlayerSheet(
     collapsedHeightPx: Float = 0f,
     @Suppress("UNUSED_PARAMETER")
     dialogHazeState: HazeState? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStatusBarIconsChange: ((Boolean?) -> Unit)? = null
 ) {
     BackHandler(enabled = enableBackHandler, onBack = onDismiss)
 
@@ -281,10 +282,42 @@ fun LiquidGlassFullPlayerSheet(
         (it.red * 0.299f + it.green * 0.587f + it.blue * 0.114f) < 0.5f
     }
     val contentColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-    val subtitleColor = if (isDark) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = state.playerBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
+    val secondaryText = if (isDark) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
+    // Keep small labels legible over moving pigment without bleaching the whole sheet.
+    val subtitleColor = if (ink) lerp(secondaryText, contentColor, 0.80f) else secondaryText
     val secondaryIconTint = if (isDark) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
     val tertiaryIconTint = if (isDark) Color.White.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-    val dragHandleColor = if (isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.25f)
+    var foreground by remember(ink, isDark) { mutableStateOf<InkForeground?>(null) }
+    if (ink) {
+        LaunchedEffect(ambilightPalette, isDark, state.coverUri) {
+            val palette = ambilightPalette
+            // A new cover can briefly have no palette while the bitmap is loading.
+            if (palette == null && !state.coverUri.isNullOrBlank()) kotlinx.coroutines.delay(280)
+            foreground = palette?.let { inkForeground(it, isDark, foreground) }
+        }
+    }
+    val darkInk = Color(0xFF151517)
+    val headerProgress by animateFloatAsState(
+        targetValue = if (foreground?.darkHeader ?: !isDark) 1f else 0f,
+        animationSpec = tween(280, easing = LinearEasing),
+        label = "inkHeader"
+    )
+    val metadataProgress by animateFloatAsState(
+        targetValue = if (foreground?.darkMetadata ?: !isDark) 1f else 0f,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "inkMetadata"
+    )
+    val headerColor = if (ink) lerp(Color.White, darkInk, FastOutSlowInEasing.transform(headerProgress)) else contentColor
+    val headerIcon = if (ink) headerColor else secondaryIconTint
+    val metadataColor = if (ink) lerp(Color.White, darkInk, metadataProgress) else contentColor
+    val artistColor = if (ink) metadataColor.copy(alpha = .95f - .20f * metadataProgress) else subtitleColor
+    val reactionTint = if (ink) metadataColor.copy(alpha = .80f) else secondaryIconTint
+    val dragHandleColor = when {
+        ink -> headerColor.copy(alpha = .35f)
+        isDark -> Color.White.copy(alpha = .35f)
+        else -> Color.Black.copy(alpha = .25f)
+    }
     val coverGlassBorder = if (isDark) {
         listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.08f))
     } else {
@@ -317,7 +350,14 @@ fun LiquidGlassFullPlayerSheet(
     val readBounce: () -> Float = remember(expandBounceRatioProvider) {
         { (expandBounceRatioProvider?.invoke() ?: latestStaticBounce).coerceIn(-0.12f, 0.04f) }
     }
-    val isMorphing by remember { derivedStateOf { readProgress() < 0.995f } }
+    val isMorphing by remember(readProgress) { derivedStateOf { readProgress() < 0.995f } }
+    if (onStatusBarIconsChange != null && ink && !isMorphing && !state.isConfigActive && !state.isQueueOpen) {
+        val darkIcons = headerProgress >= .5f
+        DisposableEffect(onStatusBarIconsChange, darkIcons) {
+            onStatusBarIconsChange(darkIcons)
+            onDispose { onStatusBarIconsChange(null) }
+        }
+    }
     val density = LocalDensity.current
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -366,7 +406,6 @@ fun LiquidGlassFullPlayerSheet(
                 animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
                 label = "lyricsProgress"
             )
-            val ink = state.playerBackgroundStyle == PlayerBackgroundStyle.FLUID_GLITTER
             val limits = LocalInkLimits.current
             var coverLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var backgroundLayout by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -596,7 +635,7 @@ fun LiquidGlassFullPlayerSheet(
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Свернуть плеер",
-                                tint = secondaryIconTint,
+                                tint = headerIcon,
                                 modifier = Modifier.size(32.dp)
                             )
                         }
@@ -673,7 +712,7 @@ fun LiquidGlassFullPlayerSheet(
                                     Icon(
                                         imageVector = if (state.isWave) Icons.Filled.Waves else Icons.Filled.GraphicEq,
                                         contentDescription = null,
-                                        tint = if (state.isWave) waveBadgeIconTint else contentColor.copy(alpha = 0.82f),
+                                        tint = if (state.isWave) waveBadgeIconTint else headerColor.copy(alpha = 0.82f),
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
@@ -683,7 +722,7 @@ fun LiquidGlassFullPlayerSheet(
                                             letterSpacing = 1.0.sp,
                                             fontSize = 11.5.sp
                                         ),
-                                        color = contentColor.copy(alpha = 0.92f),
+                                        color = headerColor.copy(alpha = 0.92f),
                                         maxLines = 1,
                                         overflow = if (state.isWave) TextOverflow.Clip else TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false).then(
@@ -707,7 +746,7 @@ fun LiquidGlassFullPlayerSheet(
                                             Icon(
                                                 imageVector = Icons.Filled.Close,
                                                 contentDescription = "Сбросить к обычной волне",
-                                                tint = contentColor,
+                                                tint = headerColor,
                                                 modifier = Modifier.size(11.dp)
                                             )
                                         }
@@ -724,7 +763,7 @@ fun LiquidGlassFullPlayerSheet(
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
                                     contentDescription = "Настройки",
-                                    tint = secondaryIconTint,
+                                    tint = headerIcon,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -926,7 +965,7 @@ fun LiquidGlassFullPlayerSheet(
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 22.sp,
-                                    color = contentColor
+                                    color = metadataColor
                                 ),
                                 enableCopy = openTrackDetails == null,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -950,7 +989,7 @@ fun LiquidGlassFullPlayerSheet(
                                 Icon(
                                     imageVector = Icons.Filled.AutoFixHigh,
                                     contentDescription = "Выбрать источник воспроизведения",
-                                    tint = subtitleColor.copy(alpha = 0.72f),
+                                    tint = artistColor.copy(alpha = 0.72f),
                                     modifier = Modifier
                                         .size(18.dp)
                                         .clip(CircleShape)
@@ -967,7 +1006,7 @@ fun LiquidGlassFullPlayerSheet(
                             Text(
                                 text = if (artist.isNotBlank()) artist else "Яндекс Музыка",
                                 style = MaterialTheme.typography.bodyMedium.copy(
-                                    color = subtitleColor,
+                                    color = artistColor,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 16.sp
                                 ),
@@ -986,7 +1025,7 @@ fun LiquidGlassFullPlayerSheet(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = "Открыть альбом и исполнителей",
-                                    tint = subtitleColor.copy(alpha = 0.72f),
+                                    tint = artistColor.copy(alpha = 0.72f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1013,7 +1052,7 @@ fun LiquidGlassFullPlayerSheet(
                             Icon(
                                 imageVector = Icons.Filled.HeartBroken,
                                 contentDescription = if (state.isDisliked) "Убрать дизлайк" else "Дизлайк",
-                                tint = if (state.isDisliked) MaterialTheme.colorScheme.error else secondaryIconTint,
+                                tint = if (state.isDisliked) MaterialTheme.colorScheme.error else reactionTint,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -1037,7 +1076,7 @@ fun LiquidGlassFullPlayerSheet(
                             Icon(
                                 imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 contentDescription = if (state.isFavorite) "Удалить из «Мне нравится»" else "В «Мне нравится»",
-                                tint = if (state.isFavorite) controlAccent else secondaryIconTint,
+                                tint = if (state.isFavorite) controlAccent else reactionTint,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -1057,8 +1096,10 @@ fun LiquidGlassFullPlayerSheet(
                 primaryAccent = primaryAccent,
                 accentLeft = leftAccent,
                 accentRight = rightAccent,
-                contentColor = contentColor,
-                subtitleColor = subtitleColor,
+                contentColor = metadataColor,
+                subtitleColor = artistColor,
+                qualityLabelColor = if (ink) artistColor else subtitleColor.copy(alpha = 0.7f),
+                ink = ink,
                 onSeek = actions.onSeek,
                 onScrubPreviewPositionChange = { scrubPreviewPositionMs = it }
             )
@@ -1673,6 +1714,8 @@ private fun LiquidGlassProgressSection(
     accentRight: Color,
     contentColor: Color,
     subtitleColor: Color,
+    qualityLabelColor: Color,
+    ink: Boolean,
     onSeek: (Long) -> Unit,
     onScrubPreviewPositionChange: ((Long?) -> Unit)? = null
 ) {
@@ -1710,6 +1753,7 @@ private fun LiquidGlassProgressSection(
             },
             durationMs = durationMs,
             isDragging = isDraggingScrubber,
+            ink = ink,
             isDark = isDark,
             accentColor = primaryAccent,
             accentLeft = accentLeft,
@@ -1766,7 +1810,7 @@ private fun LiquidGlassProgressSection(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = subtitleColor.copy(alpha = 0.7f),
+                    color = qualityLabelColor,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.align(Alignment.Center)
@@ -1801,6 +1845,7 @@ private fun LiquidGlassScrubber(
     progressProvider: () -> Float,
     durationMs: Long,
     isDragging: Boolean,
+    ink: Boolean,
     isDark: Boolean,
     accentColor: Color,
     accentLeft: Color,
@@ -1822,15 +1867,21 @@ private fun LiquidGlassScrubber(
         targetValue = if (isDragging) 11.dp else 5.dp,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
     )
-    val trackInactiveColor = if (isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.12f)
+    val trackInactiveColor = when {
+        ink -> contentColor.copy(alpha = .18f)
+        isDark -> Color.White.copy(alpha = .20f)
+        else -> Color.Black.copy(alpha = .12f)
+    }
     val contrastedAccentLeft = ensureContrastAccentTint(accentLeft, isDark, accentColor)
     val contrastedAccentRight = ensureContrastAccentTint(accentRight, isDark, accentColor)
-    val fillEndColor = if (isDragging) {
+    val fillEndColor = if (ink) {
+        contentColor.copy(alpha = if (isDragging) .96f else .85f)
+    } else if (isDragging) {
         if (isDark) Color.White.copy(alpha = 0.96f) else contrastedAccentLeft.copy(alpha = 0.92f)
     } else {
         lerp(contentColor, contrastedAccentLeft, 0.24f).copy(alpha = 0.92f)
     }
-    val fillStartColor = contentColor.copy(alpha = if (isDragging) 0.86f else 0.74f)
+    val fillStartColor = if (ink) fillEndColor else contentColor.copy(alpha = if (isDragging) 0.86f else 0.74f)
 
     Box(
         modifier = modifier

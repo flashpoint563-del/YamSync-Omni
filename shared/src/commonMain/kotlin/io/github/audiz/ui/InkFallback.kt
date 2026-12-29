@@ -83,7 +83,13 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
         }
     }
 
-    private val depthScale = FloatArray(points.size) { i -> 1f - .42f * points[i].y * points[i].y }
+    private val depthScale = FloatArray(height) { row ->
+        val y = points[row * width].y
+        1f - .42f * y * y
+    }
+    private val foldDetail = FloatArray(height) { row ->
+        1f - .64f * smoothInkRange(.50f, .88f, points[row * width].y)
+    }
     private val shades = MutableList(points.size) { Color.Black }
     private val pigmentSamples = FloatArray(9)
     private val sources = fluid.pigments.toList() + listOf(
@@ -143,6 +149,7 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
         for (i in points.indices) {
             val fold = mix(12, i)
             val fresh = mix(9, i)
+            fun ink(k: Int) = if (fresh == 1f) colors[k] else lerp(palette.previous[k], colors[k], fresh)
             var r = 0f
             var g = 0f
             var b = 0f
@@ -160,35 +167,60 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
             val seam = boundary * (.32f + .68f * stretch)
             val sharp = .48f + .52f * seam
             val normalization = 1f / peak.coerceAtLeast(.01f)
+            // Share the palette transition between the weighted paint and both layers.
+            val ink1 = ink(1)
+            val ink3 = ink(3)
+            val ink5 = ink(5)
+            val ink7 = ink(7)
             for (k in pigmentSamples.indices) {
                 val value = pigmentSamples[k]
                 val relative = value * normalization
                 val weight = value * (1f - sharp + sharp * relative * relative * relative)
-                val color = lerp(palette.previous[k], colors[k], fresh)
+                val color = when (k) {
+                    1 -> ink1
+                    3 -> ink3
+                    5 -> ink5
+                    7 -> ink7
+                    else -> ink(k)
+                }
                 r += weight * color.red
                 g += weight * color.green
                 b += weight * color.blue
                 total += weight
             }
-            val depth = intensity * depthScale[i]
+            val row = i / width
             // The mesh can resolve only the broad variation of the moving fibres.
             val body = smoothInkRange(.35f, .95f, peak + .55f * (mass.coerceAtMost(1f) - peak))
             val pigment = (mix(14, i) - .5f) * (.02f + .07f * body)
-            val light = depth * (1.04f - .09f * fold + pigment) / total.coerceAtLeast(.02f)
+            // Mirror the shader's broad folds at mesh resolution.
+            val under = mix(10, i)
+            val surface = mix(11, i)
+            val cover = smoothInkRange(.20f, .80f, surface)
+            val exposed = (1f - cover) * (.40f + .60f * under)
+            val relief = .12f * stretch * (2f * cover - 1f) - .10f * exposed
+            val detail = foldDetail[row]
+            val light = (1.02f - .06f * fold + pigment + detail * relief) / total.coerceAtLeast(.02f)
             val ridge = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f)
-            val glint = intensity * (.45f * ridge + .10f * boundary * fold * mix(14, i))
+            val glint = .45f * ridge + .10f * boundary * fold * mix(14, i)
             val shade = Color(
-                (r * light + base.red * (1f - depth) + glint).coerceAtMost(1f),
-                (g * light + base.green * (1f - depth) + glint * .78f).coerceAtMost(1f),
-                (b * light + base.blue * (1f - depth) + glint * .4f).coerceAtMost(1f)
+                (r * light + glint).coerceAtMost(1f),
+                (g * light + glint * .78f).coerceAtMost(1f),
+                (b * light + glint * .4f).coerceAtMost(1f)
             )
-            val lower = lerp(colors[1], colors[7], mix(10, i))
-            val upper = lerp(colors[3], colors[5], mix(11, i))
+            val lower = lerp(ink1, ink7, under)
+            val upper = lerp(ink3, ink5, surface)
             val dominance = peak / mass.coerceAtLeast(.01f)
             val layerOpacity = 1f - .65f * maxOf(seam, smoothInkRange(.48f, .90f, dominance))
-            val layered = lerp(shade, lower, .12f * depth * layerOpacity)
-            val mixed = lerp(layered, upper, .09f * depth * layerOpacity)
-            shades[i] = restoreInkChroma(mixed, boundary, dominance)
+            val layered = lerp(shade, lower, layerOpacity * (.085f + .15f * exposed))
+            val mixed = lerp(layered, upper, layerOpacity * (.035f + cover * (.12f + .10f * stretch)))
+            val paint = restoreInkChroma(mixed, boundary, dominance)
+            // Apply the fade to the finished paint, including both moving layers.
+            val depth = intensity * depthScale[row]
+            shades[i] = Color(
+                base.red + depth * (paint.red - base.red),
+                base.green + depth * (paint.green - base.green),
+                base.blue + depth * (paint.blue - base.blue)
+            )
         }
         return Vertices(VertexMode.Triangles, points, points, shades, indices)
     }

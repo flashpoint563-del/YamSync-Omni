@@ -7,7 +7,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 @Composable
-actual fun SetStatusBarDarkContent(darkContent: Boolean) {
+actual fun SetStatusBarDarkContent(darkContent: Boolean, darkNavigation: Boolean) {
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -16,7 +16,7 @@ actual fun SetStatusBarDarkContent(darkContent: Boolean) {
                 val window = activity.window
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = darkContent
-                insetsController.isAppearanceLightNavigationBars = darkContent
+                insetsController.isAppearanceLightNavigationBars = darkNavigation
             }
         }
     }

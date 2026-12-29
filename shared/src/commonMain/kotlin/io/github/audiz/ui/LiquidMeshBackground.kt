@@ -505,7 +505,7 @@ private fun isNeutralOrDarkFluidSlot(color: Color): Boolean {
     return maxCh < 0.24f || chroma < 0.10f
 }
 
-private fun enhanceFluidMeshColor(color: Color, baseColor: Color, isDark: Boolean): Color {
+internal fun enhanceFluidMeshColor(color: Color, baseColor: Color, isDark: Boolean): Color {
     if (color.alpha < 0.05f) return baseColor
     val maxChannel = max(color.red, max(color.green, color.blue))
     val minChannel = min(color.red, min(color.green, color.blue))

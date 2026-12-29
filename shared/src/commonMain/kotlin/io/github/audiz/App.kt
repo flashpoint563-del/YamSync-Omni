@@ -227,7 +227,12 @@ fun App() {
     val isDejaVu = searchViewModel.appDesignStyle == AppDesignStyle.DEJA_VU
 
     // 🎨 Настройка белого/темного текста системного статус-бара
-    io.github.audiz.ui.SetStatusBarDarkContent(darkContent = !isDarkTheme && !isDejaVu)
+    val themeDarkIcons = !isDarkTheme && !isDejaVu
+    var playerStatusIcons by remember { mutableStateOf<Boolean?>(null) }
+    io.github.audiz.ui.SetStatusBarDarkContent(
+        darkContent = playerStatusIcons ?: themeDarkIcons,
+        darkNavigation = themeDarkIcons
+    )
 
     MaterialTheme(colorScheme = colors) {
         val screenBgColor = if (isDejaVu) DejaVuColors.ChassisDeep else MaterialTheme.colorScheme.background
@@ -1631,7 +1636,8 @@ fun App() {
                             collapsedBottomMarginPx = with(density) { miniIslandBottomMarginDp.toPx() },
                             collapsedHorizontalInsetPx = with(density) { 14.dp.toPx() },
                             collapsedHeightPx = with(density) { miniIslandHeightDp.toPx() },
-                            dialogHazeState = fullPlayerHazeState
+                            dialogHazeState = fullPlayerHazeState,
+                            onStatusBarIconsChange = { playerStatusIcons = it }
                         )
                     }
                 }

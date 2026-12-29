@@ -7,4 +7,4 @@ import androidx.compose.runtime.Composable
  * @param darkContent true = темный текст (для светлой темы), false = белый текст (для темной темы).
  */
 @Composable
-expect fun SetStatusBarDarkContent(darkContent: Boolean)
+expect fun SetStatusBarDarkContent(darkContent: Boolean, darkNavigation: Boolean = darkContent)

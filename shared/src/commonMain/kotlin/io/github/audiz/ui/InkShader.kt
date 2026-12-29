@@ -119,11 +119,17 @@ half4 main(float2 fragCoord) {
     half3 lower = mix(ink1, ink7, half(under + 0.5));
     half3 upper = mix(ink3, ink5, half(veil + 0.5));
     float layerOpacity = 1.0 - 0.65 * max(seam, smoothstep(0.48, 0.90, dominance));
-    mesh = mix(mesh, lower, half(layerOpacity * (0.06 + 0.14 * clouds)));
-    mesh = mix(mesh, upper, half(layerOpacity * (0.055 + 0.14 * abs(veil) + 0.07 * strain)));
+    // The moving veil hides the slower pigment. Stretch lights its crest
+    // and shades the opposite side without tracing another line at the seam.
+    float cover = smoothstep(-0.30, 0.30, veil);
+    float exposed = (1.0 - cover) * (0.70 + 0.60 * under);
+    float relief = 0.12 * stretch * (2.0 * cover - 1.0) - 0.10 * exposed;
+    mesh = mix(mesh, lower, half(layerOpacity * (0.045 + 0.08 * clouds + 0.15 * exposed)));
+    mesh = mix(mesh, upper, half(layerOpacity * (0.035 + cover * (0.12 + 0.10 * stretch))));
     float concentration = clamp(float(mass), 0.0, 1.65);
-    mesh *= half(1.08 - 0.08 * concentration - 0.06 * strain);
-    mesh += half3(0.045, 0.052, 0.056) * half((1.0 - smoothstep(0.15, 1.0, concentration)) * clouds);
+    mesh *= half(1.035 - 0.045 * concentration - 0.035 * strain + detail * relief);
+    float wash = (1.0 - smoothstep(0.15, 1.0, concentration)) * clouds * cover;
+    mesh += half3(0.030, 0.035, 0.038) * half(wash);
     float mineral = inkNoise(float2(across * 5.3, fold.y * 2.0)).r;
     // The two labels are carried by the flow. Their contours stretch into
     // ribbons without a screen-space offset or a separate animation clock.

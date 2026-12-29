@@ -1,13 +1,77 @@
 package io.github.audiz.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class InkFallbackTest {
+    @Test
+    fun stretchedSurfaceSeparatesCrestFromExposedPigment() {
+        val grid = InkGrid(16, 27, 1035)
+        val frame = grid.samples.layers
+        val gray = List(9) { Color(0xFF808080) }
+        val palette = InkPalette(1035, gray)
+        fun red(surface: Float, strain: Float): Int {
+            frame[11][0] = surface
+            frame[12][0] = strain
+            val vertices = grid.vertices(gray, palette, Color.Black, 1f, 1f)
+            return (vertices.colors[0] ushr 16) and 255
+        }
+        val flat = red(1f, 0f) - red(0f, 0f)
+        assertTrue(flat > 0)
+        assertTrue(red(1f, 1f) - red(0f, 1f) > flat)
+    }
+
+    @Test
+    fun bothLayersRespectPreviousPaletteUntilFreshPaintArrives() {
+        val grid = InkGrid(16, 27, 1035)
+        grid.samples.layers[9].fill(0f)
+        val old = List(9) { Color.Blue }
+        val palette = InkPalette(1035, old)
+        fun render(colors: List<Color>) = grid.vertices(colors, palette, Color.Black, 1f, 1f).colors
+        assertContentEquals(render(old), render(List(9) { Color.Red }))
+    }
+
+    @Test
+    fun partiallyFreshPaintMatchesPreblendedPaletteAcrossBothLayers() {
+        val grid = InkGrid(16, 27, 1035)
+        val old = List(9) { Color(it / 8f, .25f, .75f) }
+        val next = List(9) { Color(.15f, 1f - it / 8f, .3f) }
+        val mixed = old.indices.map { lerp(old[it], next[it], .375f) }
+        val palette = InkPalette(1035, old)
+        for (base in listOf(Color.Black, Color.White)) {
+            grid.samples.layers[9].fill(.375f)
+            val actual = grid.vertices(next, palette, base, 1f, 1f).colors
+            grid.samples.layers[9].fill(1f)
+            assertContentEquals(grid.vertices(mixed, palette, base, 1f, 1f).colors, actual)
+        }
+    }
+
+    @Test
+    fun backgroundFadeDependsOnHeightForBothExtremePalettes() {
+        val grid = InkGrid(16, 27, 1035)
+        for (pigment in listOf(Color.Black, Color.White)) {
+            val colors = List(9) { pigment }
+            val palette = InkPalette(1035, colors)
+            val off = grid.vertices(colors, palette, Color.White, 0f, 1f)
+            assertTrue(off.colors.all { it == Color.White.toArgb() })
+            val dark = grid.vertices(colors, palette, Color.Black, 1f, 1f)
+            val light = grid.vertices(colors, palette, Color.White, 1f, 1f)
+            for (i in grid.points.indices) {
+                val y = grid.points[i].y
+                val fade = Color(light.colors[i]).red - Color(dark.colors[i]).red
+                assertEquals(.42f * y * y, fade, 1f / 255f)
+            }
+        }
+    }
+
     @Test
     fun flecksBlendPositionAndLightButSkipRecycledPaths() {
         val fluid = PaintFluid(36, 72, 1035)
