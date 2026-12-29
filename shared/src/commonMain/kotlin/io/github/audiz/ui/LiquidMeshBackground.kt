@@ -24,12 +24,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
@@ -556,37 +552,6 @@ internal expect fun LiquidMeshSurface(
     backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SILK,
     modifier: Modifier = Modifier
 )
-
-@Composable
-internal fun rememberFallbackGrainBrush(): ShaderBrush {
-    return remember {
-        val size = 64
-        val bitmap = ImageBitmap(size, size)
-        val canvas = ComposeCanvas(bitmap)
-        val paint = androidx.compose.ui.graphics.Paint()
-        var rng = 0x517CC1B7
-        for (y in 0 until size) {
-            for (x in 0 until size) {
-                rng = rng xor (rng shl 13)
-                rng = rng xor (rng ushr 17)
-                rng = rng xor (rng shl 5)
-                val u1 = (rng and 0xFF) / 255f
-                val u2 = ((rng ushr 8) and 0xFF) / 255f
-                val tri = (u1 + u2) - 1f
-                val a = (abs(tri) * 0.08f).coerceIn(0f, 1f)
-                paint.color = if (tri >= 0f) Color.White.copy(alpha = a) else Color.Black.copy(alpha = a)
-                canvas.drawRect(
-                    left = x.toFloat(),
-                    top = y.toFloat(),
-                    right = (x + 1).toFloat(),
-                    bottom = (y + 1).toFloat(),
-                    paint = paint
-                )
-            }
-        }
-        ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated))
-    }
-}
 
 // Position is a canvas translation, not part of the shader. Compare the packed
 // stop color so sub-step alpha changes reuse the brush without extra rounding.

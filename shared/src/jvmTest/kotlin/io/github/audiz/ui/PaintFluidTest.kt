@@ -189,6 +189,7 @@ class PaintFluidTest {
         for (k in fast.pigments.indices) {
             kotlin.test.assertContentEquals(fast.pigments[k], slow.pigments[k])
         }
+        kotlin.test.assertContentEquals(fast.fibers, slow.fibers)
         kotlin.test.assertContentEquals(fast.flecks, slow.flecks)
     }
 
@@ -242,6 +243,7 @@ class PaintFluidTest {
             fluid.advance(1f / 30f)
             if (step % 30 == 0) {
                 assertTrue(fluid.pigments.all { dye -> dye.all { it in 0f..1f } })
+                assertTrue(fluid.fibers.all { it in 0f..1f })
                 assertTrue(fluid.flecks.all { it in 0f..1f })
             }
         }
@@ -281,6 +283,19 @@ class PaintFluidTest {
         assertTrue(current.stream(0f, .32f) < current.stream(0f, .39f))
         assertEquals(0f, inkFleckFade(1f, .6f))
         assertEquals(1f, inkFleckFade(.2f, .7f))
+    }
+
+    @Test
+    fun sharpFiberBoundaryStaysWithinItsLocalRange() {
+        val fluid = PaintFluid(36, 72, 1035)
+        for (i in fluid.fibers.indices) {
+            fluid.fibers[i] = if (i % 36 < 18) .25f else .75f
+        }
+        fluid.advance(.05f)
+        // Exclude the outer rows where the inlets supply different values.
+        for (y in 5..66) for (x in 5..30) {
+            assertTrue(fluid.fibers[y * 36 + x] in .25f.. .75f)
+        }
     }
 
     @Test

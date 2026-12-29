@@ -6,6 +6,29 @@ import kotlin.test.assertTrue
 
 class FluidReconstructionTest {
     @Test
+    fun pigmentNoiseIsStableAndFilteredAcrossTileEdges() {
+        val noise = createInkNoise()
+        val size = INK_NOISE_SIZE
+        assertEquals(64, size)
+        assertEquals(size * size, noise.size)
+        assertTrue(noise.contentEquals(createInkNoise()))
+        val kernel = intArrayOf(1, 2, 1)
+        var detail = 0L
+        for (y in 0 until size) for (x in 0 until size) {
+            var sum = 0
+            for (dy in -1..1) for (dx in -1..1) {
+                val sample = noise[(y + dy).mod(size) * size + (x + dx).mod(size)]
+                sum += (sample ushr 16 and 255) * kernel[dx + 1] * kernel[dy + 1]
+            }
+            val pixel = noise[y * size + x]
+            val filtered = pixel ushr 8 and 255
+            assertEquals((sum + 8) / 16, filtered)
+            detail += kotlin.math.abs((pixel ushr 16 and 255) - filtered)
+        }
+        assertTrue(detail > 0)
+    }
+
+    @Test
     fun preservesNodesAndReconstructsQuadraticSurface() {
         val grid = InkReconstruction(5, 4)
         val src = FloatArray(20) { i -> ((i % 5) * (i % 5) + (i / 5) * (i / 5)).toFloat() }

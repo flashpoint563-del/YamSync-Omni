@@ -73,7 +73,8 @@ half4 main(float2 fragCoord) {
     float2 fold = p * 0.32 + float2(tracer + 0.48 * under, veil - 0.37 * tracer);
     fold += float2(0.10, -0.16) * strain;
     float bend = inkNoise(fold * 2.75).r - 0.5;
-    float grain = inkNoise(fold * float2(12.0, 6.5)).r - 0.5;
+    half3 foldsNoise = inkNoise(fold * float2(12.0, 6.5));
+    float mottle = foldsNoise.r - 0.5;
     half3 a = dyeAt(coord);
     half3 b = dyeAt(coord + float2(0.0, uGrid.y));
     half3 c = dyeAt(coord + float2(0.0, uGrid.y * 2.0));
@@ -112,7 +113,7 @@ half4 main(float2 fragCoord) {
     float strand = float(dot(a - c, half3(0.32, -0.26, 0.14)) +
         dot(b, half3(-0.19, 0.23, -0.33)));
     float across = 0.55 * tracer + 0.31 * veil + 0.41 * strand + 0.16 * under
-        + 0.13 * strain + 0.037 * grain;
+        + 0.13 * strain + 0.037 * mottle;
     float clouds = inkNoise(float2(under, tracer) * 4.7 + fold * 0.8).r;
     half3 lower = mix(ink1, ink7, half(under + 0.5));
     half3 upper = mix(ink3, ink5, half(veil + 0.5));
@@ -123,9 +124,20 @@ half4 main(float2 fragCoord) {
     mesh *= half(1.08 - 0.08 * concentration - 0.06 * strain);
     mesh += half3(0.045, 0.052, 0.056) * half((1.0 - smoothstep(0.15, 1.0, concentration)) * clouds);
     float mineral = inkNoise(float2(across * 5.3, fold.y * 2.0)).r;
-    half3 textureBands = inkNoise(float2(across * 22.0, fold.y * 5.2));
-    half fiber = textureBands.g;
-    half silk = textureBands.b;
+    // The two labels are carried by the flow. Their contours stretch into
+    // ribbons without a screen-space offset or a separate animation clock.
+    float2 labels = float2(tracer + 0.35 * strand, veil - 0.24 * tracer);
+    half3 textureBands = inkNoise(labels * float2(30.0, 24.0));
+    // A dense mixture still has body even when no individual dye dominates.
+    float body = smoothstep(0.35, 0.95, mix(float(peak), min(concentration, 1.0), 0.55));
+    // R minus its low-pass copy in G isolates fine pigment in one lookup.
+    float speckle = float(textureBands.r - textureBands.g);
+    float resolve = 1.0 - 0.86 * smoothstep(0.009, 0.024, inkGeometry.y * (1.0 + strain));
+    // Tight folds and pigment boundaries can cross a texel between frames.
+    float pigment = speckle * (0.055 + 0.165 * body) * resolve * (1.0 - 0.50 * max(boundary, stretch));
+    // Keep the metal on the coarser folds when the pigment scale changes.
+    half fiber = mix(half(0.5), foldsNoise.g, half(resolve));
+    half silk = mix(half(0.5), foldsNoise.b, half(resolve));
     float band = abs(fract(across * 2.12 + 0.37 * bend + 0.17 * mineral) - 0.5);
     // Resolve narrow metallic strands at the shading buffer's pixel footprint.
     float aa = inkGeometry.y * (0.80 + 0.80 * strain);
@@ -135,7 +147,7 @@ half4 main(float2 fragCoord) {
     float deposit = (dust * (0.11 + 0.38 * fiber) + thread * 0.46)
         * smoothstep(0.14, 0.75, mineral + 0.14 * silk);
     float shadow = 1.0 - smoothstep(0.0, 0.064, abs(band - 0.093));
-    float light = 0.28 * strand + 0.13 * grain + 0.068 * (fiber - 0.5)
+    float light = 0.28 * strand + 0.13 * mottle + 0.068 * (fiber - 0.5)
                 + 0.075 * (silk - 0.5) - 0.09 * shadow;
     // Two nested bands follow the pigment interface. Material coordinates
     // vary their position and brightness as the pigments stretch.
@@ -149,11 +161,11 @@ half4 main(float2 fragCoord) {
     float shoulderAttenuation = mix(1.0, coreAttenuation, smoothstep(0.014, 0.019, aa));
     float vein = seam * smoothstep(0.20, 0.90, mineral + 0.23 * float(silk));
     float seamLight = vein * (core * 0.36 - shoulder * 0.18 * shoulderAttenuation);
-    mesh *= half(1.0 + detail * light + seamLight);
+    mesh *= half(1.0 + detail * (light + pigment) + seamLight);
     half3 metal = mix(half3(1.0, 0.76, 0.36), uShimmerAccent.rgb, half(0.19));
     float edge = clamp(1.0 - float(dot(a,a) + dot(b,b) + dot(c,c)) /
         max(0.01, float(mass * mass)), 0.0, 1.0);
-    float suspension = smoothstep(0.46, 0.93, mineral) * (0.21 + 0.55 * grain + 0.30 * clouds);
+    float suspension = smoothstep(0.46, 0.93, mineral) * (0.21 + 0.55 * mottle + 0.30 * clouds);
     float seams = deposit * (0.55 + 1.25 * strain) + edge * strain * fiber;
     float pearl = smoothstep(0.40, 0.94, silk) * strain * (0.45 + veil);
     mesh = mix(mesh, metal, half(detail * (0.40 * suspension * 0.31 + 0.43 * seams * 1.28)));
@@ -231,17 +243,21 @@ internal fun createInkNoise(): IntArray {
     val size = INK_NOISE_SIZE
     val random = Random(1035)
     val pixels = IntArray(size * size) { random.nextInt() or 0xff000000.toInt() }
-    // Prefilter one axis in each detail channel to keep fine fibres without square speckle.
+    // Wrap every tap, including the corners. The low-pass copy in G
+    // lets the shader isolate fine detail in a single bilinear lookup.
+    fun red(x: Int, y: Int) = pixels[y * size + x] ushr 16 and 255
     return IntArray(pixels.size) { i ->
-        val center = pixels[i]
         val x = i % size
         val y = i / size
-        val left = pixels[y * size + (x + size - 1) % size]
-        val right = pixels[y * size + (x + 1) % size]
-        val above = pixels[((y + size - 1) % size) * size + x]
-        val below = pixels[((y + 1) % size) * size + x]
-        val green = ((left ushr 8 and 255) + 2 * (center ushr 8 and 255) + (right ushr 8 and 255)) / 4
-        val blue = ((above and 255) + 2 * (center and 255) + (below and 255)) / 4
-        (center and 0xffff0000.toInt()) or (green shl 8) or blue
+        val left = (x + size - 1) % size
+        val right = (x + 1) % size
+        val above = (y + size - 1) % size
+        val below = (y + 1) % size
+        val corners = red(left, above) + red(left, below) + red(right, above) + red(right, below)
+        val sides = red(left, y) + red(right, y) + red(x, above) + red(x, below)
+        val green = (corners + 2 * sides + 4 * red(x, y) + 8) / 16
+        val blue = ((pixels[above * size + x] and 255) + 2 * (pixels[i] and 255) +
+            (pixels[below * size + x] and 255)) / 4
+        (pixels[i] and 0xffff0000.toInt()) or (green shl 8) or blue
     }
 }

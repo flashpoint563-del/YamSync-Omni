@@ -52,7 +52,6 @@ internal fun InkFallback(
     }
 
     val paint = remember { Paint().apply { color = Color.White } }
-    val grain = rememberFallbackGrainBrush()
     Canvas(modifier.fillMaxSize()) {
         val intensity = intensityProvider().coerceIn(0f, 1f)
         val blend = mesh.blend
@@ -72,7 +71,6 @@ internal fun InkFallback(
             drawCircle(gold, size.width * .0014f, Offset(x * size.width, y * size.height),
                 alpha = inkFleckFade(x, y))
         }
-        drawRect(grain, alpha = .64f)
     }
 }
 
@@ -97,7 +95,7 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
     private val shades = MutableList(points.size) { Color.Black }
     private val pigmentSamples = FloatArray(9)
     private val sources = fluid.pigments.toList() + listOf(
-        fluid.fresh, fluid.deep, fluid.surface, fluid.folds, fluid.interfaceStrength
+        fluid.fresh, fluid.deep, fluid.surface, fluid.folds, fluid.interfaceStrength, fluid.fibers
     )
 
     inner class Frame {
@@ -181,7 +179,10 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
                 total += weight
             }
             val depth = intensity * depthScale[i]
-            val light = depth * (1.04f - .09f * fold) / total.coerceAtLeast(.02f)
+            // The mesh can resolve only the broad variation of the moving fibres.
+            val body = smoothInkRange(.35f, .95f, peak + .55f * (mass.coerceAtMost(1f) - peak))
+            val pigment = (mix(14, i) - .5f) * (.02f + .07f * body)
+            val light = depth * (1.04f - .09f * fold + pigment) / total.coerceAtLeast(.02f)
             val glint = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f) + .05f * boundary * fold
             val shade = Color(
                 (r * light + base.red * (1f - depth) + glint).coerceAtMost(1f),

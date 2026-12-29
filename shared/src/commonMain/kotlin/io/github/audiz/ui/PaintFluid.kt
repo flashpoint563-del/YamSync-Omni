@@ -197,7 +197,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             val strain = kotlin.math.sqrt(shearRate * shearRate + stretch * stretch)
             nextFolds[i] = (sample(folds, sx, sy) * .949f +
                 strain * (.066f + .22f * interfaceStrength[i])).coerceIn(0f, 1f)
-            scratch[i] = sample(fibers, sx, sy)
+            scratch[i] = sampleFibers(sx, sy)
             val old = sample(fresh, sx, sy)
             nextFresh[i] = old + (1f - old) * .009f
         }
@@ -251,6 +251,31 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
                 momentum[k + 1] = 0f
             }
         }
+    }
+
+    // Only the optical tracer needs the sharper interpolation. Bound both
+    // axes to the central pair so a sharp fold cannot create a new extremum.
+    private fun sampleFibers(x: Float, y: Float): Float {
+        val col = x.toInt()
+        val row = y.toInt()
+        if (col == 0 || row == 0 || col >= width - 2 || row >= height - 2) {
+            return sample(fibers, x, y)
+        }
+        val i = row * width + col
+        val fx = x - col
+        return boundedCubic(
+            fiberRow(i - width, fx), fiberRow(i, fx),
+            fiberRow(i + width, fx), fiberRow(i + 2 * width, fx), y - row
+        )
+    }
+
+    private fun fiberRow(i: Int, t: Float) =
+        boundedCubic(fibers[i - 1], fibers[i], fibers[i + 1], fibers[i + 2], t)
+
+    private fun boundedCubic(a: Float, b: Float, c: Float, d: Float, t: Float): Float {
+        val linear = b + t * (c - b)
+        val curvature = (1f - t) * (a - 2f * b + c) + t * (b - 2f * c + d)
+        return (linear - .35f * t * (1f - t) * curvature).coerceIn(minOf(b, c), maxOf(b, c))
     }
 
     private fun sample(field: FloatArray, x: Float, y: Float): Float {

@@ -48,7 +48,7 @@ class InkFallbackTest {
                 frames.add(grid.samples)
                 val sources = reference.pigments.toList() + listOf(
                     reference.fresh, reference.deep, reference.surface,
-                    reference.folds, reference.interfaceStrength
+                    reference.folds, reference.interfaceStrength, reference.fibers
                 )
                 sources.forEachIndexed { k, source ->
                     val expected = FloatArray(grid.points.size) { j ->
