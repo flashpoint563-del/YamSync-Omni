@@ -59,17 +59,9 @@ internal fun InkFallback(
         scale(size.width, size.height, Offset.Zero) {
             drawContext.canvas.drawVertices(vertices, BlendMode.Modulate, paint)
         }
-        val gold = Color(0xFFFFCE82).copy(alpha = .21f * intensity)
-        val dots = mesh.samples.dots
-        val oldDots = mesh.prior.dots
-        for (i in dots.indices step 2) {
-            val dx = dots[i] - oldDots[i]
-            val dy = dots[i + 1] - oldDots[i + 1]
-            val t = if (dx * dx + dy * dy > .04f) 1f else blend
-            val x = oldDots[i] + dx * t
-            val y = oldDots[i + 1] + dy * t
-            drawCircle(gold, size.width * .0014f, Offset(x * size.width, y * size.height),
-                alpha = inkFleckFade(x, y))
+        val gold = Color(0xFFFFCE82).copy(alpha = .34f * intensity)
+        mesh.samples.flecks.drawFrom(mesh.prior.flecks, blend) { x, y, opacity ->
+            drawCircle(gold, size.width * .0011f, Offset(x * size.width, y * size.height), alpha = opacity)
         }
     }
 }
@@ -100,7 +92,7 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
 
     inner class Frame {
         val layers = Array(sources.size) { FloatArray(points.size) }
-        val dots = FloatArray(fluid.flecks.size)
+        val flecks = InkFleckFrame(fluid)
 
         fun capture() {
             for (k in sources.indices) {
@@ -110,7 +102,7 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
                     source.copyInto(layers[k], y * width, start, start + width)
                 }
             }
-            fluid.flecks.copyInto(dots)
+            flecks.capture(fluid)
         }
     }
 
@@ -183,7 +175,8 @@ internal class InkGrid(val width: Int, val height: Int, seed: Int) {
             val body = smoothInkRange(.35f, .95f, peak + .55f * (mass.coerceAtMost(1f) - peak))
             val pigment = (mix(14, i) - .5f) * (.02f + .07f * body)
             val light = depth * (1.04f - .09f * fold + pigment) / total.coerceAtLeast(.02f)
-            val glint = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f) + .05f * boundary * fold
+            val ridge = (.1f - kotlin.math.abs(peak - .52f)).coerceAtLeast(0f)
+            val glint = intensity * (.45f * ridge + .10f * boundary * fold * mix(14, i))
             val shade = Color(
                 (r * light + base.red * (1f - depth) + glint).coerceAtMost(1f),
                 (g * light + base.green * (1f - depth) + glint * .78f).coerceAtMost(1f),

@@ -423,7 +423,7 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
     private var boundShader: RuntimeShader? = null
     private var boundGeneration = -1
     private val pearl = FloatArray(2)
-    private val grains = Array(2) { fluid.flecks.copyOf() }
+    private val grains = Array(2) { InkFleckFrame(fluid) }
     private val points = Array(8) { FloatArray(fluid.flecks.size) }
     private val counts = IntArray(points.size)
     private val detail = FloatArray(2) { 1f }
@@ -444,27 +444,17 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
         val next = grains[current]
         val t = atlas.blend
         counts.fill(0)
-        val count = (next.size / 2 * budget.coerceIn(.25f, 1f)).toInt()
-        for (i in 0 until count * 2 step 2) {
-            val dx = next[i] - old[i]
-            val dy = next[i + 1] - old[i + 1]
-            val fraction = if (dx * dx + dy * dy > .04f) 1f else t
-            val x = old[i] + dx * fraction
-            val y = old[i + 1] + dy * fraction
-            val opacity = when (i / 2 % 20) {
-                in 0..9 -> .36f
-                in 10..16 -> .65f
-                else -> 1f
-            }
-            val bucket = (opacity * inkFleckFade(x, y) * counts.size).roundToInt() - 1
-            if (bucket < 0) continue
+        val count = (next.light.size * budget.coerceIn(.25f, 1f)).toInt()
+        next.drawFrom(old, t, count) { x, y, opacity ->
+            val bucket = (opacity * counts.size).roundToInt() - 1
+            if (bucket < 0) return@drawFrom
             val offset = counts[bucket]
             points[bucket][offset] = x * w
             points[bucket][offset + 1] = y * h
             counts[bucket] += 2
         }
         val activity = detail[1 - current] + (detail[current] - detail[1 - current]) * t
-        gold.strokeWidth = (w * .0025f).coerceIn(1f, 4f)
+        gold.strokeWidth = (w * .0021f).coerceIn(1f, 4f)
         for (k in counts.indices) {
             if (counts[k] == 0) continue
             gold.alpha = (130f * intensity * activity * (k + 1) / counts.size)
@@ -476,7 +466,7 @@ private class PaintTextures(cols: Int, rows: Int, seed: Int) {
     fun publish() {
         val next = 1 - current
         writeAtlas(maps[next])
-        fluid.flecks.copyInto(grains[next])
+        grains[next].capture(fluid)
         pearl[next] = fluid.release
         detail[next] = fluid.current.detail
         generation++

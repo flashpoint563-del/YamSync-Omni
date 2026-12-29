@@ -181,6 +181,27 @@ class PaintFluidTest {
     }
 
     @Test
+    fun flecksBrightenAtPigmentBoundariesWithoutAddingParticles() {
+        val fluid = PaintFluid(36, 72, 1035)
+        assertEquals(1200, fluid.flecks.size / 2)
+        assertEquals(320, PaintFluid(28, 48, 1035).flecks.size / 2)
+        for (dye in fluid.pigments) dye.fill(0f)
+        for (i in fluid.pigments[0].indices) {
+            val side = if (i % fluid.width < 18) 0 else 1
+            fluid.pigments[side][i] = 1f
+        }
+        // Compare two particles with equal initial brightness and mobility.
+        fluid.fleckLight.fill(.5f)
+        fluid.flecks[14] = .5f
+        fluid.flecks[15] = .5f
+        fluid.flecks[16] = .25f
+        fluid.flecks[17] = .5f
+        fluid.advance(.05f)
+        assertTrue(fluid.fleckLight[7] > .5f)
+        assertTrue(fluid.fleckLight[8] < .5f)
+    }
+
+    @Test
     fun fixedStepsMatchAcrossDisplayIntervals() {
         val fast = PaintFluid(24, 40, 413)
         val slow = PaintFluid(24, 40, 413)
@@ -191,6 +212,9 @@ class PaintFluidTest {
         }
         kotlin.test.assertContentEquals(fast.fibers, slow.fibers)
         kotlin.test.assertContentEquals(fast.flecks, slow.flecks)
+        kotlin.test.assertContentEquals(fast.fleckLight, slow.fleckLight)
+        assertTrue(fast.fleckGeneration.any { it != 0.toByte() })
+        kotlin.test.assertContentEquals(fast.fleckGeneration, slow.fleckGeneration)
     }
 
     @Test
@@ -245,6 +269,7 @@ class PaintFluidTest {
                 assertTrue(fluid.pigments.all { dye -> dye.all { it in 0f..1f } })
                 assertTrue(fluid.fibers.all { it in 0f..1f })
                 assertTrue(fluid.flecks.all { it in 0f..1f })
+                assertTrue(fluid.fleckLight.all { it in 0f..1f })
             }
         }
     }

@@ -65,12 +65,29 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
     private val random = Random(seed)
     val flecks = FloatArray(if (width >= 32) 2400 else 640) { random.nextFloat() }
     private val momentum = FloatArray(flecks.size)
+    val fleckLight = FloatArray(flecks.size / 2)
+    // At most two physics steps separate published frames. A byte also
+    // distinguishes particles that leave and re-enter on consecutive steps.
+    val fleckGeneration = ByteArray(fleckLight.size)
     val exchangedMass = DoubleArray(pigments.size)
 
     init {
         // Start midway through a pour. The same continuous source supplies both inlets.
         interior { i, x, y -> source(i, x, y) }
         composition()
+        for (index in fleckLight.indices) {
+            val x = 1f + flecks[2 * index] * (width - 3)
+            val y = 1f + flecks[2 * index + 1] * (height - 3)
+            fleckLight[index] = fleckOpacity(index, fleckDeposit(x, y))
+        }
+    }
+
+    private fun fleckDeposit(x: Float, y: Float) = (sample(interfaceStrength, x, y) * 1.65f).coerceAtMost(1f)
+
+    private fun fleckOpacity(index: Int, deposit: Float): Float = when (index % 20) {
+        in 0..6 -> .20f + .28f * deposit
+        in 7..17 -> .24f + .70f * deposit
+        else -> .32f + .38f * deposit
     }
 
     private fun source(i: Int, x: Int, y: Int) {
@@ -137,6 +154,7 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
                 peakLag = maxOf(peakLag, outflow(lagX, lagY, i))
             }
             carryDetails()
+            carryFlecks()
             pigments.forEachIndexed { index, dye ->
                 val thick = viscosity[index]
                 val mobility = 1.15f - .37f * thick
@@ -211,33 +229,48 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
             folds[i] = nextFolds[i] + .075f * laplacian(nextFolds, i)
             fresh[i] = nextFresh[i]
         }
+    }
+
+    private fun carryFlecks() {
         for (k in flecks.indices step 2) {
             val x = 1f + flecks[k] * (width - 3)
             val y = 1f + flecks[k + 1] * (height - 3)
             val i = y.toInt() * width + x.toInt()
             val dx = sample(flowX, x, y)
             val dy = sample(flowY, x, y)
-            // Per twenty grains: ten suspended, seven drawn into seams, three coarse.
-            val group = k / 2 % 20
-            val response = if (group < 10) 1f else .12f
+            // Seven grains follow the carrier, eleven collect along interfaces,
+            // and two heavier flakes lag behind the current.
+            val index = k / 2
+            val group = index % 20
+            val response = when {
+                group < 7 -> 1f
+                group < 18 -> .42f
+                else -> .16f
+            }
             momentum[k] += response * (dx - momentum[k])
             momentum[k + 1] += response * (dy - momentum[k + 1])
-            val mobility = when (group) {
-                in 0..9 -> 1f
-                in 10..16 -> .74f
-                else -> .095f * (1f - hold[i])
-            }
-            var peak = 0f
-            for (dye in pigments) peak = maxOf(peak, dye[i])
-            val edge = maxOf(interfaceStrength[i], 1f - kotlin.math.abs(peak - .5f) * 4f)
+            val deposit = fleckDeposit(x, y)
             val wall = minOf(x - 1f, width - 2f - x, y - 1f, height - 2f - y)
             val lift = (release + dx * dx + dy * dy).coerceIn(0f, 1f)
             val drag = (1f - wall * .4f).coerceAtLeast(0f) * .8f
-            val speed = (mobility + (1f - mobility) * lift * (if (group >= 17) .38f else .78f)) *
-                (1f - maxOf(.81f * edge, drag) * (1f - lift))
-            val capture = if (group in 10..16) .15f * (1f - lift) else 0f
-            val pullX = capture * (interfaceStrength[i + 1] - interfaceStrength[i - 1])
-            val pullY = capture * (interfaceStrength[i + width] - interfaceStrength[i - width])
+            // Vary drift and attraction within each seam so neighbouring
+            // grains do not converge onto the same trajectory.
+            val mobility = when {
+                group < 7 -> 1f
+                group < 18 -> .9f - .22f * deposit + .012f * (group - 12)
+                else -> .34f - .18f * hold[i]
+            }
+            val speed = (mobility + (1f - mobility) * lift * .75f) * (1f - drag * (1f - lift))
+            var pullX = 0f
+            var pullY = 0f
+            if (group in 7..17) {
+                // A centred gradient avoids snapping to the nearest grid node.
+                val capture = (.20f + .024f * (group - 7)) * (1f - .75f * lift)
+                pullX = capture * (sample(interfaceStrength, x + .75f, y) - sample(interfaceStrength, x - .75f, y))
+                pullY = capture * (sample(interfaceStrength, x, y + .75f) - sample(interfaceStrength, x, y - .75f))
+            }
+            val target = fleckOpacity(index, deposit)
+            fleckLight[index] += .35f * (target - fleckLight[index])
             flecks[k] += (momentum[k] * speed + pullX) / (width - 3)
             flecks[k + 1] += (momentum[k + 1] * speed + pullY) / (height - 3)
             if (flecks[k] !in 0f..1f || flecks[k + 1] !in 0f..1f) {
@@ -247,6 +280,8 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
                 val fy = if (bottom) 1f else side
                 flecks[k] = if (current.corner in 1..2) 1f - fx else fx
                 flecks[k + 1] = if (current.corner >= 2) 1f - fy else fy
+                fleckGeneration[index]++
+                fleckLight[index] = 0f
                 momentum[k] = 0f
                 momentum[k + 1] = 0f
             }
@@ -508,6 +543,38 @@ internal class PaintFluid(val width: Int, val height: Int, seed: Int) {
 internal fun inkElapsed(delta: Float): Float =
     ((if (delta < -31f) delta + 32f else delta) / FLUID_BASE_FLOW_SPEED).coerceIn(0f, .10f)
 
+
+// Publish position and brightness together. Rendering never reads a live solver array.
+internal class InkFleckFrame(fluid: PaintFluid) {
+    val positions = fluid.flecks.copyOf()
+    val light = fluid.fleckLight.copyOf()
+    val generation = fluid.fleckGeneration.copyOf()
+
+    fun capture(fluid: PaintFluid) {
+        fluid.flecks.copyInto(positions)
+        fluid.fleckLight.copyInto(light)
+        fluid.fleckGeneration.copyInto(generation)
+    }
+
+    inline fun drawFrom(
+        previous: InkFleckFrame,
+        blend: Float,
+        count: Int = light.size,
+        draw: (Float, Float, Float) -> Unit
+    ) {
+        for (index in 0 until count) {
+            val i = index * 2
+            // A recycled grain can already be bright again after two steps.
+            val recycled = generation[index] != previous.generation[index]
+            val t = if (recycled) 1f else blend
+            val x = previous.positions[i] + (positions[i] - previous.positions[i]) * t
+            val y = previous.positions[i + 1] + (positions[i + 1] - previous.positions[i + 1]) * t
+            val start = if (recycled) 0f else previous.light[index]
+            val opacity = start + (light[index] - start) * blend
+            draw(x, y, opacity * inkFleckFade(x, y))
+        }
+    }
+}
 
 // A particle reaches zero opacity before its position wraps to an inlet.
 internal fun inkFleckFade(x: Float, y: Float): Float {

@@ -72,7 +72,8 @@ half4 main(float2 fragCoord) {
     // Anchor the fine structure in transported material coordinates.
     float2 fold = p * 0.32 + float2(tracer + 0.48 * under, veil - 0.37 * tracer);
     fold += float2(0.10, -0.16) * strain;
-    float bend = inkNoise(fold * 2.75).r - 0.5;
+    half3 broadNoise = inkNoise(fold * 2.75);
+    float bend = broadNoise.r - 0.5;
     half3 foldsNoise = inkNoise(fold * float2(12.0, 6.5));
     float mottle = foldsNoise.r - 0.5;
     half3 a = dyeAt(coord);
@@ -114,7 +115,7 @@ half4 main(float2 fragCoord) {
         dot(b, half3(-0.19, 0.23, -0.33)));
     float across = 0.55 * tracer + 0.31 * veil + 0.41 * strand + 0.16 * under
         + 0.13 * strain + 0.037 * mottle;
-    float clouds = inkNoise(float2(under, tracer) * 4.7 + fold * 0.8).r;
+    float clouds = broadNoise.b;
     half3 lower = mix(ink1, ink7, half(under + 0.5));
     half3 upper = mix(ink3, ink5, half(veil + 0.5));
     float layerOpacity = 1.0 - 0.65 * max(seam, smoothstep(0.48, 0.90, dominance));
@@ -139,14 +140,12 @@ half4 main(float2 fragCoord) {
     half fiber = mix(half(0.5), foldsNoise.g, half(resolve));
     half silk = mix(half(0.5), foldsNoise.b, half(resolve));
     float band = abs(fract(across * 2.12 + 0.37 * bend + 0.17 * mineral) - 0.5);
-    // Resolve narrow metallic strands at the shading buffer's pixel footprint.
+    // Break the metallic outline into pockets along the fold.
     float aa = inkGeometry.y * (0.80 + 0.80 * strain);
-    float dust = 1.0 - smoothstep(0.012, 0.079 + aa, band);
-    float threadWidth = 0.021 + aa;
-    float thread = (1.0 - smoothstep(0.0, threadWidth, band)) * (0.021 / threadWidth);
-    float deposit = (dust * (0.11 + 0.38 * fiber) + thread * 0.46)
-        * smoothstep(0.14, 0.75, mineral + 0.14 * silk);
-    float shadow = 1.0 - smoothstep(0.0, 0.064, abs(band - 0.093));
+    float dust = 1.0 - smoothstep(0.012, 0.105 + aa, band);
+    float pockets = smoothstep(0.36, 0.82, mineral + 0.42 * (silk - 0.5));
+    float deposit = dust * (0.11 + 0.31 * fiber) * pockets;
+    float shadow = pockets * (1.0 - smoothstep(0.0, 0.064, abs(band - 0.105)));
     float light = 0.28 * strand + 0.13 * mottle + 0.068 * (fiber - 0.5)
                 + 0.075 * (silk - 0.5) - 0.09 * shadow;
     // Two nested bands follow the pigment interface. Material coordinates
@@ -165,10 +164,20 @@ half4 main(float2 fragCoord) {
     half3 metal = mix(half3(1.0, 0.76, 0.36), uShimmerAccent.rgb, half(0.19));
     float edge = clamp(1.0 - float(dot(a,a) + dot(b,b) + dot(c,c)) /
         max(0.01, float(mass * mass)), 0.0, 1.0);
+    // The fine gold has its own moving coordinates. Isolate small peaks
+    // against the prefiltered channel and soften them in reduced buffers.
+    float2 drift = float2(tracer + 0.28 * strand, veil - 0.23 * tracer);
+    half3 flakes = inkNoise(drift * float2(76.0, 54.0));
+    float sparks = smoothstep(0.025, 0.33, float(flakes.r - flakes.g));
+    // Soften only the brightest peaks on tightly stretched folds.
+    sparks -= 0.55 * stretch * max(sparks - 0.55, 0.0);
+    float cluster = (0.38 + 0.62 * pockets) * (0.19 + 0.54 * boundary + 0.27 * dust);
+    float powder = cluster * mix(0.10, sparks, resolve) * (0.15 + 0.16 * body);
     float suspension = smoothstep(0.46, 0.93, mineral) * (0.21 + 0.55 * mottle + 0.30 * clouds);
     float seams = deposit * (0.55 + 1.25 * strain) + edge * strain * fiber;
     float pearl = smoothstep(0.40, 0.94, silk) * strain * (0.45 + veil);
-    mesh = mix(mesh, metal, half(detail * (0.40 * suspension * 0.31 + 0.43 * seams * 1.28)));
+    float gold = detail * (0.108 * suspension + 0.50 * seams + powder);
+    mesh = mix(mesh, metal, half(min(gold, 0.82)));
     mesh += half3(0.065, 0.082, 0.088) * half(detail * pearl);
     mesh += metal * half(detail * deposit * 0.36 * uPearl);
     half luma = dot(mesh, half3(0.299, 0.587, 0.114));
