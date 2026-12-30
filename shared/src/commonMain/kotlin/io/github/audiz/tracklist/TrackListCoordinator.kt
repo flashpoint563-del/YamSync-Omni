@@ -113,6 +113,7 @@ class TrackListCoordinator(
     private var popularNextPage: Int = 0
     private val popularPageSize: Int = 50
 
+    var isTvQueue = false
     var isBrowsingPreview = false
     var viewedUserPlaylist by mutableStateOf<PlaylistInfo?>(null)
         private set
@@ -221,6 +222,14 @@ class TrackListCoordinator(
         allTrackIds = allIds.ifEmpty { tracks.map { it.id } }
         currentOffset = loadedTracks.size
         canLoadMore = currentOffset < allTrackIds.size
+    }
+
+    fun updateTvQueue(tracks: List<FullTrackInfo>) {
+        if (!isTvQueue) return
+        loadedTracks.clear()
+        loadedTracks.addAll(tracks)
+        allTrackIds = tracks.map { it.id }
+        currentOffset = tracks.size
     }
 
     fun removeTrack(trackId: String) {

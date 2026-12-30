@@ -79,6 +79,7 @@ import io.github.audiz.ui.HomeHub
 import io.github.audiz.ui.PlaylistsDialog
 import io.github.audiz.ui.AddToPlaylistDialog
 import io.github.audiz.ui.LogsDialog
+import io.github.audiz.api.TvCommand
 import io.github.audiz.ui.PlayerBar
 import io.github.audiz.ui.PlayerBarState
 import io.github.audiz.ui.PlayerBarActions
@@ -448,7 +449,7 @@ fun App() {
             } else null
             val uiPosition = { hiddenPositionMs ?: searchViewModel.playerPositionMs }
 
-            val playerBarState = PlayerBarState(
+            val localPlayerState = PlayerBarState(
                 trackTitle = displayTitle,
                 artistName = if (displayArtist.isBlank() && searchViewModel.playerTrackId != null) {
                     "Неизвестный исполнитель"
@@ -506,7 +507,7 @@ fun App() {
                 isLocalSubstituted = isLocalSubstituted
             )
 
-            val playerBarActions = PlayerBarActions(
+            val localPlayerActions = PlayerBarActions(
                 onVolumeChange = { searchViewModel.changeVolume(it) },
                 onPlayPause = { searchViewModel.togglePlayPause() },
                 onStop = { searchViewModel.stopPlayback() },
@@ -581,7 +582,7 @@ fun App() {
                                     albumId = albumId,
                                     title = displayTitle,
                                     artist = displayArtist,
-                                    coverUri = playerBarState.coverUri
+                                    coverUri = localPlayerState.coverUri
                                 )
                             }
                         }
@@ -625,7 +626,7 @@ fun App() {
                     equalizerInitialTab = 0
                     showEqualizerDialog = true
                 },
-                onOpenQueue = if (searchViewModel.loadedTracks.isNotEmpty() || (searchViewModel.isWaveMode && searchViewModel.waveTracks.isNotEmpty())) {
+                onOpenQueue = if (searchViewModel.selectedTv != null || searchViewModel.loadedTracks.isNotEmpty() || (searchViewModel.isWaveMode && searchViewModel.waveTracks.isNotEmpty())) {
                     {
                         if (isMobileUi) {
                             searchViewModel.openQueueView(TracksListOrigin.MOBILE_PLAYER)
@@ -692,6 +693,10 @@ fun App() {
                 livePositionProvider = { searchViewModel.getLivePlaybackPositionMs() },
                 positionStateProvider = uiPosition
             )
+            val (playerBarState, playerBarActions) = io.github.audiz.ui.tvPlayer(
+                searchViewModel, inkLimits.visible, searchViewModel.currentAccessToken,
+                localPlayerState, localPlayerActions
+            ) { trackForPlaylistDialog = it }
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val density = androidx.compose.ui.platform.LocalDensity.current
@@ -813,7 +818,7 @@ fun App() {
             val tracksHazeState = remember { HazeState() }
             val fullPlayerHazeState = remember { HazeState() }
             var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
-            val fallbackBottomOverlayDp = miniPlayerAreaHeightDp + (if (searchViewModel.isWaveMode) 36.dp else 0.dp)
+            val fallbackBottomOverlayDp = miniPlayerAreaHeightDp + (if (playerBarState.isWave || playerBarState.isTv) 36.dp else 0.dp)
             val measuredBottomOverlayDp = if (bottomOverlayHeightPx > 0) {
                 with(density) { bottomOverlayHeightPx.toDp() }
             } else fallbackBottomOverlayDp
@@ -843,8 +848,12 @@ fun App() {
                     searchViewModel.activeBrowsedFolderPath = targetPath
                     updateShowPlaylistsDialog(true)
                 } else if (isBackGoingToMobilePlayer) {
-                    searchViewModel.isTracksListVisible = false
-                    searchViewModel.tracksListOrigin = TracksListOrigin.HOME
+                    if (searchViewModel.trackListCoordinator.isTvQueue) {
+                        searchViewModel.closeArtistTracks()
+                    } else {
+                        searchViewModel.isTracksListVisible = false
+                        searchViewModel.tracksListOrigin = TracksListOrigin.HOME
+                    }
                     updateMobilePlayerExpanded(true)
                 } else {
                     searchViewModel.closeArtistTracks()
@@ -1220,15 +1229,15 @@ fun App() {
                                                 onWaveClick = { wave ->
                                                     searchViewModel.startThematicWave(wave.title, wave.seeds)
                                                 },
-                                                playingTrackId = searchViewModel.playerTrackId,
-                                                isPlaying = searchViewModel.playerIsPlaying,
-                                                isPaused = searchViewModel.playerIsPaused,
+                                                playingTrackId = playerBarState.trackId,
+                                                isPlaying = playerBarState.isPlaying,
+                                                isPaused = playerBarState.isPaused,
                                                 playbackPositionMs = 0L,
-                                                playbackPositionProvider = uiPosition,
-                                                playbackDurationMs = searchViewModel.playerDurationMs,
-                                                onTogglePlayPause = { searchViewModel.togglePlayPause() },
-                                                onStopPlayback = { searchViewModel.stopPlayback() },
-                                                onSeek = { searchViewModel.seekPlayer(it) },
+                                                playbackPositionProvider = playerBarActions.positionStateProvider ?: uiPosition,
+                                                playbackDurationMs = playerBarState.durationMs,
+                                                onTogglePlayPause = playerBarActions.onPlayPause,
+                                                onStopPlayback = playerBarActions.onStop,
+                                                onSeek = playerBarActions.onSeek,
                                                 isTrackDownloaded = { artist, title -> searchViewModel.isTrackDownloaded(artist, title) },
                                                 isTrackInPlaylist = { searchViewModel.isTrackInAnyPlaylist(it) },
                                                 onDeleteTrack = { trackId, trackTitle, artistName ->
@@ -1398,7 +1407,7 @@ fun App() {
                                 actions = playerBarActions,
                                 onDismiss = {},
                                 enableBackHandler = false,
-                                queueTracks = searchViewModel.activeQueueTracks,
+                                queueTracks = searchViewModel.tvQueueTracks ?: searchViewModel.activeQueueTracks,
                                 modifier = previewModifier
                             )
                         } else {
@@ -1615,7 +1624,7 @@ fun App() {
                                     },
                                     morphProgressProvider = liquidMorphProgressProvider,
                                     collapsedTravelPx = dejaVuCollapsedTravelPx,
-                                    queueTracks = searchViewModel.activeQueueTracks,
+                                    queueTracks = searchViewModel.tvQueueTracks ?: searchViewModel.activeQueueTracks,
                                     onSelectQueueTrack = { track ->
                                         searchViewModel.playTrackFromActiveQueue(track)
                                     }
@@ -1839,7 +1848,7 @@ fun App() {
             if (showSleepTimerDialog) {
                 SleepTimerDialog(
                     state = searchViewModel.sleepTimerState,
-                    coverUri = resolvedCoverUri,
+                    coverUri = playerBarState.coverUri,
                     onRememberDuration = searchViewModel::rememberSleepDuration,
                     onExtend = searchViewModel::extendSleepTimer,
                     onFinishTrackChange = searchViewModel::setSleepTimerFinishTrack,
@@ -2420,6 +2429,7 @@ private fun TracksScreenLayer(
     }
 
     val renderTracksList: @Composable (Dp, Dp, Modifier) -> Unit = { topPad, bottomPad, listModifier ->
+        val tv = searchViewModel.selectedTv
         ArtistTracksList(
             tracks = tracks,
             canLoadMore = coordinator.canLoadMore,
@@ -2434,14 +2444,23 @@ private fun TracksScreenLayer(
             onPlayTrack = { trackId, trackTitle, artistName ->
                 searchViewModel.playTrackFromDisplayedList(trackId, trackTitle, artistName)
             },
-            playingTrackId = searchViewModel.playerTrackId,
-            isPlaying = searchViewModel.playerIsPlaying,
-            isPaused = searchViewModel.playerIsPaused,
+            playingTrackId = tv?.trackId ?: searchViewModel.playerTrackId,
+            isPlaying = tv?.paused?.not() ?: searchViewModel.playerIsPlaying,
+            isPaused = tv?.paused ?: searchViewModel.playerIsPaused,
             playbackPositionMs = 0L,
-            playbackDurationMs = searchViewModel.playerDurationMs,
-            onTogglePlayPause = { searchViewModel.togglePlayPause() },
-            onStopPlayback = { searchViewModel.stopPlayback() },
-            onSeek = { pos -> searchViewModel.seekPlayer(pos) },
+            playbackDurationMs = tv?.duration ?: searchViewModel.playerDurationMs,
+            onTogglePlayPause = {
+                if (tv == null) searchViewModel.togglePlayPause()
+                else searchViewModel.tvRemote.send(tv, TvCommand.Pause(!tv.paused))
+            },
+            onStopPlayback = {
+                if (tv == null) searchViewModel.stopPlayback()
+                else searchViewModel.tvRemote.send(tv, TvCommand.Pause(true))
+            },
+            onSeek = { pos ->
+                if (tv == null) searchViewModel.seekPlayer(pos)
+                else searchViewModel.tvRemote.send(tv, TvCommand.Seek(pos))
+            },
             totalTracksCount = coordinator.totalTracksCount,
             isLoading = isCoordLoading,
             isLoadingAllPages = coordinator.isLoadingAllPages,

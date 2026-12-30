@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -414,6 +416,19 @@ fun DejaVuFullPlayerSheet(
                                                 tint = if (state.isSleepTimerActive) Color(0xFFB36B00) else DejaVuColors.SilverGlyph,
                                                 modifier = Modifier.size(16.dp)
                                             )
+                                        }
+                                    }
+                                    if (actions.onDevices != null) {
+                                        WinampTitleIconButton(
+                                            onClick = actions.onDevices,
+                                            contentDescription = "Устройства воспроизведения",
+                                            buttonSize = titleButtonSize,
+                                            touchWidth = titleTouchWidth,
+                                            touchHeight = titleBarHeight
+                                        ) {
+                                            Icon(if (state.isTv) Icons.Filled.Tv else Icons.Filled.Smartphone, "Устройства воспроизведения",
+                                                tint = if (state.isTv) Color(0xFFB36B00) else DejaVuColors.SilverGlyph,
+                                                modifier = Modifier.size(16.dp))
                                         }
                                     }
                                     if (actions.onConfigClick != null) {

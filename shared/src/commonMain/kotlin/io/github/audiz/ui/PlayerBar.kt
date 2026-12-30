@@ -81,6 +81,7 @@ data class PlayerBarState(
     val sleepTimerWaitingForTrackEnd: Boolean = false,
     val activeLocalMatch: LocalTrackResolution? = null,
     val isLocalSubstituted: Boolean = false,
+    val isTv: Boolean = false,
 )
 
 /**
@@ -118,6 +119,7 @@ data class PlayerBarActions(
     val onOpenArtist: (() -> Unit)? = null,
     val onOpenAlbum: (() -> Unit)? = null,
     val onSelectTrackSource: (() -> Unit)? = null,
+    val onDevices: (() -> Unit)? = null,
 )
 
 /**
@@ -535,6 +537,14 @@ fun DesktopPlayerBar(
                         }
 
                         if (containerWidth >= 340.dp) {
+                            if (actions.onDevices != null) {
+                                OutlineIconButton(
+                                    icon = Icons.Filled.Tv,
+                                    contentDescription = "Устройства воспроизведения",
+                                    size = standardButtonSize,
+                                    onClick = actions.onDevices
+                                )
+                            }
                             OutlineIconButton(
                                 icon = Icons.Filled.Settings,
                                 contentDescription = "Settings",

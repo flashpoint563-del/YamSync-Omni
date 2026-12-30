@@ -103,7 +103,7 @@ class YnisonService(private val client: HttpClient) {
                     for (frame in incoming) {
                         if (frame is Frame.Text) {
                             val text = frame.readText()
-                            println("YnisonService: Ответ редиректора: $text")
+                            // Never log the redirect ticket.
                             try {
                                 val json = Json { ignoreUnknownKeys = true }
                                 val root = json.parseToJsonElement(text).jsonObject
@@ -136,8 +136,54 @@ class YnisonService(private val client: HttpClient) {
         return result
     }
 
+    internal suspend fun stateSocket(
+        token: String,
+        userId: String,
+        deviceId: String,
+        redirect: RedirectInfo,
+        remote: Boolean,
+        block: suspend DefaultClientWebSocketSession.() -> Unit
+    ) {
+        val authHeader = if (token.startsWith("OAuth ", ignoreCase = true)) token else "OAuth $token"
+
+        val metadataJson = buildJsonObject {
+            put("Ynison-Device-Id", deviceId)
+            put("Ynison-Redirect-Ticket", redirect.redirectTicket)
+            put("Ynison-Session-Id", redirect.sessionId)
+            put("Ynison-Device-Info", "{\"app_name\":\"Chrome\",\"app_version\":\"131.0.0.0\",\"type\":1}")
+            put("X-Yandex-Music-Multi-Auth-User-Id", userId)
+        }.toString()
+
+        val encodedMetadata = rfc3986Encode(metadataJson)
+        val protocolHeader = "Bearer, v2, $encodedMetadata"
+        val stateUrl = "wss://${redirect.host}/ynison_state.YnisonStateService/PutYnisonState"
+
+        println("YnisonService: Подключение к $stateUrl...")
+
+        val rid = generateUuid()
+        val versionLong = 5898445453701648000L
+
+        // Shadow sessions can read the queue but the TV ignores their controls.
+        // A remote must register without claiming playback or becoming a player.
+        val updateStatePayload = """{"update_full_state":{"player_state":{"player_queue":{"current_playable_index":-1,"entity_id":"","entity_type":"VARIOUS","playable_list":[],"options":{"repeat_mode":"NONE"},"shuffle_optional":null,"entity_context":"BASED_ON_ENTITY_BY_DEFAULT","version":{"device_id":"$deviceId","version":$versionLong,"timestamp_ms":0},"from_optional":"","initial_entity_optional":null,"adding_options_optional":null,"queue":null},"status":{"duration_ms":0,"paused":true,"playback_speed":1,"progress_ms":0,"version":{"device_id":"$deviceId","version":$versionLong,"timestamp_ms":0}},"player_queue_inject_optional":null},"device":{"volume":0.5399999999999998,"capabilities":{"can_be_player":${!remote},"can_be_remote_controller":$remote,"volume_granularity":20},"info":{"app_name":"Chrome","app_version":"131.0.0.0","title":"${if (remote) "YamSync" else "Browser Chrome"}","device_id":"$deviceId","type":"WEB"},"volume_info":{"volume":0.5399999999999998,"version":null},"is_shadow":${!remote}},"is_currently_active":false,"sync_state_from_eov_optional":null},"rid":"$rid","player_action_timestamp_ms":0,"activity_interception_type":"DO_NOT_INTERCEPT_BY_DEFAULT"}"""
+
+        client.webSocket(
+            urlString = stateUrl,
+            request = {
+                header("Origin", ORIGIN)
+                header("User-Agent", BASE_USER_AGENT)
+                header("Authorization", authHeader)
+                header("Sec-WebSocket-Protocol", protocolHeader)
+            }
+        ) {
+            println("YnisonService: Соединение установлено. Отправка update_full_state...")
+            send(Frame.Text(updateStatePayload))
+            block()
+        }
+    }
+
     /**
-     * Шаг 2 & 3: Подключение к PutYnisonState и извлечение session_id Моей волны
+     * Fetch the radio session from the first matching state.
      */
     suspend fun getWaveSessionId(
         token: String,
@@ -155,43 +201,10 @@ class YnisonService(private val client: HttpClient) {
         }
         lastYnisonHost = redirect.host
 
-        val authHeader = if (token.startsWith("OAuth ", ignoreCase = true)) token else "OAuth $token"
-
-        val metadataJson = buildJsonObject {
-            put("Ynison-Device-Id", deviceId)
-            put("Ynison-Redirect-Ticket", redirect.redirectTicket)
-            put("Ynison-Session-Id", redirect.sessionId)
-            put("Ynison-Device-Info", "{\"app_name\":\"Chrome\",\"app_version\":\"131.0.0.0\",\"type\":1}")
-            put("X-Yandex-Music-Multi-Auth-User-Id", userId)
-        }.toString()
-
-        val encodedMetadata = rfc3986Encode(metadataJson)
-        val protocolHeader = "Bearer, v2, $encodedMetadata"
-        val stateUrl = "wss://${redirect.host}/ynison_state.YnisonStateService/PutYnisonState"
-
-        println("YnisonService: Подключение к $stateUrl...")
         var waveSessionId: String? = null
-
-        val rid = generateUuid()
-        val versionLong = 5898445453701648000L
-
-        // Запрос initial full state
-        val updateStatePayload = """{"update_full_state":{"player_state":{"player_queue":{"current_playable_index":-1,"entity_id":"","entity_type":"VARIOUS","playable_list":[],"options":{"repeat_mode":"NONE"},"shuffle_optional":null,"entity_context":"BASED_ON_ENTITY_BY_DEFAULT","version":{"device_id":"$deviceId","version":$versionLong,"timestamp_ms":0},"from_optional":"","initial_entity_optional":null,"adding_options_optional":null,"queue":null},"status":{"duration_ms":0,"paused":true,"playback_speed":1,"progress_ms":0,"version":{"device_id":"$deviceId","version":$versionLong,"timestamp_ms":0}},"player_queue_inject_optional":null},"device":{"volume":0.5399999999999998,"capabilities":{"can_be_player":true,"can_be_remote_controller":false,"volume_granularity":20},"info":{"app_name":"Chrome","app_version":"131.0.0.0","title":"Browser Chrome","device_id":"$deviceId","type":"WEB"},"volume_info":{"volume":0.5399999999999998,"version":null},"is_shadow":true},"is_currently_active":false,"sync_state_from_eov_optional":null},"rid":"$rid","player_action_timestamp_ms":0,"activity_interception_type":"DO_NOT_INTERCEPT_BY_DEFAULT"}"""
-
         try {
             val timeoutRes = withTimeoutOrNull(4_000L) {
-                client.webSocket(
-                    urlString = stateUrl,
-                    request = {
-                        header("Origin", ORIGIN)
-                        header("User-Agent", BASE_USER_AGENT)
-                        header("Authorization", authHeader)
-                        header("Sec-WebSocket-Protocol", protocolHeader)
-                    }
-                ) {
-                    println("YnisonService: Соединение установлено. Отправка update_full_state...")
-                    send(Frame.Text(updateStatePayload))
-
+                stateSocket(token, userId, deviceId, redirect, remote = false) {
                     for (frame in incoming) {
                         if (frame is Frame.Text) {
                             val text = frame.readText()

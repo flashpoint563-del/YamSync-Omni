@@ -625,12 +625,11 @@ fun LiquidGlassFullPlayerSheet(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
@@ -640,6 +639,10 @@ fun LiquidGlassFullPlayerSheet(
                             )
                         }
 
+                        // Match the width of the actions on the right so the badge stays on the screen axis.
+                        if (actions.onDevices != null && actions.onConfigClick != null) {
+                            Spacer(Modifier.width(48.dp))
+                        }
                         val isThematicWave = state.isWave && !state.waveTitle.isNullOrBlank() && !state.waveTitle.equals("Моя Волна", ignoreCase = true)
                         val contextLabel = when {
                             isThematicWave -> "МОЯ ВОЛНА • ${state.waveTitle}"
@@ -651,7 +654,7 @@ fun LiquidGlassFullPlayerSheet(
                         // 💎 Стеклянный статус-бейдж в шапке (тап по «Моей Волне» открывает Темы волны)
                         Box(
                             modifier = Modifier
-                                .weight(1f, fill = false)
+                                .weight(1f)
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -755,10 +758,19 @@ fun LiquidGlassFullPlayerSheet(
                             }
                         }
 
+                        if (actions.onDevices != null) {
+                            IconButton(onClick = actions.onDevices, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    if (state.isTv) Icons.Filled.Tv else Icons.Filled.Smartphone,
+                                    "Устройства воспроизведения",
+                                    tint = if (state.isTv) MaterialTheme.colorScheme.primary else headerIcon
+                                )
+                            }
+                        }
                         if (actions.onConfigClick != null) {
                             IconButton(
                                 onClick = { actions.onConfigClick.invoke() },
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
@@ -767,8 +779,8 @@ fun LiquidGlassFullPlayerSheet(
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
-                        } else {
-                            Spacer(modifier = Modifier.size(44.dp))
+                        } else if (actions.onDevices == null) {
+                            Spacer(modifier = Modifier.size(48.dp))
                         }
                     }
                 }
@@ -1253,8 +1265,8 @@ fun LiquidGlassFullPlayerSheet(
                         )
                     }
 
-                    // 2. Эквалайзер (ViPER DSP)
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    // DSP affects only the local audio output.
+                    if (!state.isTv) Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         LiquidActionBarButton(
                             icon = Icons.Default.Tune,
                             contentDescription = "Эквалайзер",

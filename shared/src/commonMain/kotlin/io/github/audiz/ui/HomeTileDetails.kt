@@ -110,10 +110,10 @@ internal fun ExpandedHomeTile(
 
 @Composable
 internal fun HomeWaveTile(viewModel: SearchViewModel, modifier: Modifier, themes: () -> Unit, retro: Boolean) {
-    val active = viewModel.isWaveMode && (viewModel.playerIsPlaying || viewModel.playerIsPaused)
-    val playing = active && viewModel.playerIsPlaying
+    val active = viewModel.waveTileActive
+    val playing = viewModel.waveTilePlaying
     val shape = RoundedCornerShape(if (retro) 5.dp else 22.dp)
-    val cover = if (active) rememberCoverBitmap(viewModel.activeWaveTrack?.effectiveCoverUri ?: viewModel.playerCoverUri, 400) else null
+    val cover = if (active) rememberCoverBitmap(viewModel.waveTileTrack?.effectiveCoverUri ?: viewModel.playerCoverUri, 400) else null
     BoxWithConstraints(modifier.clip(shape).background(if (retro) Color(0xff20252b) else Color(0xff584397))
         .clickable(onClick = themes), contentAlignment = Alignment.Center) {
         if (cover != null) Image(cover, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
@@ -128,10 +128,10 @@ internal fun HomeWaveTile(viewModel: SearchViewModel, modifier: Modifier, themes
                     .padding(horizontal = 8.dp, vertical = 3.dp), color = Color.White,
                     style = MaterialTheme.typography.labelSmall, maxLines = 1)
             } else Text("Моя волна", color = Color.White, style = MaterialTheme.typography.titleSmall)
-            if (tall || (wide && showThemes)) Text(viewModel.currentWaveTitle ?: "Персональная",
+            if (tall || (wide && showThemes)) Text(viewModel.waveTileTitle ?: "Персональная",
                 Modifier.padding(horizontal = 8.dp), color = Color.White, maxLines = if (tall) 2 else 1,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-            if (active && tall) Text(viewModel.activeWaveTrack?.title.orEmpty(), Modifier.padding(8.dp),
+            if (active && tall) Text(viewModel.waveTileTrack?.title.orEmpty(), Modifier.padding(8.dp),
                 color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             @Composable fun themesButton() {
                 Text("Все темы", Modifier.clip(RoundedCornerShape(50)).clickable(onClick = themes)

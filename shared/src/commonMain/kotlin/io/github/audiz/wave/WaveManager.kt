@@ -252,6 +252,14 @@ class WaveManager(
     private var pendingWavePlayJob: Job? = null
     private var wavePlayRequestId: Long = 0L
 
+    internal fun filteredTracks(response: RotorSessionResponse): List<FullTrackInfo> {
+        val candidates = response.sequence.mapNotNull { it.track }
+            .filterNot { isTrackDisliked(it.id) }
+            .distinctBy { it.id }
+        if (shouldSkipAiTracks()) prefetchWaveTracksAi(candidates)
+        return candidates.filterNot { isAiConfirmed(it) }
+    }
+
     private fun shouldSkipAiTracks(): Boolean = isSkipAiTracksEnabled()
 
     private fun isAiConfirmed(track: FullTrackInfo): Boolean =

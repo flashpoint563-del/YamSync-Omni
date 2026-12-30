@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -251,6 +252,18 @@ fun DejaVuMiniPlayerBar(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (state.isTv && actions.onDevices != null) {
+                    WinampSilverButton(
+                        onClick = actions.onDevices,
+                        enabled = !isMorphing,
+                        modifier = Modifier.width(48.dp),
+                        minHeight = 48.dp,
+                        faceVerticalInset = 12.dp,
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Icon(Icons.Filled.Tv, "Устройства воспроизведения", modifier = Modifier.size(16.dp))
+                    }
+                }
                 if (state.isWave) {
                     var waveMenuOpen by remember { mutableStateOf(false) }
                     Box {

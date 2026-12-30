@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -279,7 +280,18 @@ fun LiquidGlassMiniPlayerBar(
     Column(
         modifier = modifier.fillMaxWidth()
     ) {
-        Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (state.isTv && actions.onDevices != null) {
+                Box(
+                    Modifier.padding(start = 2.dp, end = 4.dp, bottom = 6.dp)
+                        .then(capsuleSurface)
+                        .clickable(enabled = !isHiddenForMorph, onClick = actions.onDevices)
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Tv, "Устройства воспроизведения", Modifier.size(16.dp), tint = contentColor)
+                }
+            }
             androidx.compose.animation.AnimatedVisibility(
                 visible = state.isWave,
                 enter = fadeIn(tween(220)) + expandVertically(expandFrom = Alignment.Bottom),
@@ -351,7 +363,8 @@ fun LiquidGlassMiniPlayerBar(
                     }
                 }
             }
-            SleepTimerCapsule(state, actions, Modifier.align(Alignment.CenterEnd), capsuleSurface, readMorphProgress)
+            Spacer(Modifier.weight(1f))
+            SleepTimerCapsule(state, actions, Modifier, capsuleSurface, readMorphProgress)
         }
 
         Box(

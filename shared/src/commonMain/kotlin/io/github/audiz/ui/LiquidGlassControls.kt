@@ -248,6 +248,7 @@ fun GlassDialogHeader(
     iconTint: Color = MaterialTheme.colorScheme.primary,
     subtitleColor: Color = Color.White.copy(alpha = 0.66f),
     showDragHandle: Boolean = false,
+    titleMaxLines: Int = 1,
     leadingContent: @Composable (() -> Unit)? = null,
     trailingContent: @Composable (RowScope.() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null
@@ -365,7 +366,7 @@ fun GlassDialogHeader(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    maxLines = 1,
+                    maxLines = titleMaxLines,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!subtitle.isNullOrBlank()) {
@@ -407,6 +408,7 @@ fun GlassFloatingDialogHeader(
     subtitleColor: Color = Color.White.copy(alpha = 0.66f),
     showDragHandle: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    titleMaxLines: Int = 1,
     leadingContent: @Composable (() -> Unit)? = null,
     trailingContent: @Composable (RowScope.() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
@@ -424,6 +426,7 @@ fun GlassFloatingDialogHeader(
             ) {
                 GlassDialogHeader(
                     title = title,
+                    titleMaxLines = titleMaxLines,
                     subtitle = subtitle,
                     icon = icon,
                     iconTint = iconTint,
@@ -455,6 +458,7 @@ fun GlassFloatingDialogHeader(
         ) {
             GlassDialogHeader(
                 title = title,
+                titleMaxLines = titleMaxLines,
                 subtitle = subtitle,
                 icon = icon,
                 iconTint = iconTint,

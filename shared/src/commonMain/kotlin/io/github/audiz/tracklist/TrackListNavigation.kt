@@ -27,7 +27,7 @@ internal class TrackListNavigation<T>(initial: T) {
         else if (previewStack.size >= 2) previewStack[previewStack.lastIndex - 1].key
         else activeKey
 
-    fun browse(list: T, session: LastPlaybackSession) {
+    fun browse(list: T, session: LastPlaybackSession?) {
         previewStack = listOf(Preview(list = list, session = session, key = nextKey++, returnToParent = false))
     }
 
@@ -39,6 +39,8 @@ internal class TrackListNavigation<T>(initial: T) {
 
     fun selectTrackWithDiscarded(): SelectionResult<T>? {
         val selected = previewStack.lastOrNull() ?: return null
+        // Remote queues are previews only and cannot become a saved local session.
+        val session = selected.session ?: return null
         val discarded = buildList {
             add(active)
             for (i in 0 until previewStack.lastIndex) {
@@ -54,7 +56,7 @@ internal class TrackListNavigation<T>(initial: T) {
         active = selected.list
         activeKey = selected.key
         previewStack = emptyList()
-        return SelectionResult(session = selected.session, discarded = discarded, discardedKeys = discardedKeys)
+        return SelectionResult(session = session, discarded = discarded, discardedKeys = discardedKeys)
     }
 
     fun popPreview(): PopResult<T>? {
@@ -88,7 +90,7 @@ internal class TrackListNavigation<T>(initial: T) {
     )
     private data class Preview<T>(
         val list: T,
-        val session: LastPlaybackSession,
+        val session: LastPlaybackSession?,
         val key: Long,
         val returnToParent: Boolean = false
     )

@@ -1,6 +1,9 @@
 package io.github.audiz.auto
 
 import android.content.ComponentName
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -72,6 +75,12 @@ object AndroidMediaRuntime {
             notifyAiStateChanged()
         }
         sharedViewModel = vm
+        // The service reads the selected source directly. Keep the local bridge intact for switching back.
+        vm.viewModelScope.launch {
+            snapshotFlow { vm.selectedTv?.let { it to vm.tvMetadata } }.collect { remote ->
+                notifyStateChanged(appContext, isPlaybackActiveOrPaused = remote != null)
+            }
+        }
         AutoLogger.i("Runtime", "Инициализирован общий SearchViewModel (releaseOnCleared=false)")
         return vm
     }

@@ -699,7 +699,11 @@ class PlaybackManager(
         )
     }
 
-    fun startSleepTimer(minutes: Int, finishAtEndOfTrack: Boolean) {
+    fun startSleepTimer(
+        minutes: Int,
+        finishAtEndOfTrack: Boolean,
+        remoteExpiry: (suspend (Boolean) -> Boolean)? = null
+    ) {
         val clamped = SleepTimerMath.clampMinutes(minutes)
         rememberSleepDuration(clamped)
         sleepTimerJob?.cancel()
@@ -715,6 +719,17 @@ class PlaybackManager(
         sleepTimerJob = scope.launch {
             while (sleepTimerState.isActive && !sleepTimerState.waitingForTrackEnd && sleepTimerState.remainingSeconds > 0L) {
                 delay(1000L)
+                if (remoteExpiry != null && sleepTimerState.remainingSeconds == 1L) {
+                    val finishTrack = sleepTimerState.finishAtEndOfTrack
+                    sleepTimerState = sleepTimerState.copy(remainingSeconds = 0, waitingForTrackEnd = finishTrack)
+                    val stopped = remoteExpiry(finishTrack)
+                    sleepTimerState = sleepTimerState.copy(isActive = false, waitingForTrackEnd = false)
+                    onSleepTimerStatusMessage?.invoke(
+                        if (stopped) "Таймер сна: воспроизведение на ТВ остановлено"
+                        else "Таймер сна: не удалось подтвердить остановку на выбранном ТВ"
+                    )
+                    break
+                }
                 if (!tickSleepTimerOneSecond()) break
             }
         }

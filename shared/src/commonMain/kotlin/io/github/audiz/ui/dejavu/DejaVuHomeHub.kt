@@ -259,9 +259,9 @@ private fun DejaVuWaveHeroModule(
     onOpenThemes: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isPlayingWave = viewModel.isWaveMode && viewModel.playerIsPlaying && !viewModel.playerIsPaused
-    val isWaveActive = viewModel.isWaveMode && (viewModel.playerIsPlaying || viewModel.playerIsPaused)
-    val activeTrack = viewModel.activeWaveTrack
+    val isPlayingWave = viewModel.waveTilePlaying
+    val isWaveActive = viewModel.waveTileActive
+    val activeTrack = viewModel.waveTileTrack
     val waveCoverUri = if (isWaveActive) (activeTrack?.effectiveCoverUri ?: viewModel.playerCoverUri) else null
     val waveCoverBitmap = rememberCoverBitmap(waveCoverUri, size = 240)
 
@@ -273,8 +273,8 @@ private fun DejaVuWaveHeroModule(
         }
     }
 
-    val waveTitle = if (isWaveActive && !viewModel.currentWaveTitle.isNullOrBlank()) {
-        viewModel.currentWaveTitle!!.uppercase()
+    val waveTitle = if (isWaveActive && !viewModel.waveTileTitle.isNullOrBlank()) {
+        viewModel.waveTileTitle!!.uppercase()
     } else {
         "МОЯ ВОЛНА"
     }
