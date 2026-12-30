@@ -997,9 +997,23 @@ class SearchViewModel(
     // 📂 МЕНЕДЖЕР ПОЛЬЗОВАТЕЛЬСКИХ МЕДИА (Папки, файлы, M3U):
     private val tvQueue = TvQueueManager(scope, tvRemote, repository, waveManager, { selectedTv }, ::showMessage)
     val tvQueueTracks get() = selectedTv?.let { tvQueue.tracks(it) }
+    var tvEnded by mutableStateOf(false)
+        private set
+
+    fun setTvPlaying(play: Boolean) {
+        val current = selectedTv ?: return
+        if (play && current.atQueueEnd()) {
+            if (tvWaveActive) startTvWave(tvQueue.title, tvQueue.seeds.orEmpty())
+            else tvRemote.send(current, TvCommand.Play(current.trackId ?: return, current.title,
+                tvTrack?.albums?.firstOrNull()?.id, current.duration))
+            return
+        }
+        tvRemote.send(current, TvCommand.Pause(!play))
+    }
+
     val tvWaveActive get() = selectedTv?.let { tvQueue.seeds != null || it.isWave } == true
     val waveTileActive get() = if (selectedTv != null) tvWaveActive else isWaveMode && (playerIsPlaying || playerIsPaused)
-    val waveTilePlaying get() = waveTileActive && (selectedTv?.paused?.not() ?: (playerIsPlaying && !playerIsPaused))
+    val waveTilePlaying get() = waveTileActive && (selectedTv?.let { !it.paused && !tvEnded } ?: (playerIsPlaying && !playerIsPaused))
     val waveTileTrack get() = if (selectedTv != null) tvTrack else activeWaveTrack
     val waveTileTitle get() = if (selectedTv != null) (tvQueue.title ?: "Моя волна").takeIf { tvWaveActive } else currentWaveTitle
 
@@ -1660,6 +1674,26 @@ class SearchViewModel(
             }
         }
         scope.launch {
+            var refreshed: Pair<String?, String?>? = null
+            snapshotFlow { selectedTv }.collectLatest { current ->
+                tvEnded = current?.atQueueEnd() == true
+                if (current == null) return@collectLatest
+                val key = current.active?.id to current.trackId
+                if (!tvEnded) refreshed = null
+                val remaining = current.remainingToQueueEnd() ?: return@collectLatest
+                delay(remaining)
+                if (selectedTv !== current) return@collectLatest
+                tvEnded = true
+                if (refreshed == key) return@collectLatest
+                delay(2000)
+                if (selectedTv === current) {
+                    refreshed = key
+                    AppLogger.i("TvQueue", "end refresh index=${current.queueIndex}")
+                    refreshTvDevices()
+                }
+            }
+        }
+        scope.launch {
             snapshotFlow { selectedTv?.trackId }.collectLatest { id ->
                 tvMetadata = null
                 if (id != null) {
@@ -1896,7 +1930,7 @@ class SearchViewModel(
 
     fun togglePlayPauseWave() {
         selectedTv?.let {
-            if (tvWaveActive) tvRemote.send(it, TvCommand.Pause(!it.paused))
+            if (tvWaveActive) setTvPlaying(it.paused || tvEnded)
             else startTvWave(null, emptyList())
             return
         }

@@ -205,8 +205,10 @@ class MediaPlaybackService : MediaLibraryService() {
         val remote = vm?.selectedTv
         if (remote != null && action != ACTION_CLOSE_APP) {
             val command = when (action) {
-                ACTION_TOGGLE -> TvCommand.Pause(!remote.paused)
-                ACTION_PLAY -> TvCommand.Pause(false)
+                ACTION_TOGGLE, ACTION_PLAY -> {
+                    vm.setTvPlaying(action == ACTION_PLAY || remote.paused || vm.tvEnded)
+                    return START_NOT_STICKY
+                }
                 ACTION_STOP, ACTION_PAUSE -> TvCommand.Pause(true)
                 ACTION_NEXT -> TvCommand.Skip(1)
                 ACTION_PREV -> if (remote.canPrevious) TvCommand.Skip(-1) else TvCommand.Seek(0)
@@ -578,8 +580,8 @@ class MediaPlaybackService : MediaLibraryService() {
 
             val remote = vm.selectedTv
             val trackId = remote?.trackId ?: vm.playerTrackId ?: MediaPlaybackBridge.currentTrackId
-            val isPlaying = remote?.let { !it.paused } ?: vm.playerIsPlaying
-            val isPaused = remote?.paused ?: vm.playerIsPaused
+            val isPlaying = remote?.let { !it.paused && !vm.tvEnded } ?: vm.playerIsPlaying
+            val isPaused = remote?.let { it.paused || vm.tvEnded } ?: vm.playerIsPaused
             val isLoading = remote == null && (vm.isPlayTrackLoading || vm.isNextTrackLoading || vm.isPrevTrackLoading)
             val hasActiveTrack = trackId != null || isPlaying || isPaused || isLoading
 
@@ -741,7 +743,7 @@ class MediaPlaybackService : MediaLibraryService() {
         override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
             val vm = AndroidMediaRuntime.getOrCreateViewModel(service)
             vm.selectedTv?.let { remote ->
-                vm.tvRemote.send(remote, TvCommand.Pause(!playWhenReady))
+                vm.setTvPlaying(playWhenReady)
                 return Futures.immediateVoidFuture()
             }
             AutoLogger.d("Player", "handleSetPlayWhenReady($playWhenReady): playing=${vm.playerIsPlaying}, paused=${vm.playerIsPaused}, loading=${vm.isPlayTrackLoading}")

@@ -73,6 +73,7 @@ internal fun tvPlayer(
             directory = vm.stations,
             local = local,
             tvTrack = vm.tvTrack,
+            continueWave = if (vm.tvEnded && vm.tvWaveActive) ({ vm.setTvPlaying(true) }) else null,
             refresh = vm::refreshTvDevices,
             dismiss = { showDevices = false },
             changeVolume = { volume ->
@@ -104,8 +105,8 @@ internal fun tvPlayer(
         artistName = info?.artists?.joinToString { it.name }.orEmpty().ifBlank { tv.name },
         trackId = trackId,
         artistIds = info?.artists?.map { it.id }.orEmpty(),
-        isPlaying = !current.paused,
-        isPaused = current.paused,
+        isPlaying = !current.paused && !vm.tvEnded,
+        isPaused = current.paused || vm.tvEnded,
         currentPositionMs = if (local.isMobile) 0 else position.longValue,
         durationMs = current.duration,
         volume = tv.volume ?: 0f,
@@ -136,7 +137,7 @@ internal fun tvPlayer(
     // Keep navigation and gestures, but never send local track actions for the TV's track.
     return state to PlayerBarActions(
         onDevices = open,
-        onPlayPause = { send(TvCommand.Pause(!current.paused)) },
+        onPlayPause = { vm.setTvPlaying(current.paused || vm.tvEnded) },
         onStop = { send(TvCommand.Pause(true)) },
         onSeek = { send(TvCommand.Seek(it)) },
         onNext = if (current.canNext) ({ send(TvCommand.Skip(1)) }) else null,
@@ -177,6 +178,7 @@ private fun TvDialog(
     directory: StationDirectory,
     local: PlayerBarState,
     tvTrack: FullTrackInfo?,
+    continueWave: (() -> Unit)?,
     refresh: () -> Unit,
     dismiss: () -> Unit,
     changeVolume: (Float) -> Unit,
@@ -242,6 +244,11 @@ private fun TvDialog(
                 accent = accent,
                 onClick = dismiss
             ) {
+                if (continueWave != null) {
+                    TextButton(onClick = { continueWave(); dismiss() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("Продолжить волну")
+                    }
+                }
                 activeTv?.volume?.let { volume ->
                     key(activeTv.id) {
                         Box(Modifier.padding(horizontal = 14.dp)) { TvVolume(volume, changeVolume, textColor) }

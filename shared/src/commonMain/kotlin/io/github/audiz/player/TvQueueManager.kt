@@ -26,27 +26,41 @@ internal class TvQueueManager(
     private val edits = Mutex()
     private var startJob: Job? = null
     private var refillJob: Job? = null
-    private var owner: String? = null
-    private var expected = emptyList<String>()
+    private var mismatchJob: Job? = null
+    private var pendingSnapshot: Job? = null
+    private var failedAt: Pair<List<String>, Int>? = null
+    private var owner by mutableStateOf<String?>(null)
+    private var expected by mutableStateOf(emptyList<String>())
     private var cursor = -1
     private var window by mutableStateOf<TvQueueWindow?>(null)
-    fun tracks(snapshot: YnisonSnapshot) = window?.tracks ?: snapshot.queueTracks
-    fun index(snapshot: YnisonSnapshot) = (window?.offset ?: 0) + snapshot.queueIndex
+    private fun matchingWindow(snapshot: YnisonSnapshot) = window?.takeIf {
+        snapshot.active?.id == owner && snapshot.queueIds == expected
+    }
+
+    fun tracks(snapshot: YnisonSnapshot) = matchingWindow(snapshot)?.tracks ?: snapshot.queueTracks
+    fun index(snapshot: YnisonSnapshot) = (matchingWindow(snapshot)?.offset ?: 0) + snapshot.queueIndex
     private var radioId by mutableStateOf<String?>(null)
     var title by mutableStateOf<String?>(null)
         private set
     var seeds by mutableStateOf<List<String>?>(null)
         private set
-    val needsConnection get() = radioId != null || window?.let { it.size < it.tracks.size } == true
+    val needsConnection get() = seeds != null || window?.let { it.size < it.tracks.size } == true
     private val details = mutableMapOf<String, FullTrackInfo>()
 
     fun reset() {
         startJob?.cancel()
-        clearSource()
+        clearSource("account")
         details.clear()
     }
 
-    private fun clearSource() {
+    private fun log(event: String) {
+        io.github.audiz.util.AppLogger.i("TvQueue", "$event size=${expected.size} index=$cursor")
+    }
+
+    private fun clearSource(reason: String) {
+        if (owner != null) log("reset=$reason")
+        mismatchJob?.cancel()
+        failedAt = null
         refillJob?.cancel()
         radioId = null
         title = null
@@ -59,26 +73,63 @@ internal class TvQueueManager(
     }
 
     fun onSnapshot(state: YnisonSnapshot) {
-        if (edits.isLocked) return
-        if (owner == null) return
-        if (owner != state.active?.id || state.queueIndex !in state.queueIds.indices) return clearSource()
-        if (state.queueIds != expected) {
-            val adjusted = window?.reconcile(state.queueIds) ?: return clearSource()
-            window = adjusted
-            expected = state.queueIds
+        if (edits.isLocked) {
+            // Coalesce frames received during an edit. The last one can already be
+            // the next track, a trimmed page, or a switch to another renderer.
+            if (pendingSnapshot?.isActive != true) {
+                pendingSnapshot = scope.launch {
+                    edits.withLock { /* wait for the pending acknowledgement */ }
+                    yield()
+                    pendingSnapshot = null
+                    remote.snapshots.value?.let(::onSnapshot)
+                }
+            }
+            return
         }
+        if (owner == null) return
+        // Ynison may publish a partial state or the preceding queue during a handoff.
+        // Never send a refill until the device and track list match again.
+        val mismatch = when {
+            state.active == null -> "missing-device"
+            state.active?.id != owner -> "device-changed"
+            state.queueIndex !in state.queueIds.indices -> "invalid-index"
+            state.queueIds != expected -> "queue-changed"
+            else -> null
+        }
+        if (mismatch != null) {
+            if (mismatchJob?.isActive == true) return
+            log("checking=$mismatch received=${state.queueIds.size} index=${state.queueIndex}")
+            mismatchJob = scope.launch {
+                delay(3000)
+                edits.withLock {
+                    val live = remote.snapshots.value ?: return@withLock
+                    val device = live.active ?: return@withLock
+                    if (device.id != owner) return@withLock clearSource("device-changed")
+                    if (live.queueIndex !in live.queueIds.indices || live.queueIds == expected) return@withLock
+                    val adjusted = window?.reconcile(live.queueIds) ?: return@withLock clearSource("queue-changed")
+                    log("reconciled received=${live.queueIds.size}")
+                    window = adjusted
+                    expected = live.queueIds
+                }
+                selected()?.let(::onSnapshot)
+            }
+            return
+        }
+        mismatchJob?.cancel()
         if (state.queueIndex < cursor) upNext.reset()
         else upNext.state.pending.take(state.queueIndex - cursor).forEach { upNext.remove(it.key) }
         cursor = state.queueIndex
         val pending = upNext.state.pending.map { it.track.id }
         if (pending.isNotEmpty() && expected.drop(cursor + 1).take(pending.size) != pending) upNext.reset()
+        if (selected() == null) return
         val page = window
         if (page != null && page.needsMove(cursor) && refillJob?.isActive != true) {
             refillJob = scope.launch {
                 delay(500)
                 edits.withLock {
                     val current = selected() ?: return@withLock
-                    if (current.queueIds != expected || window != page || !page.needsMove(current.queueIndex)) return@withLock
+                    if (current.active?.id != owner || current.queueIds != expected ||
+                        window != page || !page.needsMove(current.queueIndex)) return@withLock
                     val nextPage = page.move(current.queueIndex)
                     if (nextPage.offset == page.offset && nextPage.size == page.size) return@withLock
                     val index = page.offset + current.queueIndex - nextPage.offset
@@ -90,37 +141,63 @@ internal class TvQueueManager(
                     if (ack != null) {
                         window = nextPage
                         expected = ids
-                        cursor = index
-                    } else notify("Не удалось продолжить плейлист на ТВ")
+                        cursor = ack.queueIndex
+                        log("page confirmed")
+                    } else {
+                        log("page timeout")
+                        notify("Не удалось продолжить очередь на ТВ")
+                    }
                 }
             }
             return
         }
-        val session = radioId ?: return
-        if (state.queueTracks.size - cursor > 5 || refillJob?.isActive == true || state.paused) return
+        val source = seeds ?: return
+        if (state.atQueueEnd() || state.paused || state.queueIds.size - cursor > 5 || refillJob?.isActive == true) return
+        if (failedAt == (expected to cursor)) return
         refillJob = scope.launch {
-            try {
-                // Let the TV finish publishing its initial queue before appending a Rotor batch.
-                delay(2000)
-                val live = selected() ?: return@launch
-                if (live.active?.id != owner || live.queueIds != expected || live.paused) return@launch
-                val remaining = live.queueTracks.drop(live.queueIndex).map { track ->
-                    val album = details[track.id]?.albums?.firstOrNull()?.id ?: 0
-                    "${track.id}:$album"
-                }
-                val batch = repository.getRotorNextTracks(session, emptyList(), remaining)
-                val tracks = wave.filteredTracks(batch).filterNot { it.id in expected }
-                if (tracks.isEmpty()) return@launch
-                edits.withLock {
-                    val current = selected() ?: return@withLock
-                    if (radioId == session && current.active?.id == owner && current.queueIds == expected) {
-                        edit(current, expected.size, emptyList(), tracks)
-                    }
-                }
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                notify("Не удалось продолжить волну на ТВ")
+            val device = owner
+            val original = expected
+            fun current() = selected()?.takeIf {
+                it.active?.id == device && it.queueIds == original && expected == original &&
+                    !it.paused && it.queueIds.size - it.queueIndex <= 5 && !it.atQueueEnd()
             }
+            for (attempt in 1..3) {
+                delay(1000L * attempt)
+                val live = current() ?: return@launch
+                try {
+                    val session = radioId?.takeIf { it.isNotBlank() }
+                    val batch = if (session == null || attempt == 3) {
+                        repository.createRotorSession(source.ifEmpty { listOf("user:onyourwave") })
+                    } else {
+                        val remaining = live.queueIds.drop(live.queueIndex).map { id ->
+                            "$id:${details[id]?.albums?.firstOrNull()?.id ?: 0}"
+                        }
+                        repository.getRotorNextTracks(session, emptyList(), remaining)
+                    }
+                    val tracks = wave.filteredTracks(batch).filterNot { it.id in original }
+                    log("refill attempt=$attempt new=${tracks.size} terminated=${batch.terminated}")
+                    if (tracks.isEmpty()) continue
+                    edits.withLock {
+                        val latest = current() ?: return@launch
+                        if (edit(latest, original.size, emptyList(), tracks, silent = true)) {
+                            radioId = when {
+                                batch.terminated -> null
+                                attempt == 3 -> batch.radioSessionId
+                                else -> batch.radioSessionId ?: session
+                            }
+                            failedAt = null
+                            log("refill confirmed")
+                            return@launch
+                        }
+                    }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    log("refill attempt=$attempt error=${e::class.simpleName}")
+                }
+            }
+            val live = current() ?: return@launch
+            failedAt = original to live.queueIndex
+            notify("Не удалось пополнить волну. Повторим при смене трека")
         }
     }
 
@@ -145,7 +222,7 @@ internal class TvQueueManager(
     }
 
     fun selectOutsidePage(current: YnisonSnapshot, id: String): Boolean {
-        val page = window ?: return false
+        val page = matchingWindow(current) ?: return false
         if (id in current.queueIds) return false
         val index = page.tracks.indexOfFirst { it.id == id }
         if (index < 0) return false
@@ -189,7 +266,7 @@ internal class TvQueueManager(
                         remote.snapshots.first { it?.active?.id == current.active?.id && it != null &&
                             it.queueIds == ids && it.queueIndex == target && !it.paused }
                     } ?: error("Unconfirmed queue")
-                    clearSource()
+                    clearSource("selection")
                     window = page
                     owner = accepted.active?.id
                     expected = ids
@@ -199,6 +276,7 @@ internal class TvQueueManager(
                     title = name
                     seeds = sourceSeeds
                     radioId = source.session
+                    log("accepted wave=${seeds != null} session=${radioId != null}")
                 }
                 remote.snapshots.value?.let(::onSnapshot)
             } catch (e: Exception) {
@@ -229,7 +307,7 @@ internal class TvQueueManager(
         }
     }
 
-    private suspend fun edit(current: YnisonSnapshot, offset: Int, remove: List<String>, tracks: List<FullTrackInfo>): Boolean {
+    private suspend fun edit(current: YnisonSnapshot, offset: Int, remove: List<String>, tracks: List<FullTrackInfo>, silent: Boolean = false): Boolean {
         val ids = current.queueIds
         if (ids.drop(offset).take(remove.size) != remove) {
             upNext.reset()
@@ -243,13 +321,14 @@ internal class TvQueueManager(
             remote.snapshots.first { it != null && it.active?.id == current.active?.id && it.queueIds == wanted }
         }
         if (ack == null) {
-            notify("ТВ не подтвердил изменение очереди")
+            log("edit timeout wanted=${wanted.size}")
+            if (!silent) notify("ТВ не подтвердил изменение очереди")
             return false
         }
         owner = current.active?.id
         window = window?.edit(offset, remove.size, tracks)
         expected = wanted
-        cursor = current.queueIndex
+        cursor = ack.queueIndex
         tracks.associateByTo(details) { it.id }
         return true
     }

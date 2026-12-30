@@ -93,6 +93,14 @@ class YnisonSnapshot private constructor(
         return (progress + delta).coerceIn(0L, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
     }
 
+    fun atQueueEnd(elapsedMs: Long = received.elapsedNow().inWholeMilliseconds): Boolean =
+        trackId != null && !canNext && duration > 0 && position(elapsedMs) >= duration
+
+    fun remainingToQueueEnd(): Long? {
+        if (paused || trackId == null || canNext || duration <= 0 || speed <= 0) return null
+        return kotlin.math.ceil((duration - position()) / speed).toLong()
+    }
+
     fun request(command: TvCommand, controller: String, now: Long): JsonObject? {
         val tv = active
         if (command !is TvCommand.Activate && (tv == null || trackId == null)) return null

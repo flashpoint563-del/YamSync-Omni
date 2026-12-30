@@ -133,12 +133,36 @@ class YnisonSnapshotTest {
         assertFalse(filtered.page.any { it.id == "40" })
     }
 
+    @Test fun trimmedWaveRetainsNextBatchAndInsertedTracks() {
+        val first = (1..5).map { FullTrackInfo(it.toString()) }
+        val next = (6..10).map { FullTrackInfo(it.toString()) }
+        val full = TvQueueWindow.around(first, 0).edit(5, 0, next)
+        val trimmed = requireNotNull(full.reconcile(first.map { it.id }))
+        assertTrue(trimmed.needsMove(4))
+        val restored = trimmed.move(4)
+        assertEquals(first + next, restored.page)
+        val edited = restored.edit(5, 0, listOf(FullTrackInfo("20")))
+        assertEquals(listOf("5", "20", "6"), edited.page.drop(4).take(3).map { it.id })
+        assertNull(edited.reconcile(listOf("99", "100")))
+    }
+
     @Test fun changingWindowNeverSeeksToZeroOrChangesTrack() {
         val page = listOf(FullTrackInfo("1"), FullTrackInfo("42"))
         val move = TvCommand.StartQueue(page, 1, preservePosition = true)
         val player = request(move)!!.getValue("update_player_state").jsonObject.getValue("player_state").jsonObject
         assertTrue(player.getValue("status").jsonObject.getValue("progress_ms").jsonPrimitive.long >= 2000L)
         assertNull(request(move.copy(index = 0)))
+    }
+
+    @Test fun onlyLastTrackWithKnownDurationCanExhaustQueue() {
+        assertFalse(state.atQueueEnd(60000))
+        assertNull(state.remainingToQueueEnd())
+        val raw = response.replace("index\":0", "index\":1")
+        val last = requireNotNull(YnisonSnapshot.parse(raw))
+        assertFalse(last.atQueueEnd(5333))
+        assertTrue(last.atQueueEnd(5334))
+        assertNull(requireNotNull(YnisonSnapshot.parse(raw.replace("paused\":false", "paused\":true"))).remainingToQueueEnd())
+        assertFalse(requireNotNull(YnisonSnapshot.parse(raw.replace("10000", "0"))).atQueueEnd(60000))
     }
 
     @Test fun resolvesActiveTvAndInterpolates() {
