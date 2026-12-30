@@ -202,11 +202,11 @@ class MediaPlaybackService : MediaLibraryService() {
             AutoLogger.d("Service", "onStartCommand: action=$action")
         }
         val vm = AndroidMediaRuntime.getViewModelOrNull()
-        val remote = vm?.selectedTv
+        val remote = vm?.remoteSession
         if (remote != null && action != ACTION_CLOSE_APP) {
             val command = when (action) {
                 ACTION_TOGGLE, ACTION_PLAY -> {
-                    vm.setTvPlaying(action == ACTION_PLAY || remote.paused || vm.tvEnded)
+                    vm.sendRemote(remote, TvCommand.Pause(action != ACTION_PLAY && remote.playing))
                     return START_NOT_STICKY
                 }
                 ACTION_STOP, ACTION_PAUSE -> TvCommand.Pause(true)
@@ -218,7 +218,7 @@ class MediaPlaybackService : MediaLibraryService() {
                 else -> null
             }
             if (command != null) {
-                vm.tvRemote.send(remote, command)
+                vm.sendRemote(remote, command)
                 return START_NOT_STICKY
             }
         }
@@ -281,7 +281,7 @@ class MediaPlaybackService : MediaLibraryService() {
             sessionPlayer?.notifyStateChanged()
             val session = librarySession ?: return
             val vm = AndroidMediaRuntime.getViewModelOrNull() ?: return
-            val sig = "${vm.selectedTv?.active?.id}|${vm.isCurrentTrackLiked}|${vm.isCurrentTrackSavedToDisk}|${vm.isShuffleEnabled}|${vm.isCurrentTrackLocal}|${vm.playerTrackId}"
+            val sig = "${vm.remoteSession?.device?.id}|${vm.isCurrentTrackLiked}|${vm.isCurrentTrackSavedToDisk}|${vm.isShuffleEnabled}|${vm.isCurrentTrackLocal}|${vm.playerTrackId}"
             if (sig != lastCustomLayoutSignature) {
                 lastCustomLayoutSignature = sig
                 session.setCustomLayout(buildCustomLayout(vm))
@@ -335,7 +335,7 @@ class MediaPlaybackService : MediaLibraryService() {
     }
 
     private fun buildCustomLayout(vm: SearchViewModel): ImmutableList<CommandButton> {
-        if (vm.selectedTv != null) return ImmutableList.of()
+        if (vm.remoteSession != null) return ImmutableList.of()
         val buttons = ImmutableList.Builder<CommandButton>()
         val isLocal = vm.isCurrentTrackLocal
 
@@ -440,7 +440,7 @@ class MediaPlaybackService : MediaLibraryService() {
             args: Bundle
         ): ListenableFuture<SessionResult> {
             val vm = AndroidMediaRuntime.getOrCreateViewModel(this@MediaPlaybackService)
-            if (vm.selectedTv != null) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            if (vm.remoteSession != null) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             AutoLogger.i("Session", "onCustomCommand: action=${customCommand.customAction}, pkg=${controller.packageName}")
             when (customCommand.customAction) {
                 ACTION_TOGGLE_LIKE -> vm.toggleLikeCurrentTrack()
@@ -460,7 +460,7 @@ class MediaPlaybackService : MediaLibraryService() {
             rating: Rating
         ): ListenableFuture<SessionResult> {
             val vm = AndroidMediaRuntime.getOrCreateViewModel(this@MediaPlaybackService)
-            if (vm.selectedTv != null) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            if (vm.remoteSession != null) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             AutoLogger.d("Session", "onSetRating: $rating, pkg=${controller.packageName}")
             vm.toggleLikeCurrentTrack()
             refreshSessionAndLayout()
@@ -578,12 +578,13 @@ class MediaPlaybackService : MediaLibraryService() {
             val vm = AndroidMediaRuntime.getViewModelOrNull()
                 ?: AndroidMediaRuntime.getOrCreateViewModel(service)
 
-            val remote = vm.selectedTv
-            val trackId = remote?.trackId ?: vm.playerTrackId ?: MediaPlaybackBridge.currentTrackId
-            val isPlaying = remote?.let { !it.paused && !vm.tvEnded } ?: vm.playerIsPlaying
-            val isPaused = remote?.let { it.paused || vm.tvEnded } ?: vm.playerIsPaused
+            val remote = vm.remoteSession
+            val trackId = if (remote != null) remote.trackId?.ifBlank { "remote" } ?: "remote" else vm.playerTrackId ?: MediaPlaybackBridge.currentTrackId
+            val isPlaying = remote?.playing ?: vm.playerIsPlaying
+            val isPaused = remote?.paused ?: vm.playerIsPaused
             val isLoading = remote == null && (vm.isPlayTrackLoading || vm.isNextTrackLoading || vm.isPrevTrackLoading)
-            val hasActiveTrack = trackId != null || isPlaying || isPaused || isLoading
+            val hasActiveTrack = if (remote != null) remote.connected && (remote.playing || !remote.track?.title.isNullOrBlank())
+                else trackId != null || isPlaying || isPaused || isLoading
 
             val availableCommands = Player.Commands.Builder()
                 .add(Player.COMMAND_PLAY_PAUSE)
@@ -609,12 +610,16 @@ class MediaPlaybackService : MediaLibraryService() {
                             remove(Player.COMMAND_SEEK_TO_NEXT)
                             remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                         }
-                        if (remote.duration <= 0) {
+                        if (!remote.canPrevious && !remote.canSeek) {
+                            remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+                            remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                        }
+                        if (!remote.canSeek) {
                             remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                             remove(Player.COMMAND_SEEK_FORWARD)
                             remove(Player.COMMAND_SEEK_BACK)
                         }
-                        if (remote.active?.volume != null) {
+                        if (remote.volume != null) {
                             add(Player.COMMAND_GET_DEVICE_VOLUME)
                             add(Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
                             add(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
@@ -633,11 +638,11 @@ class MediaPlaybackService : MediaLibraryService() {
                     .build()
             }
 
-            val currentInfo = if (remote != null) vm.tvTrack else vm.getCurrentPlayingTrackInfo()
+            val currentInfo = if (remote != null) remote.track else vm.getCurrentPlayingTrackInfo()
             val useBridge = remote == null && vm.playerTrackId == null && trackId != null && trackId == MediaPlaybackBridge.currentTrackId
             val rawTitle = if (remote != null) currentInfo?.title.orEmpty().ifBlank { "Яндекс Музыка" }
                 else vm.playerTrackTitle.ifBlank { currentInfo?.title ?: MediaPlaybackBridge.currentTitle.takeIf { useBridge }.orEmpty() }
-            val rawArtist = (if (remote == null) vm.playerArtistName else "").ifBlank {
+            val rawArtist = (if (remote == null) vm.playerArtistName else remote.artist).ifBlank {
                 currentInfo?.artists?.joinToString { it.name } ?: MediaPlaybackBridge.currentArtist.takeIf { useBridge }.orEmpty()
             }
             val albumTitle = currentInfo?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() }
@@ -661,7 +666,7 @@ class MediaPlaybackService : MediaLibraryService() {
             val durationMs = remote?.duration ?: vm.playerDurationMs.takeIf { it > 0L }
                 ?: currentInfo?.durationMs?.takeIf { it > 0L }
                 ?: MediaPlaybackBridge.durationMs
-            val positionMs = remote?.position() ?: vm.playerPositionMs.coerceAtLeast(0L)
+            val positionMs = remote?.position?.invoke() ?: vm.playerPositionMs.coerceAtLeast(0L)
             val isLocal = isLocalTrackId(trackId ?: currentInfo?.id)
 
             val metadataBuilder = MediaMetadata.Builder()
@@ -708,7 +713,7 @@ class MediaPlaybackService : MediaLibraryService() {
                 .setShuffleModeEnabled(remote == null && vm.isShuffleEnabled)
                 .apply {
                     if (remote != null) {
-                        val volume = remote.active?.volume
+                        val volume = remote.volume
                         setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE)
                             .setMaxVolume(if (volume == null) 0 else 100).build())
                         setDeviceVolume(((volume ?: 0f) * 100).roundToInt())
@@ -735,15 +740,15 @@ class MediaPlaybackService : MediaLibraryService() {
         override fun handleStop(): ListenableFuture<*> {
             AutoLogger.d("Player", "handleStop")
             val vm = AndroidMediaRuntime.getViewModelOrNull()
-            val remote = vm?.selectedTv
-            if (remote != null) vm.tvRemote.send(remote, TvCommand.Pause(true)) else vm?.stopPlayback()
+            val remote = vm?.remoteSession
+            if (remote != null) vm.sendRemote(remote, TvCommand.Pause(true)) else vm?.stopPlayback()
             return Futures.immediateVoidFuture()
         }
 
         override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
             val vm = AndroidMediaRuntime.getOrCreateViewModel(service)
-            vm.selectedTv?.let { remote ->
-                vm.setTvPlaying(playWhenReady)
+            vm.remoteSession?.let { remote ->
+                vm.sendRemote(remote, TvCommand.Pause(!playWhenReady))
                 return Futures.immediateVoidFuture()
             }
             AutoLogger.d("Player", "handleSetPlayWhenReady($playWhenReady): playing=${vm.playerIsPlaying}, paused=${vm.playerIsPaused}, loading=${vm.isPlayTrackLoading}")
@@ -771,9 +776,9 @@ class MediaPlaybackService : MediaLibraryService() {
 
         private fun changeVolume(transform: (Float) -> Float): ListenableFuture<*> {
             val vm = AndroidMediaRuntime.getViewModelOrNull()
-            val remote = vm?.selectedTv
-            remote?.active?.volume?.let { volume ->
-                vm.tvRemote.send(remote, TvCommand.Volume(transform(volume).coerceIn(0f, 1f)))
+            val remote = vm?.remoteSession
+            remote?.volume?.let { volume ->
+                vm.sendRemote(remote, TvCommand.Volume(transform(volume).coerceIn(0f, 1f)))
             }
             return Futures.immediateVoidFuture()
         }
@@ -782,14 +787,14 @@ class MediaPlaybackService : MediaLibraryService() {
         override fun handleIncreaseDeviceVolume(flags: Int) = changeVolume { it + 0.02f }
         override fun handleDecreaseDeviceVolume(flags: Int) = changeVolume { it - 0.02f }
         override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> {
-            val device = AndroidMediaRuntime.getViewModelOrNull()?.selectedTv?.active
+            val session = AndroidMediaRuntime.getViewModelOrNull()?.remoteSession
                 ?: return Futures.immediateVoidFuture()
-            val volume = device.volume ?: return Futures.immediateVoidFuture()
+            val volume = session.volume ?: return Futures.immediateVoidFuture()
             if (muted && volume > 0f) {
-                mutedVolume = device.id to volume
+                mutedVolume = session.device.id to volume
                 return changeVolume { 0f }
             }
-            val restore = mutedVolume?.takeIf { it.first == device.id }?.second
+            val restore = mutedVolume?.takeIf { it.first == session.device.id }?.second
             if (!muted && volume == 0f && restore != null) {
                 mutedVolume = null
                 return changeVolume { restore }
@@ -803,7 +808,7 @@ class MediaPlaybackService : MediaLibraryService() {
             seekCommand: Int
         ): ListenableFuture<*> {
             val vm = AndroidMediaRuntime.getOrCreateViewModel(service)
-            vm.selectedTv?.let { remote ->
+            vm.remoteSession?.let { remote ->
                 val command = when (seekCommand) {
                     COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> TvCommand.Skip(1)
                     COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
@@ -812,7 +817,7 @@ class MediaPlaybackService : MediaLibraryService() {
                     COMMAND_SEEK_BACK -> TvCommand.Seek((remote.position() - 15_000L).coerceAtLeast(0))
                     else -> TvCommand.Seek(positionMs.coerceAtLeast(0))
                 }
-                vm.tvRemote.send(remote, command)
+                vm.sendRemote(remote, command)
                 return Futures.immediateVoidFuture()
             }
             when (seekCommand) {

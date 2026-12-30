@@ -47,6 +47,57 @@ internal class TvQueueManager(
     val needsConnection get() = seeds != null || window?.let { it.size < it.tracks.size } == true
     private val details = mutableMapOf<String, FullTrackInfo>()
 
+    fun cancelSelection() {
+        startJob?.cancel()
+    }
+
+    fun rebind(previous: YnisonSnapshot, current: YnisonSnapshot) {
+        if (previous.active?.id == owner && current.queueIds == expected && current.trackId == previous.trackId) {
+            mismatchJob?.cancel()
+            owner = current.active?.id
+        }
+    }
+
+    suspend fun transfer(
+        target: YnisonSnapshot,
+        tracks: List<FullTrackInfo>,
+        index: Int,
+        position: Long,
+        name: String,
+        sourceSeeds: List<String>?,
+        session: String?
+    ): Boolean = edits.withLock {
+        val page = TvQueueWindow.around(tracks, index)
+        val localIndex = index - page.offset
+        val ids = page.page.map { it.id }
+        val command = TvCommand.StartQueue(page.page, localIndex, startMs = position)
+        if (!remote.trySend(target, command)) return@withLock false
+        val accepted = remote.snapshots.first {
+            it?.connection !== target.connection || it.active?.id != target.active?.id || (it !== target &&
+                it.queueIds == ids && it.queueIndex == localIndex && !it.paused)
+        } ?: return@withLock false
+        if (accepted.connection !== target.connection || accepted.active?.id != target.active?.id) return@withLock false
+        adopt(accepted, page, name, sourceSeeds, session)
+        true
+    }
+
+    private fun adopt(
+        accepted: YnisonSnapshot, page: TvQueueWindow, name: String,
+        sourceSeeds: List<String>?, session: String?
+    ) {
+        clearSource("selection")
+        window = page
+        owner = accepted.active?.id
+        expected = accepted.queueIds
+        cursor = accepted.queueIndex
+        details.clear()
+        page.tracks.filter { it.artists.isNotEmpty() }.associateByTo(details) { it.id }
+        title = name
+        seeds = sourceSeeds
+        radioId = session
+        log("accepted wave=${seeds != null} session=${radioId != null}")
+    }
+
     fun reset() {
         startJob?.cancel()
         clearSource("account")
@@ -111,7 +162,7 @@ internal class TvQueueManager(
                     window = adjusted
                     expected = live.queueIds
                 }
-                selected()?.let(::onSnapshot)
+                remote.snapshots.value?.let(::onSnapshot)
             }
             return
         }
@@ -121,13 +172,13 @@ internal class TvQueueManager(
         cursor = state.queueIndex
         val pending = upNext.state.pending.map { it.track.id }
         if (pending.isNotEmpty() && expected.drop(cursor + 1).take(pending.size) != pending) upNext.reset()
-        if (selected() == null) return
+        if (remote.snapshots.value?.active?.id != owner) return
         val page = window
         if (page != null && page.needsMove(cursor) && refillJob?.isActive != true) {
             refillJob = scope.launch {
                 delay(500)
                 edits.withLock {
-                    val current = selected() ?: return@withLock
+                    val current = remote.snapshots.value ?: return@withLock
                     if (current.active?.id != owner || current.queueIds != expected ||
                         window != page || !page.needsMove(current.queueIndex)) return@withLock
                     val nextPage = page.move(current.queueIndex)
@@ -157,7 +208,7 @@ internal class TvQueueManager(
         refillJob = scope.launch {
             val device = owner
             val original = expected
-            fun current() = selected()?.takeIf {
+            fun current() = remote.snapshots.value?.takeIf {
                 it.active?.id == device && it.queueIds == original && expected == original &&
                     !it.paused && it.queueIds.size - it.queueIndex <= 5 && !it.atQueueEnd()
             }
@@ -260,23 +311,13 @@ internal class TvQueueManager(
                 val ids = page.page.map { it.id }
                 edits.withLock {
                     val latest = selected() ?: return@launch
-                    if (latest.active?.id != current.active?.id) return@launch
+                    if (latest.connection !== current.connection || latest.active?.id != current.active?.id) return@launch
                     remote.send(latest, TvCommand.StartQueue(page.page, target))
                     val accepted = withTimeoutOrNull(8000) {
-                        remote.snapshots.first { it?.active?.id == current.active?.id && it != null &&
+                        remote.snapshots.first { it?.connection === current.connection && it.active?.id == current.active?.id &&
                             it.queueIds == ids && it.queueIndex == target && !it.paused }
                     } ?: error("Unconfirmed queue")
-                    clearSource("selection")
-                    window = page
-                    owner = accepted.active?.id
-                    expected = ids
-                    cursor = accepted.queueIndex
-                    details.clear()
-                    tracks.filter { it.artists.isNotEmpty() }.associateByTo(details) { it.id }
-                    title = name
-                    seeds = sourceSeeds
-                    radioId = source.session
-                    log("accepted wave=${seeds != null} session=${radioId != null}")
+                    adopt(accepted, page, name, sourceSeeds, source.session)
                 }
                 remote.snapshots.value?.let(::onSnapshot)
             } catch (e: Exception) {
@@ -287,11 +328,12 @@ internal class TvQueueManager(
     }
 
     fun changePending(action: UpNextQueue.() -> Unit) {
-        val device = selected()?.active?.id ?: return
+        val source = selected() ?: return
+        val device = source.active?.id ?: return
         scope.launch {
             edits.withLock {
                 val current = remote.snapshots.value ?: return@withLock
-                if (current.active?.id != device || selected()?.active?.id != device) return@withLock
+                if (current.connection !== source.connection || current.active?.id != device || selected()?.active?.id != device) return@withLock
                 val before = upNext.state
                 val next = UpNextQueue().apply { restore(before); action() }
                 val tracks = next.state.pending.map { it.track }
@@ -318,7 +360,7 @@ internal class TvQueueManager(
         if (wanted == ids) return true
         remote.send(current, TvCommand.EditQueue(offset, remove, tracks))
         val ack = withTimeoutOrNull(6000) {
-            remote.snapshots.first { it != null && it.active?.id == current.active?.id && it.queueIds == wanted }
+            remote.snapshots.first { it?.connection === current.connection && it.active?.id == current.active?.id && it.queueIds == wanted }
         }
         if (ack == null) {
             log("edit timeout wanted=${wanted.size}")

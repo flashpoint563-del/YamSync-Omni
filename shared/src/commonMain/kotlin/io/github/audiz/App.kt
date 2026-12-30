@@ -626,7 +626,7 @@ fun App() {
                     equalizerInitialTab = 0
                     showEqualizerDialog = true
                 },
-                onOpenQueue = if (searchViewModel.selectedTv != null || searchViewModel.loadedTracks.isNotEmpty() || (searchViewModel.isWaveMode && searchViewModel.waveTracks.isNotEmpty())) {
+                onOpenQueue = if (searchViewModel.remoteSession != null || searchViewModel.loadedTracks.isNotEmpty() || (searchViewModel.isWaveMode && searchViewModel.waveTracks.isNotEmpty())) {
                     {
                         if (isMobileUi) {
                             searchViewModel.openQueueView(TracksListOrigin.MOBILE_PLAYER)
@@ -2429,7 +2429,7 @@ private fun TracksScreenLayer(
     }
 
     val renderTracksList: @Composable (Dp, Dp, Modifier) -> Unit = { topPad, bottomPad, listModifier ->
-        val tv = searchViewModel.selectedTv
+        val tv = searchViewModel.remoteSession
         ArtistTracksList(
             tracks = tracks,
             canLoadMore = coordinator.canLoadMore,
@@ -2444,22 +2444,22 @@ private fun TracksScreenLayer(
             onPlayTrack = { trackId, trackTitle, artistName ->
                 searchViewModel.playTrackFromDisplayedList(trackId, trackTitle, artistName)
             },
-            playingTrackId = tv?.trackId ?: searchViewModel.playerTrackId,
+            playingTrackId = if (tv != null) tv.trackId else searchViewModel.playerTrackId,
             isPlaying = tv?.paused?.not() ?: searchViewModel.playerIsPlaying,
             isPaused = tv?.paused ?: searchViewModel.playerIsPaused,
             playbackPositionMs = 0L,
             playbackDurationMs = tv?.duration ?: searchViewModel.playerDurationMs,
             onTogglePlayPause = {
                 if (tv == null) searchViewModel.togglePlayPause()
-                else searchViewModel.tvRemote.send(tv, TvCommand.Pause(!tv.paused))
+                else searchViewModel.sendRemote(tv, TvCommand.Pause(!tv.paused))
             },
             onStopPlayback = {
                 if (tv == null) searchViewModel.stopPlayback()
-                else searchViewModel.tvRemote.send(tv, TvCommand.Pause(true))
+                else searchViewModel.sendRemote(tv, TvCommand.Pause(true))
             },
             onSeek = { pos ->
                 if (tv == null) searchViewModel.seekPlayer(pos)
-                else searchViewModel.tvRemote.send(tv, TvCommand.Seek(pos))
+                else searchViewModel.sendRemote(tv, TvCommand.Seek(pos))
             },
             totalTracksCount = coordinator.totalTracksCount,
             isLoading = isCoordLoading,

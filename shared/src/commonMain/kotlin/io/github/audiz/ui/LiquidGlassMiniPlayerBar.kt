@@ -289,7 +289,7 @@ fun LiquidGlassMiniPlayerBar(
                         .padding(horizontal = 11.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.Tv, "Устройства воспроизведения", Modifier.size(16.dp), tint = contentColor)
+                    Icon(if (state.isStation) Icons.Filled.Speaker else Icons.Filled.Tv, "Устройства воспроизведения", Modifier.size(16.dp), tint = contentColor)
                 }
             }
             androidx.compose.animation.AnimatedVisibility(

@@ -761,7 +761,7 @@ fun LiquidGlassFullPlayerSheet(
                         if (actions.onDevices != null) {
                             IconButton(onClick = actions.onDevices, modifier = Modifier.size(48.dp)) {
                                 Icon(
-                                    if (state.isTv) Icons.Filled.Tv else Icons.Filled.Smartphone,
+                                    if (state.isStation) Icons.Filled.Speaker else if (state.isTv) Icons.Filled.Tv else Icons.Filled.Smartphone,
                                     "Устройства воспроизведения",
                                     tint = if (state.isTv) MaterialTheme.colorScheme.primary else headerIcon
                                 )
@@ -988,7 +988,7 @@ fun LiquidGlassFullPlayerSheet(
                                     onPlayerSurface = true
                                 )
                             }
-                            if (fullPlayerSourceStatus.hasBadge) {
+                            if (!state.isTv && fullPlayerSourceStatus.hasBadge) {
                                 TrackSourceBadge(
                                     status = fullPlayerSourceStatus,
                                     onPlayerSurface = true,
@@ -1112,6 +1112,7 @@ fun LiquidGlassFullPlayerSheet(
                 subtitleColor = artistColor,
                 qualityLabelColor = if (ink) artistColor else subtitleColor.copy(alpha = 0.7f),
                 ink = ink,
+                canSeek = !state.isStation,
                 onSeek = actions.onSeek,
                 onScrubPreviewPositionChange = { scrubPreviewPositionMs = it }
             )
@@ -1249,7 +1250,7 @@ fun LiquidGlassFullPlayerSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // 1. Очередь воспроизведения
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (actions.onOpenQueue != null) Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         LiquidActionBarButton(
                             icon = Icons.AutoMirrored.Filled.FormatListBulleted,
                             contentDescription = "Очередь",
@@ -1259,7 +1260,7 @@ fun LiquidGlassFullPlayerSheet(
                             buttonSize = actionButtonSize,
                             iconSize = actionIconSize,
                             onClick = {
-                                actions.onOpenQueue?.invoke()
+                                actions.onOpenQueue.invoke()
                                 onDismiss()
                             }
                         )
@@ -1728,6 +1729,7 @@ private fun LiquidGlassProgressSection(
     subtitleColor: Color,
     qualityLabelColor: Color,
     ink: Boolean,
+    canSeek: Boolean,
     onSeek: (Long) -> Unit,
     onScrubPreviewPositionChange: ((Long?) -> Unit)? = null
 ) {
@@ -1763,7 +1765,7 @@ private fun LiquidGlassProgressSection(
                     (positionProvider().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 } else 0f
             },
-            durationMs = durationMs,
+            durationMs = if (canSeek) durationMs else 0L,
             isDragging = isDraggingScrubber,
             ink = ink,
             isDark = isDark,

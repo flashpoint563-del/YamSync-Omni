@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.CircularProgressIndicator
@@ -261,7 +262,7 @@ fun DejaVuMiniPlayerBar(
                         faceVerticalInset = 12.dp,
                         contentPadding = PaddingValues(0.dp)
                     ) {
-                        Icon(Icons.Filled.Tv, "Устройства воспроизведения", modifier = Modifier.size(16.dp))
+                        Icon(if (state.isStation) Icons.Filled.Speaker else Icons.Filled.Tv, "Устройства воспроизведения", modifier = Modifier.size(16.dp))
                     }
                 }
                 if (state.isWave) {

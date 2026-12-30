@@ -82,6 +82,7 @@ data class PlayerBarState(
     val activeLocalMatch: LocalTrackResolution? = null,
     val isLocalSubstituted: Boolean = false,
     val isTv: Boolean = false,
+    val isStation: Boolean = false,
 )
 
 /**
@@ -539,7 +540,7 @@ fun DesktopPlayerBar(
                         if (containerWidth >= 340.dp) {
                             if (actions.onDevices != null) {
                                 OutlineIconButton(
-                                    icon = Icons.Filled.Tv,
+                                    icon = if (state.isStation) Icons.Filled.Speaker else Icons.Filled.Tv,
                                     contentDescription = "Устройства воспроизведения",
                                     size = standardButtonSize,
                                     onClick = actions.onDevices

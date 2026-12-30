@@ -15,7 +15,8 @@ sealed interface TvCommand {
     data class StartQueue(
         val tracks: List<FullTrackInfo>,
         val index: Int,
-        val preservePosition: Boolean = false
+        val preservePosition: Boolean = false,
+        val startMs: Long = 0L
     ) : TvCommand
     data class EditQueue(
         val offset: Int,
@@ -44,7 +45,8 @@ private fun JsonObject.with(key: String, value: JsonElement) = JsonObject(this +
 class YnisonSnapshot private constructor(
     private val root: JsonObject,
     private val received: TimeMark = TimeSource.Monotonic.markNow(),
-    fallbackDuration: Long = 0L
+    fallbackDuration: Long = 0L,
+    val connection: Any = Any()
 ) {
     private val player = root.obj("player_state")
     private val status = player.obj("status")
@@ -56,7 +58,7 @@ class YnisonSnapshot private constructor(
     val title = item?.value("title").orEmpty()
     val duration = status.value("duration_ms")?.toLongOrNull()?.takeIf { it > 0 } ?: fallbackDuration
     fun withDuration(id: String, ms: Long): YnisonSnapshot =
-        if (trackId == id && duration == 0L && ms > 0) YnisonSnapshot(root, received, ms) else this
+        if (trackId == id && duration == 0L && ms > 0) YnisonSnapshot(root, received, ms, connection) else this
     val paused = status.value("paused") != "false"
     private val progress = status.value("progress_ms")?.toLongOrNull() ?: 0L
     private val speed = status.value("playback_speed")?.toDoubleOrNull() ?: 1.0
@@ -103,7 +105,8 @@ class YnisonSnapshot private constructor(
 
     fun request(command: TvCommand, controller: String, now: Long): JsonObject? {
         val tv = active
-        if (command !is TvCommand.Activate && (tv == null || trackId == null)) return null
+        if (command !is TvCommand.Activate && tv == null) return null
+        if (trackId == null && command !is TvCommand.Activate && command !is TvCommand.StartQueue) return null
         if (command is TvCommand.Activate && televisions.none { it.online && it.id == command.id }) return null
         if (command is TvCommand.Play && (command.id.toLongOrNull() ?: 0) <= 0L) return null
         if (command is TvCommand.Skip && (command.direction !in listOf(-1, 1) ||
@@ -154,7 +157,8 @@ class YnisonSnapshot private constructor(
                         put("version", version())
                     }
                     val start = if (command.preservePosition) updatedStatus(position(), paused)
-                    else updatedStatus(0, false).with("duration_ms", JsonPrimitive(selected.durationMs.toString()))
+                    else updatedStatus(command.startMs.coerceIn(0, selected.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE), false)
+                        .with("duration_ms", JsonPrimitive(selected.durationMs.toString()))
                     putJsonObject("update_player_state") {
                         putJsonObject("player_state") {
                             put("player_queue", replacement)
@@ -216,9 +220,9 @@ class YnisonSnapshot private constructor(
     }
 
     companion object {
-        fun parse(text: String): YnisonSnapshot? {
+        fun parse(text: String, connection: Any = Any()): YnisonSnapshot? {
             val root = Json.parseToJsonElement(text) as? JsonObject ?: return null
-            return if ("devices" in root && "player_state" in root) YnisonSnapshot(root) else null
+            return if ("devices" in root && "player_state" in root) YnisonSnapshot(root, connection = connection) else null
         }
     }
 }

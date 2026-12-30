@@ -77,8 +77,8 @@ object AndroidMediaRuntime {
         sharedViewModel = vm
         // The service reads the selected source directly. Keep the local bridge intact for switching back.
         vm.viewModelScope.launch {
-            snapshotFlow { vm.selectedTv?.let { Triple(it, vm.tvMetadata, vm.tvEnded) } }.collect { remote ->
-                notifyStateChanged(appContext, isPlaybackActiveOrPaused = remote != null)
+            snapshotFlow { vm.remoteSession }.collect { remote ->
+                notifyStateChanged(appContext, isPlaybackActiveOrPaused = remote?.connected == true)
             }
         }
         AutoLogger.i("Runtime", "Инициализирован общий SearchViewModel (releaseOnCleared=false)")

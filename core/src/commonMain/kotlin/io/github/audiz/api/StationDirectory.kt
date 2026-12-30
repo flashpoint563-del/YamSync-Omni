@@ -74,14 +74,33 @@ class Station internal constructor(
     internal val host: String?,
     internal val port: Int
 ) {
+    fun sameEndpoint(other: Station) = id == other.id && platform == other.platform &&
+        certificate == other.certificate && host == other.host && port == other.port
+
     val hasEndpoint get() = host != null && !certificate.isNullOrBlank() && port in 1..65535
 }
 
 class SpeakerState internal constructor(
     val playing: Boolean,
     val title: String,
+    val trackId: String?,
+    val artist: String,
+    val duration: Long,
+    private val progress: Long,
+    val volume: Float?,
+    val canNext: Boolean,
+    val canPrevious: Boolean,
+    val connection: Any,
     private val send: (String, String?) -> Boolean
 ) {
+    private val received = kotlin.time.TimeSource.Monotonic.markNow()
+    fun position(): Long {
+        val elapsed = if (playing) received.elapsedNow().inWholeMilliseconds else 0L
+        return (progress + elapsed).coerceIn(0L, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+    }
+
+    fun setVolume(value: Float) = send("setVolume", value.coerceIn(0f, 1f).toString())
+    fun pause() = send("stop", null)
     fun previous() = send("prev", null)
     fun next() = send("next", null)
     fun togglePlayback() = send(if (playing) "stop" else "play", null)

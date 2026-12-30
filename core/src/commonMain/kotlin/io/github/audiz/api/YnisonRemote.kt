@@ -29,10 +29,16 @@ class YnisonRemote(private val repository: MusicRepository, private val now: () 
     }
 
     fun send(snapshot: YnisonSnapshot, command: TvCommand) {
-        pendingCommands?.trySend(snapshot to command)
+        trySend(snapshot, command)
+    }
+
+    fun trySend(snapshot: YnisonSnapshot, command: TvCommand): Boolean {
+        if (state.value !== snapshot) return false
+        return pendingCommands?.trySend(snapshot to command)?.isSuccess == true
     }
 
     suspend fun observe() = sessionLock.withLock {
+        knownDuration = null
         var backoff = 1000L
         while (currentCoroutineContext().isActive) {
             val channel = Channel<Pair<YnisonSnapshot, TvCommand>>(16, BufferOverflow.DROP_OLDEST)
@@ -43,13 +49,13 @@ class YnisonRemote(private val repository: MusicRepository, private val now: () 
                     ?: error("No redirect")
                 service.stateSocket(token, uid, controller, redirect, remote = true) {
                     coroutineScope {
+                        val connection = Any()
                         val writer = launch {
                             for ((source, command) in channel) {
                                 val latest = state.value ?: continue
                                 if (source.active?.id != latest.active?.id) continue
-                                if (command !is TvCommand.Play && command !is TvCommand.StartQueue && source.trackId != latest.trackId) continue
-                                val editsCurrentQueue = command is TvCommand.EditQueue ||
-                                    (command is TvCommand.StartQueue && command.preservePosition)
+                                if (source.trackId != latest.trackId) continue
+                                val editsCurrentQueue = command is TvCommand.EditQueue || command is TvCommand.StartQueue
                                 if (editsCurrentQueue &&
                                     (source.queueIds != latest.queueIds || source.queueIndex != latest.queueIndex)) continue
                                 val resolved = if (command is TvCommand.Skip) {
@@ -71,7 +77,7 @@ class YnisonRemote(private val repository: MusicRepository, private val now: () 
                                     withTimeout(12_000) { incoming.receive() }
                                 } else incoming.receive()
                                 if (frame !is Frame.Text) continue
-                                val snapshot = YnisonSnapshot.parse(frame.readText()) ?: continue
+                                val snapshot = YnisonSnapshot.parse(frame.readText(), connection) ?: continue
                                 val known = knownDuration
                                 state.value = if (known == null) snapshot else snapshot.withDuration(known.first, known.second)
                                 if (snapshot.duration > 0) snapshot.trackId?.let { knownDuration = it to snapshot.duration }

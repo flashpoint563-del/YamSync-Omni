@@ -9,6 +9,11 @@ import androidx.lifecycle.viewModelScope
 import io.github.audiz.api.YnisonRemote
 import io.github.audiz.api.TvCommand
 import io.github.audiz.player.TvQueueManager
+import io.github.audiz.player.PlaybackDevices
+import io.github.audiz.player.PlaybackDevice
+import io.github.audiz.player.PlaybackSession
+import io.github.audiz.player.DeviceType
+import io.github.audiz.player.TvQueueWindow
 import io.github.audiz.api.YnisonSnapshot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -90,19 +95,19 @@ class SearchViewModel(
     private val releaseOnCleared: Boolean = true
 ) : ViewModel() {
 
-    val stations = io.github.audiz.api.StationDirectory(repository.context)
+    internal val devices = PlaybackDevices()
+    private val stationDirectory = io.github.audiz.api.StationDirectory(repository.context)
     val tvRemote = YnisonRemote(repository, ::currentTimeMillis)
     // Two activity compositions can briefly overlap when Android recreates the window.
     internal var visibleTvPlayers by mutableIntStateOf(0)
     private var tvRefresh by mutableIntStateOf(0)
     fun refreshTvDevices() { tvRefresh++ }
-    var localOnly by mutableStateOf(false)
     var tvSnapshot by mutableStateOf<YnisonSnapshot?>(null)
         private set
     var tvMetadata by mutableStateOf<FullTrackInfo?>(null)
         private set
     val selectedTv: YnisonSnapshot?
-        get() = tvSnapshot?.takeIf { !localOnly && it.active != null && it.trackId != null }
+        get() = devices.selectedTv(tvSnapshot)
     val tvTrack: FullTrackInfo?
         get() {
             val current = selectedTv ?: return null
@@ -110,14 +115,19 @@ class SearchViewModel(
             return tvMetadata?.takeIf { it.id == id }
                 ?: FullTrackInfo(id = id, title = current.title, durationMs = current.duration)
         }
-    private var tvTarget by mutableStateOf<String?>(null)
+    private var transferJob: Job? = null
     private var tvTimerTarget by mutableStateOf<String?>(null)
     private var tvSelectionJob: Job? = null
 
     private fun routeToTv(trackId: String, title: String, info: FullTrackInfo?, albumId: Long? = null): Boolean {
-        if (localOnly || tvTarget == null) return false
+        if (!devices.remote) return false
+        if (devices.station) {
+            val id = info?.resolvedYandexTrackId() ?: trackId.substringBefore(':')
+            if (remoteSession?.speaker?.playTrack(id) != true) showMessage("Не удалось передать трек на Станцию")
+            return true
+        }
         val current = selectedTv
-        if (current == null || current.active?.id != tvTarget) {
+        if (current == null || current.active?.id != devices.selected.id) {
             showMessage("Нет связи с телевизором. Выберите устройство в плеере")
             return true
         }
@@ -130,13 +140,13 @@ class SearchViewModel(
         if (tvQueue.selectOutsidePage(current, id)) return true
         tvSelectionJob = launchSafe {
             val track = info?.takeIf { it.durationMs > 0 } ?: tvRemote.metadata(id)
-            if (selectedTv?.active?.id != current.active?.id) return@launchSafe
+            if (selectedTv?.connection !== current.connection || selectedTv?.active?.id != current.active?.id) return@launchSafe
             tvRemote.send(current, TvCommand.Play(id, track?.title ?: title,
                 albumId ?: track?.albums?.firstOrNull()?.id, track?.durationMs ?: 0))
             val confirmed = withTimeoutOrNull(6000) {
                 tvRemote.snapshots.first { it?.active?.id == current.active?.id && it?.trackId == id && !it.paused }
             }
-            if (confirmed == null && !localOnly) showMessage("Телевизор не подтвердил запуск трека")
+            if (confirmed == null && devices.remote) showMessage("Телевизор не подтвердил запуск трека")
         }
         return true
     }
@@ -996,6 +1006,219 @@ class SearchViewModel(
 
     // 📂 МЕНЕДЖЕР ПОЛЬЗОВАТЕЛЬСКИХ МЕДИА (Папки, файлы, M3U):
     private val tvQueue = TvQueueManager(scope, tvRemote, repository, waveManager, { selectedTv }, ::showMessage)
+    internal fun connectDevice(device: PlaybackDevice) {
+        if (devices.destination != null) return
+        if (!sessionFor(device).connected) {
+            showMessage("Устройство больше не доступно")
+            return
+        }
+        selectDevice(device)
+    }
+
+    private fun selectDevice(device: PlaybackDevice) {
+        tvSelectionJob?.cancel()
+        tvQueue.cancelSelection()
+        if (trackListCoordinator.isTvQueue) {
+            closeAllTrackListPreviews()
+            isTracksListVisible = false
+        }
+        devices.choose(device)
+        selectedTv?.let(tvQueue::onSnapshot)
+    }
+
+    internal fun sendRemote(source: PlaybackSession, command: TvCommand) {
+        val current = remoteSession ?: return
+        if (!source.sameTrack(current)) return
+        when (command) {
+            is TvCommand.Skip -> {
+                if (command.direction > 0 && !current.canNext) return
+                if (command.direction < 0 && !current.canPrevious) return
+            }
+            is TvCommand.Seek -> if (!current.canSeek) return
+            is TvCommand.Volume -> if (current.volume == null) return
+            else -> Unit
+        }
+        val tv = current.tv
+        if (tv != null) {
+            if (command is TvCommand.Pause) setTvPlaying(!command.paused)
+            else tvRemote.send(tv, command)
+            return
+        }
+        val speaker = current.speaker ?: return
+        when (command) {
+            is TvCommand.Pause -> if (speaker.playing == command.paused) speaker.togglePlayback()
+            is TvCommand.Skip -> if (command.direction > 0) speaker.next() else speaker.previous()
+            is TvCommand.Volume -> speaker.setVolume(command.value)
+            else -> return
+        }
+    }
+
+    internal fun transferPlayback(target: PlaybackDevice) {
+        if (devices.destination != null || devices.selected == target) return
+        val source = selectedSession
+        if (!source.canTransfer) {
+            showMessage("Для переноса нужен доступный трек Яндекс Музыки")
+            return
+        }
+        devices.destination = target
+        transferJob = scope.launch {
+            try {
+                val confirmed = withTimeoutOrNull(20000) {
+                    when (target.type) {
+                        DeviceType.TV -> transferToTv(source, target)
+                        DeviceType.LOCAL -> transferToPhone(source)
+                        DeviceType.STATION -> transferToStation(source, target)
+                    }
+                } == true
+                val receiver = sessionFor(target, tvRemote.snapshots.value)
+                if (!confirmed || devices.selected != source.device || !source.confirmedBy(receiver)) {
+                    showMessage("Устройство не подтвердило перенос трека")
+                    return@launch
+                }
+                // Ynison handles a TV-to-TV switch itself. For independent sessions,
+                // stop only the original track, and only after the target is playing.
+                val live = sessionFor(source.device, tvRemote.snapshots.value)
+                if (source.shouldPauseAfterTransfer(live, receiver)) {
+                    when (source.device.type) {
+                        DeviceType.LOCAL -> playbackManager.togglePlayPause()
+                        DeviceType.TV -> live.tv?.let { tvRemote.send(it, TvCommand.Pause(true)) }
+                        DeviceType.STATION -> live.speaker?.pause()
+                    }
+                }
+                selectDevice(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showMessage("Не удалось перенести воспроизведение")
+            } finally {
+                devices.destination = null
+            }
+        }
+    }
+
+    private suspend fun transferToStation(source: PlaybackSession, target: PlaybackDevice): Boolean {
+        val speaker = devices.stations[target.id]?.speaker ?: return false
+        val id = source.trackId ?: return false
+        if (speaker.trackId == id && speaker.playing) return true
+        if (!speaker.playTrack(id)) return false
+        val result = snapshotFlow { devices.stations[target.id]?.speaker }
+            .first { it?.connection !== speaker.connection || (it !== speaker && it.playing && it.trackId == id) }
+        return result?.connection === speaker.connection
+    }
+
+    private suspend fun transferToTv(source: PlaybackSession, target: PlaybackDevice): Boolean {
+        var current = tvRemote.snapshots.value ?: return false
+        val track = source.track ?: return false
+        if (!source.sameTrack(sessionFor(source.device))) return false
+        if (source.tv != null && (current.connection !== source.tv.connection ||
+                current.active?.id != source.device.id || current.trackId != track.id)) return false
+        if (current.active?.id != target.id) {
+            if (current.televisions.none { it.id == target.id && it.online }) return false
+            if (!tvRemote.trySend(current, TvCommand.Activate(target.id))) return false
+            val connection = current.connection
+            current = tvRemote.snapshots.first { it?.connection !== connection || it.active?.id == target.id } ?: return false
+            if (current.connection !== connection) return false
+        }
+        if (source.tv != null) {
+            if (current.connection !== source.tv.connection || current.trackId != track.id) return false
+            if (current.paused) {
+                if (!tvRemote.trySend(current, TvCommand.Pause(false))) return false
+                current = tvRemote.snapshots.first { it == null || !it.paused } ?: return false
+            }
+            if (current.connection !== source.tv.connection || current.active?.id != target.id || current.trackId != track.id) return false
+            tvQueue.rebind(source.tv, current)
+            return true
+        }
+        if (!source.sameTrack(sessionFor(source.device))) return false
+        val tracks = source.queue.ifEmpty { listOf(track) }.toMutableList()
+        val index = source.index.coerceAtLeast(0)
+        tracks[index] = track.copy(durationMs = source.duration)
+        val wave = source.device.type == DeviceType.LOCAL && isWaveMode
+        return tvQueue.transfer(current, tracks, index, source.position(),
+            if (wave) currentWaveTitle ?: "Моя волна" else "Очередь",
+            if (wave) currentWaveSeeds else null, if (wave) waveRadioSessionId else null)
+    }
+
+    private suspend fun transferToPhone(source: PlaybackSession): Boolean {
+        val selected = source.track ?: return false
+        val track = tvRemote.metadata(selected.id) ?: selected
+        if (!source.sameTrack(sessionFor(source.device))) return false
+        val tracks = source.queue.ifEmpty { listOf(track) }.toMutableList()
+        tracks[source.index.coerceAtLeast(0)] = track
+        val position = source.position()
+        waveManager.resetWaveMode()
+        playbackManager.playTrack(
+            targetTrackId = track.id,
+            targetTrackTitle = track.title,
+            targetArtistName = track.artists.joinToString { it.name }.ifBlank { source.artist },
+            targetAlbumId = track.albums.firstOrNull()?.id,
+            targetCoverUri = track.effectiveCoverUri,
+            startPositionMs = position
+        )
+        var confirmed = false
+        try {
+            // The UI can report "playing" before the first audio buffer is ready.
+            snapshotFlow { !isPlayTrackLoading && playerIsPlaying && !playerIsPaused &&
+                (playerTrackId == track.id || getCurrentPlayingTrackInfo()?.resolvedYandexTrackId() == track.id)
+            }.first { it }
+            while (!audioPlayer.isPlaying()) {
+                if (playerIsPaused || !playerIsPlaying || playerTrackId != track.id) return false
+                delay(100)
+            }
+            confirmed = true
+            val visible = isTracksListVisible
+            trackListNavigation.active.setExternalCollection("Очередь · ${source.device.name}", tracks)
+            isTracksListVisible = visible
+            return true
+        } finally {
+            if (!confirmed && (isPlayTrackLoading || (playerTrackId == track.id && !audioPlayer.isPlaying()))) {
+                playbackManager.stopPlayback()
+            }
+        }
+    }
+
+    internal val selectedSession: PlaybackSession by derivedStateOf { sessionFor(devices.selected) }
+    internal val remoteSession: PlaybackSession?
+        get() = if (devices.remote) selectedSession else null
+
+    private fun sessionFor(device: PlaybackDevice, snapshot: YnisonSnapshot? = tvSnapshot): PlaybackSession {
+        when (device.type) {
+            DeviceType.LOCAL -> {
+                val info = playerTrackId?.let { getCurrentPlayingTrackInfo() }
+                val track = info?.resolvedYandexTrackId()?.let { info.copy(id = it) } ?: info
+                val list = trackListNavigation.active
+                val tracks = if (isWaveMode) waveTracks.toList() else
+                    TvQueueManager.playlist(list.loadedTracks.toList(), list.allTrackIds)
+                val index = tracks.indexOfFirst { it.id == track?.id }
+                val pending = TvQueueManager.playlist(playbackManager.upNextQueue.state.pending.map { it.track }, emptyList())
+                val queue = if (index >= 0) tracks.take(index + 1) + pending + tracks.drop(index + 1)
+                    else listOfNotNull(track) + pending
+                return PlaybackSession(device, track, playerArtistName, playerIsPlaying && !playerIsPaused,
+                    playerDurationMs, ::getLivePlaybackPositionMs, queue, index.coerceAtLeast(0),
+                    playerVolume, index.coerceAtLeast(0) + 1 < queue.size || isWaveMode, index > 0)
+            }
+            DeviceType.TV -> {
+                val tv = snapshot?.takeIf { it.active?.id == device.id && it.trackId != null }
+                    ?: return PlaybackSession(device, connected = false)
+                val info = tvMetadata?.takeIf { it.id == tv.trackId }
+                    ?: FullTrackInfo(requireNotNull(tv.trackId), title = tv.title, durationMs = tv.duration)
+                return PlaybackSession(device, info, info.artists.joinToString { it.name },
+                    !tv.paused && !tv.atQueueEnd() && !(tvEnded && selectedTv === tv), tv.duration, { tv.position() }, tvQueue.tracks(tv),
+                    tvQueue.index(tv), tv.active?.volume, tv.canNext, tv.canPrevious, tv = tv)
+            }
+            DeviceType.STATION -> {
+                val speaker = devices.stations[device.id]?.speaker ?: return PlaybackSession(device, connected = false)
+                val track = tvMetadata?.takeIf { it.id == speaker.trackId }
+                    ?: FullTrackInfo(speaker.trackId.orEmpty(), title = speaker.title, durationMs = speaker.duration)
+                val artist = speaker.artist.ifBlank { track.artists.joinToString { it.name } }
+                return PlaybackSession(device, track, artist, speaker.playing,
+                    speaker.duration.takeIf { it > 0 } ?: track.durationMs, speaker::position,
+                    volume = speaker.volume, canNext = speaker.canNext,
+                    canPrevious = speaker.canPrevious, speaker = speaker)
+            }
+        }
+    }
+
     val tvQueueTracks get() = selectedTv?.let { tvQueue.tracks(it) }
     var tvEnded by mutableStateOf(false)
         private set
@@ -1012,10 +1235,10 @@ class SearchViewModel(
     }
 
     val tvWaveActive get() = selectedTv?.let { tvQueue.seeds != null || it.isWave } == true
-    val waveTileActive get() = if (selectedTv != null) tvWaveActive else isWaveMode && (playerIsPlaying || playerIsPaused)
+    val waveTileActive get() = if (devices.remote) tvWaveActive else isWaveMode && (playerIsPlaying || playerIsPaused)
     val waveTilePlaying get() = waveTileActive && (selectedTv?.let { !it.paused && !tvEnded } ?: (playerIsPlaying && !playerIsPaused))
-    val waveTileTrack get() = if (selectedTv != null) tvTrack else activeWaveTrack
-    val waveTileTitle get() = if (selectedTv != null) (tvQueue.title ?: "Моя волна").takeIf { tvWaveActive } else currentWaveTitle
+    val waveTileTrack get() = if (devices.remote) tvTrack else activeWaveTrack
+    val waveTileTitle get() = if (devices.remote) (tvQueue.title ?: "Моя волна").takeIf { tvWaveActive } else currentWaveTitle
 
     val localMediaManager = LocalMediaManager()
 
@@ -1417,6 +1640,7 @@ class SearchViewModel(
 
     val sleepTimerState: io.github.audiz.player.SleepTimerState get() = playbackManager.sleepTimerState
     fun startSleepTimer(minutes: Int, finishAtEndOfTrack: Boolean) {
+        if (devices.remote && selectedTv == null) return
         val target = selectedTv?.active?.id
         tvTimerTarget = target
         if (target == null) {
@@ -1491,7 +1715,10 @@ class SearchViewModel(
     }
 
     private fun buildCurrentLyricsKey(): String {
-        tvTrack?.let { return "tv|${it.id}|${it.title}|${it.artists.joinToString { artist -> artist.name }}" }
+        remoteSession?.let { session ->
+            val track = session.track ?: return "offline"
+            return "remote|${track.id}|${track.title}|${session.artist}"
+        }
         val info = getCurrentPlayingTrackInfo()
         val id = (playerTrackId ?: info?.id).orEmpty()
         val title = playerTrackTitle.ifBlank { info?.title.orEmpty() }
@@ -1500,15 +1727,23 @@ class SearchViewModel(
     }
 
     private fun loadLyricsForCurrentTrack(forceRefresh: Boolean) {
-        val remote = tvTrack
+        val session = remoteSession
+        val remote = session?.track
+        if (session != null && remote == null) {
+            lyricsFetchJob?.cancel()
+            currentLyrics = null
+            isLyricsLoading = false
+            lyricsError = null
+            return
+        }
         val info = remote ?: getCurrentPlayingTrackInfo()
         val targetTrackId = remote?.id ?: playerTrackId ?: info?.id
         val targetTitle = (remote?.title ?: playerTrackTitle.ifBlank { info?.title.orEmpty() }).trim()
         val artists = info?.artists?.joinToString { it.name }.orEmpty()
-        val targetArtist = (if (remote != null) artists else playerArtistName.ifBlank { artists }).trim()
+        val targetArtist = (session?.artist?.ifBlank { artists } ?: playerArtistName.ifBlank { artists }).trim()
         val targetAlbum = info?.albums?.firstOrNull()?.title?.takeIf { it.isNotBlank() }
         val targetDurationMs = if (remote != null) {
-            selectedTv?.duration?.takeIf { it > 0 } ?: remote.durationMs
+            session.duration.takeIf { it > 0 } ?: remote.durationMs
         } else playerDurationMs.takeIf { it > 0L } ?: info?.durationMs ?: 0L
         val key = buildCurrentLyricsKey()
         lyricsFetchJob?.cancel()
@@ -1647,15 +1882,30 @@ class SearchViewModel(
                     playbackManager.cancelSleepTimer(notify = false)
                     tvTimerTarget = null
                 }
+                transferJob?.cancel()
+                devices.reset()
+                tvSnapshot = null
                 tvQueue.reset()
-                tvTarget = null
-                localOnly = false
                 tvSelectionJob?.cancel()
-                if (token.isNotBlank()) {
+                if (token.isNotBlank()) kotlinx.coroutines.coroutineScope {
+                    launch {
+                        while (true) {
+                            val uid = try {
+                                repository.getUserId()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) { null }
+                            if (!uid.isNullOrBlank()) {
+                                devices.restore(uid, stationDirectory.supported)
+                                break
+                            }
+                            delay(5000)
+                        }
+                        devices.observeStations(stationDirectory)
+                    }
                     snapshotFlow {
-                        // Retain the target across transient socket loss until a fresh snapshot clears it.
-                        val needed = visibleTvPlayers > 0 ||
-                            (!localOnly && (tvTarget != null || tvQueue.needsConnection)) ||
+                        val needed = visibleTvPlayers > 0 || devices.selected.type == DeviceType.TV ||
+                            devices.destination != null || tvQueue.needsConnection ||
                             (tvTimerTarget != null && sleepTimerState.isActive)
                         if (needed) tvRefresh else null
                     }.collectLatest { generation ->
@@ -1668,8 +1918,8 @@ class SearchViewModel(
             tvRemote.snapshots.collectLatest { snapshot ->
                 tvSnapshot = snapshot
                 if (snapshot != null) {
-                    tvTarget = snapshot.active?.id?.takeIf { snapshot.trackId != null }
-                    if (!localOnly) tvQueue.onSnapshot(snapshot)
+                    devices.discover(snapshot, playerIsPlaying && !playerIsPaused)
+                    tvQueue.onSnapshot(snapshot)
                 }
             }
         }
@@ -1694,14 +1944,14 @@ class SearchViewModel(
             }
         }
         scope.launch {
-            snapshotFlow { selectedTv?.trackId }.collectLatest { id ->
+            snapshotFlow { remoteSession?.trackId?.takeIf(String::isNotBlank) }.collectLatest { id ->
                 tvMetadata = null
                 if (id != null) {
                     for (attempt in 0..2) {
                         if (attempt > 0) delay(attempt * 1500L)
                         val info = tvRemote.metadata(id) ?: continue
                         tvMetadata = info
-                        tvRemote.rememberDuration(id, info.durationMs)
+                        if (selectedTv != null) tvRemote.rememberDuration(id, info.durationMs)
                         if (info.durationMs > 0 || selectedTv?.duration != 0L) break
                     }
                 }
@@ -1887,7 +2137,11 @@ class SearchViewModel(
     }
 
     private fun startTvWave(title: String?, seeds: List<String>): Boolean {
-        if (localOnly || tvTarget == null) return false
+        if (!devices.remote) return false
+        if (devices.station) {
+            showMessage("Для запуска волны выберите телефон или телевизор")
+            return true
+        }
         val tv = selectedTv
         if (tv == null) showMessage("Нет связи с телевизором")
         else {
@@ -1904,6 +2158,10 @@ class SearchViewModel(
     }
 
     fun playWaveTrack(index: Int = waveCurrentIndex, source: TrackPlaySource = TrackPlaySource.PLAY) {
+        if (devices.remote && selectedTv == null) {
+            waveTracks.getOrNull(index)?.let { routeToTv(it.id, it.title, it) }
+            return
+        }
         selectedTv?.let {
             tvQueue.resumeWave(it, index)
             return
@@ -1917,13 +2175,13 @@ class SearchViewModel(
     }
 
     fun playPrevWaveTrack(allowRestart: Boolean = true) {
-        selectedTv?.let { tvRemote.send(it, TvCommand.Skip(-1)); return }
+        remoteSession?.let { sendRemote(it, TvCommand.Skip(-1)); return }
         playbackSessionManager.recordWave(waveManager.currentWaveTitle, waveManager.currentWaveSeeds)
         waveManager.playPrevWaveTrack(allowRestart = allowRestart)
     }
 
     fun playNextWaveTrack() {
-        selectedTv?.let { tvRemote.send(it, TvCommand.Skip(1)); return }
+        remoteSession?.let { sendRemote(it, TvCommand.Skip(1)); return }
         playbackSessionManager.recordWave(waveManager.currentWaveTitle, waveManager.currentWaveSeeds)
         waveManager.playNextWaveTrack()
     }
@@ -1934,11 +2192,15 @@ class SearchViewModel(
             else startTvWave(null, emptyList())
             return
         }
+        if (devices.remote) {
+            startTvWave(null, emptyList())
+            return
+        }
         waveManager.togglePlayPauseWave()
     }
 
     fun skipWaveTrack() {
-        selectedTv?.let { tvRemote.send(it, TvCommand.Skip(1)); return }
+        remoteSession?.let { sendRemote(it, TvCommand.Skip(1)); return }
         waveManager.skipWaveTrack()
     }
 
@@ -1950,7 +2212,7 @@ class SearchViewModel(
     }
 
     fun selectWaveTheme(theme: ThematicWavePreset? = null) {
-        if (selectedTv != null) {
+        if (devices.remote) {
             if (tvWaveActive && tvQueue.seeds == theme?.seeds.orEmpty()) togglePlayPauseWave()
             else startTvWave(theme?.title, theme?.seeds.orEmpty())
             return
@@ -2354,7 +2616,7 @@ class SearchViewModel(
 
     fun playTrackFromDisplayedList(trackId: String, trackTitle: String, artistName: String) {
         if (startTvList(trackId)) return
-        if (!localOnly && tvTarget != null) {
+        if (devices.remote) {
             val info = loadedTracks.firstOrNull { it.id == trackId || it.realId == trackId }
             if (routeToTv(trackId, trackTitle, info)) return
         }
@@ -2390,6 +2652,10 @@ class SearchViewModel(
         }
         val picked = (if (candidates.isNotEmpty()) candidates else tracks).random()
         if (startTvList(picked.id, shuffle = true)) return
+        if (devices.remote) {
+            routeToTv(picked.id, picked.title, picked)
+            return
+        }
         playbackManager.queueManager.setShuffle(true)
         playbackManager.queueManager.resetShuffleCycle()
         playTrackFromDisplayedList(
@@ -3155,7 +3421,7 @@ class SearchViewModel(
         isWave: Boolean = false,
         source: TrackPlaySource = TrackPlaySource.PLAY
     ) {
-        if (isManualSelection && !localOnly && tvTarget != null) {
+        if (isManualSelection && devices.remote) {
             val info = loadedTracks.firstOrNull { it.id == trackId || it.realId == trackId }
             if (routeToTv(trackId, trackTitle, info, albumId)) return
         }
@@ -3278,6 +3544,10 @@ class SearchViewModel(
         else trackListNavigation.active.currentScreenTitle
 
     fun addToUpNext(track: FullTrackInfo, first: Boolean = false) {
+        if (devices.remote && selectedTv == null) {
+            showMessage("Очередь выбранного устройства недоступна")
+            return
+        }
         if (selectedTv != null) {
             tvQueue.changePending { add(track.copy(id = track.resolvedYandexTrackId() ?: track.id), first) }
             return

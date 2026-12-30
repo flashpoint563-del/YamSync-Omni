@@ -27,6 +27,71 @@ class YnisonSnapshotTest {
     private val state = requireNotNull(YnisonSnapshot.parse(response))
     private fun request(command: TvCommand) = state.request(command, "controller", 123L)
 
+    @Test fun deviceChoiceSurvivesOnlyWithinTheSameAccount() {
+        val settings = mutableMapOf<String, String>()
+        val devices = PlaybackDevices(settings::get) { key, value -> settings[key] = value }
+        val station = PlaybackDevice(DeviceType.STATION, "bedroom", "Лайт | Спальня")
+        devices.restore("first", true)
+        devices.discover(state, playingHere = false)
+        assertSame(state, devices.selectedTv(state))
+        devices.choose(station)
+        devices.discover(state, playingHere = false)
+        assertNull(devices.selectedTv(state))
+        assertEquals(station, devices.selected)
+        devices.reset()
+        devices.restore("second", true)
+        assertEquals(PlaybackDevice.local, devices.selected)
+        devices.reset()
+        devices.restore("first", true)
+        assertEquals(station, devices.selected)
+        assertTrue(devices.stations.isEmpty())
+        devices.reset()
+        devices.restore("first", false)
+        assertEquals(PlaybackDevice.local, devices.selected)
+    }
+
+    @Test fun reconnectNeverRoutesAnExplicitSelectionToAnotherTvOrPhone() {
+        val devices = PlaybackDevices()
+        val tv = PlaybackDevice.tv(requireNotNull(state.active))
+        devices.choose(tv)
+        val other = requireNotNull(YnisonSnapshot.parse(response.replace("tv", "another")))
+        devices.discover(null, playingHere = false)
+        devices.discover(other, playingHere = true)
+        assertEquals(tv, devices.selected)
+        assertNull(devices.selectedTv(other))
+        assertSame(state, devices.selectedTv(state))
+        devices.choose(PlaybackDevice.local)
+        devices.discover(state, playingHere = false)
+        assertFalse(devices.remote)
+    }
+
+    @Test fun pauseRequiresConfirmedDestinationAndUnchangedLiveSource() {
+        val tv = PlaybackDevice.tv(requireNotNull(state.active))
+        val source = PlaybackSession(tv, FullTrackInfo("42"), playing = true, tv = state)
+        val phone = PlaybackSession(PlaybackDevice.local, FullTrackInfo("42"), playing = true)
+        val updated = source.copy(tv = YnisonSnapshot.parse(response, state.connection))
+        val reconnected = source.copy(tv = YnisonSnapshot.parse(response))
+        assertTrue(source.shouldPauseAfterTransfer(updated, phone))
+        assertFalse(source.shouldPauseAfterTransfer(reconnected, phone))
+        assertFalse(source.shouldPauseAfterTransfer(source.copy(track = FullTrackInfo("43")), phone))
+        assertFalse(source.shouldPauseAfterTransfer(source, phone.copy(playing = false)))
+        assertFalse(source.shouldPauseAfterTransfer(source, phone.copy(connected = false)))
+        assertFalse(source.shouldPauseAfterTransfer(source, phone.copy(track = FullTrackInfo("43"))))
+        assertFalse(source.shouldPauseAfterTransfer(source, source))
+    }
+
+    @Test fun transferUsesSelectedTrackPositionAndDuration() {
+        val tracks = listOf(FullTrackInfo("55"), FullTrackInfo("56", durationMs = 90000))
+        fun status(start: Long) = requireNotNull(request(TvCommand.StartQueue(tracks, 1, startMs = start)))
+            .getValue("update_player_state").jsonObject.getValue("player_state").jsonObject
+            .getValue("status").jsonObject
+        assertEquals(15000L, status(15000).getValue("progress_ms").jsonPrimitive.long)
+        assertEquals(90000L, status(98000).getValue("progress_ms").jsonPrimitive.long)
+        assertEquals(0L, status(-1).getValue("progress_ms").jsonPrimitive.long)
+        assertEquals(90000L, status(0).getValue("duration_ms").jsonPrimitive.long)
+        assertFalse(status(0).getValue("paused").jsonPrimitive.boolean)
+    }
+
     @Test fun stationListExcludesHubsAndAppsAndRejectsNonLocalAddresses() {
         val devices = io.github.audiz.api.StationDirectory.parse("""
             {"devices":[

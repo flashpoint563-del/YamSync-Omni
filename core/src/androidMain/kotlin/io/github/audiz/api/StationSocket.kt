@@ -37,6 +37,7 @@ internal actual fun Station.connect(token: String): Flow<SpeakerState> = callbac
         .hostnameVerifier { address, session -> address == host && session.peerCertificates.firstOrNull() == pinned }
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false)
+        .retryOnConnectionFailure(false)
         .connectTimeout(3, TimeUnit.SECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
@@ -47,12 +48,15 @@ internal actual fun Station.connect(token: String): Flow<SpeakerState> = callbac
         put("sentTime", System.currentTimeMillis())
         putJsonObject("payload") {
             put("command", command)
-            if (trackId != null) {
+            if (command == "setVolume") {
+                put("volume", requireNotNull(trackId).toFloat())
+            } else if (trackId != null) {
                 put("type", "track")
                 put("id", trackId)
             }
         }
     }.toString())
+    val connection = Any()
     val socket = client.newWebSocket(request, object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             webSocket.command("ping")
@@ -64,7 +68,16 @@ internal actual fun Station.connect(token: String): Flow<SpeakerState> = callbac
             val player = state["playerState"] as? JsonObject
             val title = (player?.get("title") as? JsonPrimitive)?.contentOrNull.orEmpty()
             val playing = (state["playing"] as? JsonPrimitive)?.booleanOrNull == true
-            trySend(SpeakerState(playing, title) { command, trackId -> webSocket.command(command, trackId) })
+            fun field(key: String) = player?.get(key) as? JsonPrimitive
+            fun millis(key: String) = ((field(key)?.doubleOrNull ?: 0.0) * 1000).toLong().coerceAtLeast(0)
+            val id = field("id")?.contentOrNull?.substringBefore(':')?.takeIf {
+                field("type")?.contentOrNull.equals("track", ignoreCase = true) && (it.toLongOrNull() ?: 0L) > 0
+            }
+            trySend(SpeakerState(
+                playing, title, id, field("subtitle")?.contentOrNull.orEmpty(),
+                millis("duration"), millis("progress"), (state["volume"] as? JsonPrimitive)?.floatOrNull,
+                field("hasNext")?.booleanOrNull != false, field("hasPrev")?.booleanOrNull != false, connection
+            ) { command, value -> webSocket.command(command, value) })
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { channel.close() }
