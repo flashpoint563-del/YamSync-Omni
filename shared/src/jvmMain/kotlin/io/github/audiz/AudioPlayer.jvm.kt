@@ -486,3 +486,5 @@ actual class AudioPlayer actual constructor() {
         activeBackend = null
     }
 }
+
+internal actual val AudioPlayer.phoneOutputs: PhoneOutputs? get() = null

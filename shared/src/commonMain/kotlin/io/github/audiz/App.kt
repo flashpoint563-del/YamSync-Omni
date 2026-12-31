@@ -319,7 +319,7 @@ fun App() {
             var showYamSyncDialog by remember { mutableStateOf(false) }
             val playbackToken = searchViewModel.currentAccessToken
             var showPlaybackDevices by remember(playbackToken) { mutableStateOf(false) }
-            val playbackDevicesVisible = showPlaybackDevices && inkLimits.visible && playbackToken.isNotBlank()
+            val playbackDevicesVisible = showPlaybackDevices && inkLimits.visible
             var showWaveThemesDialog by remember { mutableStateOf(false) }
             var showSleepTimerDialog by remember { mutableStateOf(false) }
 

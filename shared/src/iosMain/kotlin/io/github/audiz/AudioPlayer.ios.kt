@@ -519,3 +519,5 @@ actual class AudioPlayer actual constructor() {
         routeChangeObserver = null
     }
 }
+
+internal actual val AudioPlayer.phoneOutputs: PhoneOutputs? get() = null

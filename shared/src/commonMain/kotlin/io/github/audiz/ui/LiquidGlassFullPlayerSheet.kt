@@ -761,7 +761,7 @@ fun LiquidGlassFullPlayerSheet(
                         if (actions.onDevices != null) {
                             IconButton(onClick = actions.onDevices, modifier = Modifier.size(48.dp)) {
                                 Icon(
-                                    if (state.isStation) Icons.Filled.Speaker else if (state.isTv) Icons.Filled.Tv else Icons.Filled.Smartphone,
+                                    if (state.isStation) Icons.Filled.Speaker else if (state.isTv) Icons.Filled.Tv else state.localOutputIcon ?: Icons.Filled.Smartphone,
                                     "Устройства воспроизведения",
                                     tint = if (state.isTv) MaterialTheme.colorScheme.primary else headerIcon
                                 )

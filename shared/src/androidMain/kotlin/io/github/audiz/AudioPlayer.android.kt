@@ -50,6 +50,13 @@ actual class AudioPlayer actual constructor() {
     private var prepareTimeoutJob: Job? = null
     private var crossfadeJob: Job? = null
     private val playerScope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private val router = lazy {
+        AndroidPhoneOutputs(AppContextHolder.appContext) { device ->
+            exoPlayer?.setPreferredAudioDevice(device)
+            fadingExoPlayer?.setPreferredAudioDevice(device)
+        }
+    }
+    internal val outputRouter get() = router.value
 
     private var tempFile: File? = null
     private var oldTempFile: File? = null
@@ -161,7 +168,12 @@ actual class AudioPlayer actual constructor() {
         val context = AppContextHolder.appContext
         val renderersFactory = YamRenderersFactory(
             context = context,
-            initialLeadingSilenceSkipArmed = leadingSilenceSkipArmed
+            initialLeadingSilenceSkipArmed = leadingSilenceSkipArmed,
+            onTrackCreated = { track ->
+                playerScope.launch {
+                    if (sessionId == currentSessionId) outputRouter.observe(track)
+                }
+            }
         ) { sampleRateHz, channelCount ->
             if (sessionId == currentSessionId) {
                 AudioVisualizer.pcmAnalyzer.setSampleRate(sampleRateHz.toFloat())
@@ -311,6 +323,7 @@ actual class AudioPlayer actual constructor() {
                         return
                     }
                     
+                    player.setPreferredAudioDevice(outputRouter.preferred)
                     currentMediaDataSource = mediaDataSource
                     
                     val wasPlaying = exoPlayer?.let { it.isPlaying || (it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE) } == true
@@ -651,6 +664,7 @@ actual class AudioPlayer actual constructor() {
     actual fun release() {
         stop()
         playerScope.cancel()
+        if (router.isInitialized()) outputRouter.release()
         onCompletionListener = null
         onInterruptionListener = null
         onErrorListener = null

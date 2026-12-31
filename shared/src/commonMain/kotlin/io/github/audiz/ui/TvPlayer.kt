@@ -6,6 +6,8 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ExpandLess
@@ -33,6 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.audiz.api.TvCommand
+import io.github.audiz.PhoneOutput
+import io.github.audiz.PhoneOutputKind
+import io.github.audiz.phoneOutputs
 import io.github.audiz.SearchViewModel
 import io.github.audiz.models.FullTrackInfo
 import io.github.audiz.models.effectiveCoverUri
@@ -48,14 +53,19 @@ internal fun tvPlayer(
     onDevices: () -> Unit,
     addToPlaylist: (FullTrackInfo) -> Unit
 ): Pair<PlayerBarState, PlayerBarActions> {
-    if (token.isBlank()) return local to actions
+    val outputs = vm.audioPlayer.phoneOutputs
+    val hasAccessories = outputs?.items?.any { it.kind != PhoneOutputKind.PHONE } == true
+    val phone = if (hasAccessories) local.copy(localOutputIcon = outputs?.selected?.icon()) else local
+    if (token.isBlank()) {
+        return phone to if (hasAccessories) actions.copy(onDevices = onDevices) else actions
+    }
     if (visible) {
         DisposableEffect(vm) {
             vm.visibleTvPlayers++
             onDispose { vm.visibleTvPlayers-- }
         }
     }
-    val current = vm.remoteSession ?: return local to actions.copy(onDevices = onDevices)
+    val current = vm.remoteSession ?: return phone to actions.copy(onDevices = onDevices)
     val tv = current.tv
     val station = current.device.type == DeviceType.STATION
     val trackId = current.trackId.orEmpty()
@@ -151,12 +161,17 @@ internal fun tvPlayer(
 
 @Composable
 internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, dismiss: () -> Unit) {
-    DisposableEffect(vm) {
+    val signedIn = vm.currentAccessToken.isNotBlank()
+    if (signedIn) DisposableEffect(vm) {
         vm.devices.dialogs++
         onDispose { vm.devices.dialogs-- }
     }
     var showOffline by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<PlaybackDevice?>(null) }
+    val outputs = vm.audioPlayer.phoneOutputs
+    val ports = outputs?.items.orEmpty()
+    val hasAccessories = ports.any { it.kind != PhoneOutputKind.PHONE }
+    var expandedOutput by remember { mutableStateOf<PhoneOutput?>(null) }
     val devices = vm.devices
     val snapshot = vm.tvSnapshot
     val current = vm.selectedSession
@@ -181,8 +196,13 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
     val phoneName = if (local.isMobile) "Этот телефон" else "Этот компьютер"
 
     val busy = devices.destination != null
-    fun toggle(device: PlaybackDevice) {
-        expanded = if (device == expanded) null else device
+    fun toggle(device: PlaybackDevice, output: PhoneOutput? = null) {
+        expanded = if (device == expanded && output == expandedOutput) null else device
+        expandedOutput = output
+    }
+    fun prepareOutput(): Boolean {
+        val output = expandedOutput ?: return true
+        return outputs?.select(output) == true
     }
     val controls: @Composable (PlaybackDevice, Boolean) -> Unit = { device, canConnect ->
         if (expanded == device) {
@@ -193,7 +213,12 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
             }
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(buttons), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (canConnect) {
-                    TextButton(enabled = !busy, onClick = { vm.connectDevice(device); dismiss() }) {
+                    TextButton(enabled = !busy, onClick = {
+                        if (prepareOutput()) {
+                            vm.connectDevice(device)
+                            dismiss()
+                        }
+                    }) {
                         Text("Подключиться")
                     }
                 }
@@ -201,7 +226,7 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
                     if (device.type == DeviceType.STATION) {
                         Text("Переносится текущий трек без очереди", color = textColor, style = MaterialTheme.typography.bodySmall)
                     }
-                    TextButton(enabled = !busy, onClick = { vm.transferPlayback(device) }) {
+                    TextButton(enabled = !busy, onClick = { if (prepareOutput()) vm.transferPlayback(device) }) {
                         Text(if (devices.destination == device) "Переносим…" else "Перенести воспроизведение")
                     }
                 }
@@ -209,6 +234,12 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
         }
     }
     LaunchedEffect(selected) { expanded = null }
+    LaunchedEffect(ports) {
+        if (expanded == PlaybackDevice.local) {
+            expanded = null
+            expandedOutput = null
+        }
+    }
     PlayerSelectionDialog(
         title = "Устройства воспроизведения",
         subtitle = devices.destination?.let { "Переносим на ${it.name}" } ?: "Выберите, где слушать",
@@ -217,51 +248,85 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
         onDismiss = dismiss,
         onVolumeKey = if (current.speaker?.volume != null) vm::handleStationVolume else null,
         trailingContent = {
-            IconButton(enabled = !busy, onClick = { devices.generation++; vm.refreshTvDevices() }) {
+            if (signedIn) IconButton(enabled = !busy, onClick = { devices.generation++; vm.refreshTvDevices() }) {
                 Icon(Icons.Filled.Refresh, "Обновить список устройств")
             }
         }
     ) {
-        item("activeHeader") {
-            GlassSectionHeader(when {
-                atEnd -> "Конец очереди"
-                !current.connected -> "Нет связи"
-                current.playing -> "Сейчас играет"
-                current.track != null && (devices.remote || local.isPaused) -> "На паузе"
-                else -> "Выбрано"
-            })
-        }
-        item("active") {
-            PlayerSelectionCard(
-                title = if (devices.remote) selected.name else phoneName,
-                subtitle = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" · ")
-                    .ifBlank { if (!current.connected) "Ожидание подключения" else if (devices.remote) "Яндекс Музыка" else "Локальный плеер" },
-                icon = selected.icon(),
-                selected = true,
-                playing = current.playing,
-                accent = accent,
-                onClick = dismiss
-            ) {
-                if (vm.stationQueue != null) {
-                    Text("Очередь на телефоне · требуется связь со Станцией",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.bodySmall, color = textColor)
-                }
-                if (atEnd && vm.tvWaveActive) {
-                    TextButton(onClick = { vm.setTvPlaying(true); dismiss() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Продолжить волну")
+        if (devices.remote || !hasAccessories) {
+            item("activeHeader") {
+                GlassSectionHeader(when {
+                    atEnd -> "Конец очереди"
+                    !current.connected -> "Нет связи"
+                    current.playing -> "Сейчас играет"
+                    current.track != null && (devices.remote || local.isPaused) -> "На паузе"
+                    else -> "Выбрано"
+                })
+            }
+            item("active") {
+                PlayerSelectionCard(
+                    title = if (devices.remote) selected.name else phoneName,
+                    subtitle = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" · ")
+                        .ifBlank { if (!current.connected) "Ожидание подключения" else if (devices.remote) "Яндекс Музыка" else "Локальный плеер" },
+                    icon = selected.icon(),
+                    selected = true,
+                    playing = current.playing,
+                    accent = accent,
+                    onClick = dismiss
+                ) {
+                    if (vm.stationQueue != null) {
+                        Text("Очередь на телефоне · требуется связь со Станцией",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodySmall, color = textColor)
                     }
-                }
-                if (devices.remote) current.volume?.let { volume ->
-                    key(selected) {
-                        Box(Modifier.padding(horizontal = 14.dp)) {
-                            TvVolume(volume, { vm.sendRemote(current, TvCommand.Volume(it)) }, textColor)
+                    if (atEnd && vm.tvWaveActive) {
+                        TextButton(onClick = { vm.setTvPlaying(true); dismiss() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                            Text("Продолжить волну")
+                        }
+                    }
+                    if (devices.remote) current.volume?.let { volume ->
+                        key(selected) {
+                            Box(Modifier.padding(horizontal = 14.dp)) {
+                                TvVolume(volume, { vm.sendRemote(current, TvCommand.Volume(it)) }, textColor)
+                            }
                         }
                     }
                 }
             }
         }
-        if (devices.remote) {
+        if (hasAccessories) {
+            item("outputsHeader") { DeviceHeading("На этом устройстве") }
+            itemsIndexed(ports, key = { _, output -> "output-${output.id}" }) { index, output ->
+                val phone = PlaybackDevice.local
+                val active = !devices.remote && outputs?.selected == output
+                val open = expanded == phone && expandedOutput == output
+                PlayerSelectionCard(
+                    title = output.title(phoneName),
+                    subtitle = output.subtitle(),
+                    icon = output.icon(),
+                    selected = active,
+                    shape = ConnectedShapes.Card.inColumn(index, ports.size),
+                    enabled = !busy,
+                    accent = accent,
+                    playing = active && current.playing,
+                    trailingIcon = when {
+                        active -> Icons.Filled.Check
+                        !devices.remote -> Icons.Filled.PlayArrow
+                        open -> Icons.Filled.ExpandLess
+                        else -> Icons.Filled.ExpandMore
+                    },
+                    onClick = {
+                        when {
+                            devices.remote -> toggle(phone, output)
+                            active -> dismiss()
+                            else -> outputs?.select(output)
+                        }
+                    }
+                ) {
+                    if (open) controls(phone, true)
+                }
+            }
+        } else if (devices.remote) {
             item("localHeader") { DeviceHeading("На этом устройстве") }
             item("phone") {
                 val phone = PlaybackDevice.local
@@ -273,6 +338,7 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
                 ) { controls(phone, true) }
             }
         }
+        if (!signedIn) return@PlayerSelectionDialog
         if (online.isNotEmpty() || snapshot == null || snapshot.televisions.isEmpty()) {
             item("tvHeader") { DeviceHeading("Телевизоры") }
             if (online.isEmpty()) {
@@ -373,6 +439,26 @@ private fun OfflineDevice(name: String, tv: Boolean, index: Int, count: Int) {
         trailingIcon = Icons.Filled.CloudOff,
         onClick = {}
     )
+}
+
+private fun PhoneOutput.title(phoneName: String) = when (kind) {
+    PhoneOutputKind.PHONE -> phoneName
+    PhoneOutputKind.WIRED, PhoneOutputKind.USB -> "Проводные наушники"
+    PhoneOutputKind.BLUETOOTH -> name.ifBlank { "Bluetooth-аудио" }
+    PhoneOutputKind.BLUETOOTH_SPEAKER -> name.ifBlank { "Bluetooth-колонка" }
+}
+
+private fun PhoneOutput.subtitle() = when (kind) {
+    PhoneOutputKind.PHONE -> "Встроенный динамик"
+    PhoneOutputKind.WIRED -> "3,5 мм"
+    PhoneOutputKind.USB -> "USB-C"
+    PhoneOutputKind.BLUETOOTH, PhoneOutputKind.BLUETOOTH_SPEAKER -> "Bluetooth"
+}
+
+private fun PhoneOutput.icon() = when (kind) {
+    PhoneOutputKind.PHONE -> Icons.Filled.Smartphone
+    PhoneOutputKind.BLUETOOTH_SPEAKER -> Icons.Filled.Speaker
+    else -> Icons.Filled.Headphones
 }
 
 private fun PlaybackDevice.icon() = when (type) {

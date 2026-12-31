@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Lyrics
@@ -83,6 +84,7 @@ data class PlayerBarState(
     val isLocalSubstituted: Boolean = false,
     val isTv: Boolean = false,
     val isStation: Boolean = false,
+    val localOutputIcon: ImageVector? = null,
     val canSeek: Boolean = true,
 )
 

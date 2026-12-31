@@ -15,6 +15,7 @@ import java.nio.ByteBuffer
 class YamRenderersFactory(
     context: Context,
     initialLeadingSilenceSkipArmed: Boolean = false,
+    private val onTrackCreated: (android.media.AudioTrack) -> Unit,
     private val onAudioFormatConfigured: ((sampleRateHz: Int, channelCount: Int) -> Unit)? = null
 ) : DefaultRenderersFactory(context) {
 
@@ -40,6 +41,11 @@ class YamRenderersFactory(
             .build()
 
         val delegate = DefaultAudioSink.Builder(context)
+            .setAudioTrackProvider { config, attributes, session ->
+                DefaultAudioSink.AudioTrackProvider.DEFAULT
+                    .getAudioTrack(config, attributes, session)
+                    .also(onTrackCreated)
+            }
             .setAudioProcessors(arrayOf(audioProcessor))
             .setAudioTrackBufferSizeProvider(bufferSizeProvider)
             .setEnableFloatOutput(false)
