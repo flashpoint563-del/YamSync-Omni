@@ -45,6 +45,7 @@ internal fun tvPlayer(
     token: String,
     local: PlayerBarState,
     actions: PlayerBarActions,
+    onDevices: () -> Unit,
     addToPlaylist: (FullTrackInfo) -> Unit
 ): Pair<PlayerBarState, PlayerBarActions> {
     if (token.isBlank()) return local to actions
@@ -54,16 +55,7 @@ internal fun tvPlayer(
             onDispose { vm.visibleTvPlayers-- }
         }
     }
-    var showDevices by remember(token) { mutableStateOf(false) }
-    if (showDevices && visible) {
-        DisposableEffect(vm) {
-            vm.devices.dialogs++
-            onDispose { vm.devices.dialogs-- }
-        }
-        TvDialog(vm, local) { showDevices = false }
-    }
-    val open: () -> Unit = { showDevices = true }
-    val current = vm.remoteSession ?: return local to actions.copy(onDevices = open)
+    val current = vm.remoteSession ?: return local to actions.copy(onDevices = onDevices)
     val tv = current.tv
     val station = current.device.type == DeviceType.STATION
     val trackId = current.trackId.orEmpty()
@@ -118,8 +110,8 @@ internal fun tvPlayer(
     )
     // Keep navigation and gestures, but never send local track actions for the TV's track.
     return state to PlayerBarActions(
-        onDevices = open,
-        onPlayPause = { if (current.connected) send(TvCommand.Pause(current.playing)) else open() },
+        onDevices = onDevices,
+        onPlayPause = { if (current.connected) send(TvCommand.Pause(current.playing)) else onDevices() },
         onStop = { send(TvCommand.Pause(true)) },
         onSeek = { send(TvCommand.Seek(it)) },
         onNext = if (current.canNext) ({ send(TvCommand.Skip(1)) }) else null,
@@ -158,7 +150,11 @@ internal fun tvPlayer(
 }
 
 @Composable
-private fun TvDialog(vm: SearchViewModel, local: PlayerBarState, dismiss: () -> Unit) {
+internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, dismiss: () -> Unit) {
+    DisposableEffect(vm) {
+        vm.devices.dialogs++
+        onDispose { vm.devices.dialogs-- }
+    }
     var showOffline by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<PlaybackDevice?>(null) }
     val devices = vm.devices

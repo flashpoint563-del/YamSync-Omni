@@ -317,6 +317,9 @@ fun App() {
                 showPlaylistsDialog = show
             }
             var showYamSyncDialog by remember { mutableStateOf(false) }
+            val playbackToken = searchViewModel.currentAccessToken
+            var showPlaybackDevices by remember(playbackToken) { mutableStateOf(false) }
+            val playbackDevicesVisible = showPlaybackDevices && inkLimits.visible && playbackToken.isNotBlank()
             var showWaveThemesDialog by remember { mutableStateOf(false) }
             var showSleepTimerDialog by remember { mutableStateOf(false) }
 
@@ -353,6 +356,7 @@ fun App() {
                 showPlaylistsDialog ||
                 showYamSyncDialog ||
                 showWaveThemesDialog ||
+                playbackDevicesVisible ||
                 showLogsDialog ||
                 trackForPlaylistDialog != null ||
                 trackForSourceDialog != null ||
@@ -694,8 +698,9 @@ fun App() {
                 positionStateProvider = uiPosition
             )
             val (playerBarState, playerBarActions) = io.github.audiz.ui.tvPlayer(
-                searchViewModel, inkLimits.visible, searchViewModel.currentAccessToken,
-                localPlayerState, localPlayerActions
+                searchViewModel, inkLimits.visible, playbackToken,
+                localPlayerState, localPlayerActions,
+                onDevices = { showPlaybackDevices = true }
             ) { trackForPlaylistDialog = it }
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1765,6 +1770,12 @@ fun App() {
                     designStyle = searchViewModel.appDesignStyle,
                     onDismiss = { showYamSyncDialog = false }
                 )
+            }
+
+            if (playbackDevicesVisible) {
+                io.github.audiz.ui.PlaybackDevicesDialog(searchViewModel, localPlayerState) {
+                    showPlaybackDevices = false
+                }
             }
 
             if (showWaveThemesDialog) {
