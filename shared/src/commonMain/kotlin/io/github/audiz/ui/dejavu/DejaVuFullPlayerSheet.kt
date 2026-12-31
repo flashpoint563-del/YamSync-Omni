@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Smartphone
@@ -427,7 +428,7 @@ fun DejaVuFullPlayerSheet(
                                             touchWidth = titleTouchWidth,
                                             touchHeight = titleBarHeight
                                         ) {
-                                            Icon(if (state.isStation) Icons.Filled.Speaker else if (state.isTv) Icons.Filled.Tv else state.localOutputIcon ?: Icons.Filled.Smartphone, "Устройства воспроизведения",
+                                            Icon(if (state.isDesktop) Icons.Filled.Computer else if (state.isStation) Icons.Filled.Speaker else if (state.isTv) Icons.Filled.Tv else state.localOutputIcon ?: Icons.Filled.Smartphone, "Устройства воспроизведения",
                                                 tint = if (state.isTv) Color(0xFFB36B00) else DejaVuColors.SilverGlyph,
                                                 modifier = Modifier.size(16.dp))
                                         }

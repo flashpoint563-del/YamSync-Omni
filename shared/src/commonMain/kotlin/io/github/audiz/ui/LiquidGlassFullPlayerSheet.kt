@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -761,7 +762,7 @@ fun LiquidGlassFullPlayerSheet(
                         if (actions.onDevices != null) {
                             IconButton(onClick = actions.onDevices, modifier = Modifier.size(48.dp)) {
                                 Icon(
-                                    if (state.isStation) Icons.Filled.Speaker else if (state.isTv) Icons.Filled.Tv else state.localOutputIcon ?: Icons.Filled.Smartphone,
+                                    if (state.isDesktop) Icons.Filled.Computer else if (state.isStation) Icons.Filled.Speaker else if (state.isTv) Icons.Filled.Tv else state.localOutputIcon ?: Icons.Filled.Smartphone,
                                     "Устройства воспроизведения",
                                     tint = if (state.isTv) MaterialTheme.colorScheme.primary else headerIcon
                                 )

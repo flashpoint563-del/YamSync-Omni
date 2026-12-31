@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.automirrored.filled.*
@@ -84,6 +85,7 @@ data class PlayerBarState(
     val isLocalSubstituted: Boolean = false,
     val isTv: Boolean = false,
     val isStation: Boolean = false,
+    val isDesktop: Boolean = false,
     val localOutputIcon: ImageVector? = null,
     val canSeek: Boolean = true,
 )
@@ -543,7 +545,7 @@ fun DesktopPlayerBar(
                         if (containerWidth >= 340.dp) {
                             if (actions.onDevices != null) {
                                 OutlineIconButton(
-                                    icon = if (state.isStation) Icons.Filled.Speaker else Icons.Filled.Tv,
+                                    icon = if (state.isDesktop) Icons.Filled.Computer else if (state.isStation) Icons.Filled.Speaker else Icons.Filled.Tv,
                                     contentDescription = "Устройства воспроизведения",
                                     size = standardButtonSize,
                                     onClick = actions.onDevices

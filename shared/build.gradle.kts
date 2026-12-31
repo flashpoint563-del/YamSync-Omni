@@ -68,6 +68,7 @@ kotlin {
         jvmMain {
             dependencies {
                 implementation(libs.kotlinx.coroutinesSwing)
+                implementation("org.bouncycastle:bcpkix-jdk18on:1.80.2")
                 // MP3 playback fallback
                 implementation("javazoom:jlayer:1.0.1")
                 // FLAC playback fallback

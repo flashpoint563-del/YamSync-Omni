@@ -9,7 +9,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 
-internal enum class DeviceType { LOCAL, TV, STATION }
+internal enum class DeviceType { LOCAL, TV, STATION, DESKTOP }
 
 internal data class PlaybackDevice(val type: DeviceType, val id: String, val name: String) {
     companion object {
@@ -33,7 +33,8 @@ internal data class PlaybackSession(
     val canPrevious: Boolean = false,
     val connected: Boolean = true,
     val tv: YnisonSnapshot? = null,
-    val speaker: SpeakerState? = null
+    val speaker: SpeakerState? = null,
+    val desktopConnection: Any? = null
 ) {
     val trackId get() = track?.id
     val paused get() = !playing
@@ -43,7 +44,7 @@ internal data class PlaybackSession(
     fun sameTrack(other: PlaybackSession) = connected && other.connected &&
         device.type == other.device.type && device.id == other.device.id && trackId == other.trackId &&
         (!trackId.isNullOrBlank() || track?.title == other.track?.title) &&
-        tv?.connection === other.tv?.connection && speaker?.connection === other.speaker?.connection
+        tv?.connection === other.tv?.connection && speaker?.connection === other.speaker?.connection && desktopConnection === other.desktopConnection
 
     fun confirmedBy(target: PlaybackSession): Boolean =
         canTransfer && target.connected && target.playing && target.trackId == trackId &&
@@ -94,7 +95,7 @@ internal class PlaybackDevices(
         val fields = saved.split('|', limit = 3)
         if (fields.size != 3 || fields[1].isBlank()) return
         val type = DeviceType.entries.firstOrNull { it.name == fields[0] } ?: return
-        if (type == DeviceType.STATION && !stationsSupported) return
+        if (type == DeviceType.DESKTOP || (type == DeviceType.STATION && !stationsSupported)) return
         selected = PlaybackDevice(type, fields[1], fields[2])
         explicit = selected
     }
@@ -111,7 +112,9 @@ internal class PlaybackDevices(
     fun choose(device: PlaybackDevice) {
         selected = device
         explicit = device
-        accountKey?.let { saveSelection(it, "${device.type}|${device.id}|${device.name}") }
+        if (device.type != DeviceType.DESKTOP) {
+            accountKey?.let { saveSelection(it, "${device.type}|${device.id}|${device.name}") }
+        }
     }
 
     fun selectedTv(snapshot: YnisonSnapshot?): YnisonSnapshot? = snapshot?.takeIf {

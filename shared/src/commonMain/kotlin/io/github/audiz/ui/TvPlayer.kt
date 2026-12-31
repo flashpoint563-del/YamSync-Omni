@@ -6,6 +6,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Devices
@@ -56,10 +57,10 @@ internal fun tvPlayer(
     val outputs = vm.audioPlayer.phoneOutputs
     val hasAccessories = outputs?.items?.any { it.kind != PhoneOutputKind.PHONE } == true
     val phone = if (hasAccessories) local.copy(localOutputIcon = outputs?.selected?.icon()) else local
-    if (token.isBlank()) {
-        return phone to if (hasAccessories) actions.copy(onDevices = onDevices) else actions
+    if (token.isBlank() && !vm.isDesktopSelected) {
+        return phone to if (outputs != null) actions.copy(onDevices = onDevices) else actions
     }
-    if (visible) {
+    if (visible && token.isNotBlank()) {
         DisposableEffect(vm) {
             vm.visibleTvPlayers++
             onDispose { vm.visibleTvPlayers-- }
@@ -70,7 +71,7 @@ internal fun tvPlayer(
     val station = current.device.type == DeviceType.STATION
     val trackId = current.trackId.orEmpty()
     val info = current.track?.takeIf { it.title.isNotBlank() && trackId.isNotBlank() }
-    val frame = tv ?: current.speaker
+    val frame = tv ?: current.speaker ?: current.takeIf { vm.isDesktopSelected }
     val position = remember(frame) { mutableLongStateOf(current.position()) }
     LaunchedEffect(frame) {
         while (!current.paused && (current.duration == 0L || position.longValue < current.duration)) {
@@ -116,6 +117,7 @@ internal fun tvPlayer(
         isFavorite = info != null && vm.isTrackLiked(info),
         isTv = true,
         isStation = station,
+        isDesktop = vm.isDesktopSelected,
         canSeek = current.canSeek
     )
     // Keep navigation and gestures, but never send local track actions for the TV's track.
@@ -176,6 +178,9 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
     val snapshot = vm.tvSnapshot
     val current = vm.selectedSession
     val selected = current.device
+    val desktops = vm.desktops.endpoints.map { it.device }.filterNot { it.id == selected.id && vm.isDesktopSelected }
+    val pairingCode = vm.desktops.pairingCode
+    val pairingDevice = vm.desktops.pairingDevice
     val listState = rememberLazyListState()
     val tvs = snapshot?.televisions.orEmpty().filterNot { selected.type == DeviceType.TV && it.id == selected.id }
     val online = tvs.filter { it.online }
@@ -195,7 +200,7 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
     val textColor = if (retro) DejaVuColors.TextPrimary else Color.White
     val phoneName = if (local.isMobile) "Этот телефон" else "Этот компьютер"
 
-    val busy = devices.destination != null
+    val busy = devices.destination != null || pairingDevice != null
     fun toggle(device: PlaybackDevice, output: PhoneOutput? = null) {
         expanded = if (device == expanded && output == expandedOutput) null else device
         expandedOutput = output
@@ -215,8 +220,11 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
                 if (canConnect) {
                     TextButton(enabled = !busy, onClick = {
                         if (prepareOutput()) {
-                            vm.connectDevice(device)
-                            dismiss()
+                            if (device.type == DeviceType.DESKTOP) vm.connectDesktop(device, dismiss)
+                            else {
+                                vm.connectDevice(device)
+                                dismiss()
+                            }
                         }
                     }) {
                         Text("Подключиться")
@@ -242,13 +250,24 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
     }
     PlayerSelectionDialog(
         title = "Устройства воспроизведения",
-        subtitle = devices.destination?.let { "Переносим на ${it.name}" } ?: "Выберите, где слушать",
+        subtitle = when {
+            pairingCode != null -> "Подтвердите совпадение кода на обоих устройствах"
+            pairingDevice != null -> "Подключаемся к ${pairingDevice.name}…"
+            devices.destination != null -> "Переносим на ${devices.destination?.name}"
+            else -> "Выберите, где слушать"
+        },
         icon = Icons.Filled.Devices,
         listState = listState,
-        onDismiss = dismiss,
-        onVolumeKey = if (current.speaker?.volume != null) vm::handleStationVolume else null,
+        onDismiss = {
+            vm.cancelDesktopPairing()
+            dismiss()
+        },
+        onVolumeKey = if (current.speaker?.volume != null || vm.isDesktopSelected) vm::handleStationVolume else null,
         trailingContent = {
-            if (signedIn) IconButton(enabled = !busy, onClick = { devices.generation++; vm.refreshTvDevices() }) {
+            IconButton(enabled = !busy, onClick = {
+                devices.generation++
+                if (signedIn) vm.refreshTvDevices()
+            }) {
                 Icon(Icons.Filled.Refresh, "Обновить список устройств")
             }
         }
@@ -267,7 +286,14 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
                 PlayerSelectionCard(
                     title = if (devices.remote) selected.name else phoneName,
                     subtitle = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" · ")
-                        .ifBlank { if (!current.connected) "Ожидание подключения" else if (devices.remote) "Яндекс Музыка" else "Локальный плеер" },
+                        .ifBlank {
+                        when {
+                            !current.connected -> "Ожидание подключения"
+                            vm.isDesktopSelected -> "Omni на компьютере"
+                            devices.remote -> "Яндекс Музыка"
+                            else -> "Локальный плеер"
+                        }
+                    },
                     icon = selected.icon(),
                     selected = true,
                     playing = current.playing,
@@ -336,6 +362,23 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
                     trailingIcon = if (expanded == phone) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                     onClick = { toggle(phone) }
                 ) { controls(phone, true) }
+            }
+        }
+        if (desktops.isNotEmpty()) {
+            item("desktopHeader") { DeviceHeading("Компьютеры") }
+            itemsIndexed(desktops, key = { _, pc -> "desktop-${pc.id}" }) { index, pc ->
+                val playback = vm.desktops.state(pc)
+                PlayerSelectionCard(
+                    title = pc.name,
+                    subtitle = playback?.track?.title?.takeIf { it.isNotBlank() } ?: "В локальной сети",
+                    icon = pc.icon(),
+                    selected = false,
+                    enabled = !busy,
+                    shape = ConnectedShapes.Card.inColumn(index, desktops.size),
+                    playing = playback?.playing == true,
+                    trailingIcon = if (expanded == pc) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    onClick = { toggle(pc) }
+                ) { controls(pc, true) }
             }
         }
         if (!signedIn) return@PlayerSelectionDialog
@@ -420,6 +463,27 @@ internal fun PlaybackDevicesDialog(vm: SearchViewModel, local: PlayerBarState, d
             }
         }
     }
+    if (pairingCode != null) {
+        AlertDialog(
+            onDismissRequest = { vm.cancelDesktopPairing() },
+            title = { Text("Сопряжение с компьютером") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(if (vm.desktops.canAnswerPairing) "Сверьте код с тем, что показан на ПК."
+                        else "Ожидаем подтверждения на ПК…")
+                    Text(pairingCode, style = MaterialTheme.typography.titleMedium)
+                }
+            },
+            confirmButton = {
+                if (vm.desktops.canAnswerPairing) {
+                    TextButton(onClick = { vm.desktops.answerPairing(true) }) { Text("Коды совпали") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.cancelDesktopPairing() }) { Text("Отмена") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -463,6 +527,7 @@ private fun PhoneOutput.icon() = when (kind) {
 
 private fun PlaybackDevice.icon() = when (type) {
     DeviceType.LOCAL -> Icons.Filled.Smartphone
+    DeviceType.DESKTOP -> Icons.Filled.Computer
     DeviceType.TV -> Icons.Filled.Tv
     DeviceType.STATION -> Icons.Filled.Speaker
 }

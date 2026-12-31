@@ -1772,6 +1772,7 @@ fun App() {
                 )
             }
 
+            io.github.audiz.ui.DesktopControlEffects(searchViewModel, playbackDevicesVisible)
             if (playbackDevicesVisible) {
                 io.github.audiz.ui.PlaybackDevicesDialog(searchViewModel, localPlayerState) {
                     showPlaybackDevices = false

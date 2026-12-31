@@ -15,6 +15,13 @@ import io.github.audiz.player.PlaybackDevices
 import io.github.audiz.player.PlaybackDevice
 import io.github.audiz.player.PlaybackSession
 import io.github.audiz.player.DeviceType
+import io.github.audiz.player.DesktopPlayers
+import io.github.audiz.player.DesktopRequest
+import io.github.audiz.player.DesktopState
+import io.github.audiz.player.DESKTOP_QUEUE_LIMIT
+import io.github.audiz.player.discoverDesktopPlayers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import io.github.audiz.player.TvQueueWindow
 import io.github.audiz.api.YnisonSnapshot
 import kotlinx.coroutines.flow.first
@@ -98,6 +105,9 @@ class SearchViewModel(
 ) : ViewModel() {
 
     internal val devices = PlaybackDevices()
+    internal val desktops = DesktopPlayers()
+    private var desktopConnectJob: Job? = null
+    val isDesktopSelected get() = devices.selected.type == DeviceType.DESKTOP
     private val stationDirectory = io.github.audiz.api.StationDirectory(repository.context)
     val tvRemote = YnisonRemote(repository, ::currentTimeMillis)
     // Two activity compositions can briefly overlap when Android recreates the window.
@@ -123,6 +133,19 @@ class SearchViewModel(
 
     private fun routeToTv(trackId: String, title: String, info: FullTrackInfo?, albumId: Long? = null): Boolean {
         if (!devices.remote) return false
+        if (isDesktopSelected) {
+            val id = info?.resolvedYandexTrackId() ?: trackId.substringBefore(':')
+            val current = selectedSession
+            val index = current.queue.indexOfFirst { it.id == id }
+            if (index >= 0) {
+                val tracks = current.queue
+                launchDesktop(DesktopRequest("play", current.trackId, tracks = tracks, index = index.coerceAtLeast(0)))
+            } else {
+                val track = info?.copy(id = id) ?: FullTrackInfo(id = id, title = title)
+                launchDesktop(DesktopRequest("play", current.trackId, tracks = listOf(desktopTrack(track))))
+            }
+            return true
+        }
         if (devices.station) {
             val id = info?.resolvedYandexTrackId() ?: trackId.substringBefore(':')
             val queue = stationQueue
@@ -1026,6 +1049,56 @@ class SearchViewModel(
         stationQueues.reorder(queue, from, to)
     }
 
+    internal suspend fun discoverDesktops() {
+        discoverDesktopPlayers().collect { desktops.endpoints = it }
+    }
+
+    internal suspend fun monitorDesktops() = coroutineScope {
+        try {
+            while (isActive) {
+                coroutineScope {
+                    for (device in desktops.connectedDevices) launch {
+                        desktops.send(device, DesktopRequest("state"))
+                    }
+                }
+                if (isDesktopSelected && desktops.state(devices.selected) == null &&
+                    desktops.pairingDevice == null && devices.destination == null) {
+                    selectDevice(PlaybackDevice.local)
+                    showMessage("Потеряна связь с Omni на ПК")
+                }
+                delay(750)
+            }
+        } finally {
+            desktops.close()
+        }
+    }
+
+    internal fun connectDesktop(device: PlaybackDevice, onConnected: () -> Unit) {
+        if (devices.destination != null || desktopConnectJob?.isActive == true) return
+        val source = devices.selected
+        desktopConnectJob = scope.launch {
+            if (!desktops.connect(device)) {
+                showMessage("Не удалось подключиться к ${device.name}")
+            } else if (devices.selected == source && devices.destination == null) {
+                selectDevice(device)
+                onConnected()
+            }
+        }
+    }
+
+    internal fun cancelDesktopPairing() {
+        val target = desktops.pairingDevice ?: return
+        desktops.answerPairing(false)
+        if (devices.destination == target) transferJob?.cancel()
+        else desktopConnectJob?.cancel()
+    }
+
+    private fun launchDesktop(request: DesktopRequest, device: PlaybackDevice = devices.selected) {
+        scope.launch {
+            if (!desktops.send(device, request)) showMessage("Omni на ПК не выполнил команду")
+        }
+    }
+
     internal fun connectDevice(device: PlaybackDevice) {
         if (devices.destination != null) return
         if (!sessionFor(device).connected) {
@@ -1048,7 +1121,7 @@ class SearchViewModel(
 
     internal fun handleStationVolume(direction: Int, pressed: Boolean): Boolean {
         val current = remoteSession ?: return false
-        val volume = current.speaker?.volume ?: return false
+        val volume = current.volume?.takeIf { current.speaker != null || current.device.type == DeviceType.DESKTOP } ?: return false
         if (pressed) sendRemote(current, TvCommand.Volume((volume + direction * 0.1f).coerceIn(0f, 1f)))
         return true
     }
@@ -1064,6 +1137,17 @@ class SearchViewModel(
             is TvCommand.Seek -> if (!current.canSeek) return
             is TvCommand.Volume -> if (current.volume == null) return
             else -> Unit
+        }
+        if (current.device.type == DeviceType.DESKTOP) {
+            val request = when (command) {
+                is TvCommand.Pause -> DesktopRequest("pause", current.trackId, paused = command.paused)
+                is TvCommand.Seek -> DesktopRequest("seek", current.trackId, position = command.ms)
+                is TvCommand.Skip -> DesktopRequest("skip", current.trackId, direction = command.direction)
+                is TvCommand.Volume -> DesktopRequest("volume", volume = command.value)
+                else -> return
+            }
+            launchDesktop(request, current.device)
+            return
         }
         val tv = current.tv
         if (tv != null) {
@@ -1121,11 +1205,13 @@ class SearchViewModel(
         devices.destination = target
         transferJob = scope.launch {
             try {
-                val confirmed = withTimeoutOrNull(20000) {
+                val paired = target.type != DeviceType.DESKTOP || desktops.connect(target)
+                val confirmed = paired && withTimeoutOrNull(20000) {
                     when (target.type) {
                         DeviceType.TV -> transferToTv(source, target)
                         DeviceType.LOCAL -> transferToPhone(source)
                         DeviceType.STATION -> transferToStation(source, target)
+                        DeviceType.DESKTOP -> transferToDesktop(source, target)
                     }
                 } == true
                 val receiver = sessionFor(target, tvRemote.snapshots.value)
@@ -1141,6 +1227,7 @@ class SearchViewModel(
                         DeviceType.LOCAL -> playbackManager.togglePlayPause()
                         DeviceType.TV -> live.tv?.let { tvRemote.send(it, TvCommand.Pause(true)) }
                         DeviceType.STATION -> live.speaker?.pause()
+                        DeviceType.DESKTOP -> desktops.send(source.device, DesktopRequest("pause", live.trackId, paused = true))
                     }
                 }
                 selectDevice(target)
@@ -1203,18 +1290,112 @@ class SearchViewModel(
             if (wave) currentWaveSeeds else null, if (wave) waveRadioSessionId else null)
     }
 
+    private fun desktopTrack(track: FullTrackInfo): FullTrackInfo {
+        val id = track.resolvedYandexTrackId() ?: track.id.takeIf { it.toLongOrNull() != null }.orEmpty()
+        return FullTrackInfo(
+            id = id, title = track.title.take(300), durationMs = track.durationMs,
+            available = track.available,
+            artists = track.artists.take(8).map { it.copy(name = it.name.take(120)) },
+            albums = track.albums.take(1).map { it.copy(title = it.title.take(150), coverUri = null) },
+            coverUri = track.effectiveCoverUri?.takeIf {
+                it.length <= 512 && (it.startsWith("https://") || it.startsWith("avatars.yandex.net/"))
+            }
+        )
+    }
+
+    internal fun desktopPlaybackState(): DesktopState {
+        val session = sessionFor(PlaybackDevice.local)
+        val index = session.index.coerceAtLeast(0)
+        val start = (index - DESKTOP_QUEUE_LIMIT / 2).coerceAtLeast(0)
+        return DesktopState(
+            track = session.track?.let(::desktopTrack), artist = session.artist,
+            playing = session.playing && !isPlayTrackLoading && audioPlayer.isPlaying(),
+            duration = session.duration, position = session.position(),
+            queue = session.queue.drop(start).take(DESKTOP_QUEUE_LIMIT).map(::desktopTrack),
+            index = if (session.queue.isEmpty()) -1 else index - start,
+            volume = playerVolume, canNext = session.canNext, canPrevious = session.canPrevious,
+            wave = isWaveMode
+        )
+    }
+
+    internal suspend fun executeDesktopRequest(request: DesktopRequest): Boolean {
+        val local = sessionFor(PlaybackDevice.local)
+        if (request.action != "volume" && request.trackId != local.track?.let(::desktopTrack)?.id) return false
+        when (request.action) {
+            "pause" -> {
+                if (local.track == null) return false
+                if (request.paused == local.playing) playbackManager.togglePlayPause()
+            }
+            "seek" -> {
+                if (!local.canSeek) return false
+                playbackManager.seekTo(request.position.coerceIn(0, local.duration))
+            }
+            "skip" -> when (request.direction) {
+                1 -> if (local.canNext) playNextTrack() else return false
+                -1 -> if (local.canPrevious) playPrevTrack() else return false
+                else -> return false
+            }
+            "volume" -> {
+                if (!request.volume.isFinite()) return false
+                playbackManager.changeVolume(request.volume.coerceIn(0f, 1f))
+            }
+            "play" -> {
+                if (currentAccessToken.isBlank() || request.tracks.size > DESKTOP_QUEUE_LIMIT) return false
+                val track = request.tracks.getOrNull(request.index) ?: return false
+                if (track.id.toLongOrNull()?.let { it > 0 } != true) return false
+                val tracks = request.tracks.filter { it.id.toLongOrNull()?.let { id -> id > 0 } == true }
+                val info = tvRemote.metadata(track.id) ?: track.copy(coverUri = null, albums = emptyList())
+                if (devices.remote) selectDevice(PlaybackDevice.local)
+                return playTransferredQueue(info, tracks, request.position.coerceAtLeast(0), "другого устройства")
+            }
+            "wave" -> {
+                if (currentAccessToken.isBlank() || request.seeds.size > 20) return false
+                if (devices.remote) selectDevice(PlaybackDevice.local)
+                if (request.seeds.isEmpty()) loadInitialWave(autoPlay = true)
+                else startThematicWave(request.title?.take(100), request.seeds)
+            }
+            "enqueue" -> {
+                val track = request.tracks.singleOrNull() ?: return false
+                if (track.id.toLongOrNull()?.let { it > 0 } != true) return false
+                playbackManager.addToUpNext(track, request.first)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private suspend fun transferToDesktop(source: PlaybackSession, target: PlaybackDevice): Boolean {
+        val track = source.track ?: return false
+        if (!source.sameTrack(sessionFor(source.device))) return false
+        val queue = source.queue.ifEmpty { listOf(track) }
+        val index = source.index.coerceIn(queue.indices)
+        val start = (index - DESKTOP_QUEUE_LIMIT / 2).coerceAtLeast(0)
+        val tracks = queue.drop(start).take(DESKTOP_QUEUE_LIMIT).toMutableList()
+        tracks[index - start] = track
+        val current = desktops.state(target) ?: return false
+        return desktops.send(target, DesktopRequest(
+            "play", current.track?.id, position = source.position(),
+            tracks = tracks.map(::desktopTrack), index = index - start
+        ))
+    }
+
     private suspend fun transferToPhone(source: PlaybackSession): Boolean {
         val selected = source.track ?: return false
         val track = tvRemote.metadata(selected.id) ?: selected
         if (!source.sameTrack(sessionFor(source.device))) return false
         val tracks = source.queue.ifEmpty { listOf(track) }.toMutableList()
         tracks[source.index.coerceAtLeast(0)] = track
-        val position = source.position()
+        return playTransferredQueue(track, tracks, source.position(), source.device.name, source.artist)
+    }
+
+    private suspend fun playTransferredQueue(
+        track: FullTrackInfo, tracks: List<FullTrackInfo>, position: Long, origin: String, artist: String = ""
+    ): Boolean {
         waveManager.resetWaveMode()
         playbackManager.playTrack(
             targetTrackId = track.id,
             targetTrackTitle = track.title,
-            targetArtistName = track.artists.joinToString { it.name }.ifBlank { source.artist },
+            targetArtistName = track.artists.joinToString { it.name }.ifBlank { artist },
             targetAlbumId = track.albums.firstOrNull()?.id,
             targetCoverUri = track.effectiveCoverUri,
             startPositionMs = position
@@ -1231,7 +1412,7 @@ class SearchViewModel(
             }
             confirmed = true
             val visible = isTracksListVisible
-            trackListNavigation.active.setExternalCollection("Очередь · ${source.device.name}", tracks)
+            trackListNavigation.active.setExternalCollection("Очередь · ${origin}", tracks)
             isTracksListVisible = visible
             return true
         } finally {
@@ -1247,6 +1428,7 @@ class SearchViewModel(
 
     private fun sessionFor(device: PlaybackDevice, snapshot: YnisonSnapshot? = tvSnapshot): PlaybackSession {
         when (device.type) {
+            DeviceType.DESKTOP -> return desktops.session(device)
             DeviceType.LOCAL -> {
                 val info = playerTrackId?.let { getCurrentPlayingTrackInfo() }
                 val track = info?.resolvedYandexTrackId()?.let { info.copy(id = it) } ?: info
@@ -1285,7 +1467,8 @@ class SearchViewModel(
         }
     }
 
-    val tvQueueTracks get() = if (devices.station) stationQueue?.ordered.orEmpty()
+    val tvQueueTracks get() = if (isDesktopSelected) selectedSession.queue
+        else if (devices.station) stationQueue?.ordered.orEmpty()
         else selectedTv?.let { tvQueue.tracks(it) }
     var tvEnded by mutableStateOf(false)
         private set
@@ -1301,7 +1484,8 @@ class SearchViewModel(
         tvRemote.send(current, TvCommand.Pause(!play))
     }
 
-    val tvWaveActive get() = if (devices.station) stationQueue?.seeds != null
+    val tvWaveActive get() = if (isDesktopSelected) desktops.state(devices.selected)?.wave == true
+        else if (devices.station) stationQueue?.seeds != null
         else selectedTv?.let { tvQueue.seeds != null || it.isWave } == true
     val waveTileActive get() = if (devices.remote) tvWaveActive else isWaveMode && (playerIsPlaying || playerIsPaused)
     val waveTilePlaying get() = waveTileActive && (remoteSession?.playing ?: (playerIsPlaying && !playerIsPaused))
@@ -1722,11 +1906,28 @@ class SearchViewModel(
             playbackManager.startSleepTimer(minutes, finishAtEndOfTrack)
         } else {
             playbackManager.startSleepTimer(minutes, finishAtEndOfTrack) { finish ->
-                if (target.type == DeviceType.STATION) devices.pauseForTimer(target.id, finish)
-                else tvRemote.pauseForTimer(target.id, finish)
+                when (target.type) {
+                    DeviceType.DESKTOP -> pauseDesktopForTimer(target, finish)
+                    DeviceType.STATION -> devices.pauseForTimer(target.id, finish)
+                    else -> tvRemote.pauseForTimer(target.id, finish)
+                }
             }
         }
     }
+    private suspend fun pauseDesktopForTimer(device: PlaybackDevice, finish: Boolean): Boolean {
+        val original = desktops.session(device)
+        if (!original.connected) return false
+        var live = original
+        while (finish && live.playing && live.duration > 0) {
+            val remaining = live.duration - live.position()
+            if (remaining <= 850) break
+            delay(minOf(1000L, remaining - 850))
+            live = desktops.session(device)
+            if (!original.sameTrack(live)) return false
+        }
+        return !live.playing || desktops.send(device, DesktopRequest("pause", live.trackId, paused = true))
+    }
+
     fun rememberSleepDuration(minutes: Int) = playbackManager.rememberSleepDuration(minutes)
     fun setSleepTimerFinishTrack(enabled: Boolean) = playbackManager.setSleepTimerFinishTrack(enabled)
     fun extendSleepTimer(minutes: Int) = playbackManager.extendSleepTimer(minutes)
@@ -2220,6 +2421,10 @@ class SearchViewModel(
 
     private fun startTvWave(title: String?, seeds: List<String>): Boolean {
         if (!devices.remote) return false
+        if (isDesktopSelected) {
+            launchDesktop(DesktopRequest("wave", selectedSession.trackId, seeds = seeds, title = title))
+            return true
+        }
         if (devices.station) {
             stationQueues.startWave(title, seeds)
             return true
@@ -2274,7 +2479,7 @@ class SearchViewModel(
     }
 
     fun togglePlayPauseWave() {
-        if (devices.station && tvWaveActive) {
+        if ((devices.station || isDesktopSelected) && tvWaveActive) {
             remoteSession?.let { sendRemote(it, TvCommand.Pause(it.playing)) }
             return
         }
@@ -2698,6 +2903,20 @@ class SearchViewModel(
 
     private fun startTvList(trackId: String, shuffle: Boolean = false): Boolean {
         if (trackListCoordinator.isTvQueue && !shuffle) return false
+        if (isDesktopSelected) {
+            val info = loadedTracks.firstOrNull { it.id == trackId || it.realId == trackId }
+            val id = info?.resolvedYandexTrackId() ?: trackId.substringBefore(':')
+            val list = TvQueueManager.playlist(loadedTracks.toList(), trackListCoordinator.allTrackIds)
+            val index = list.indexOfFirst { it.id == id }
+            if (index < 0) return routeToTv(trackId, info?.title.orEmpty(), info)
+            val start = if (shuffle) 0 else (index - DESKTOP_QUEUE_LIMIT / 2).coerceAtLeast(0)
+            val tracks = if (shuffle) listOf(list[index]) + list.filterIndexed { i, _ -> i != index }.shuffled()
+                else list.drop(start)
+            launchDesktop(DesktopRequest("play", selectedSession.trackId,
+                tracks = tracks.take(DESKTOP_QUEUE_LIMIT).map(::desktopTrack),
+                index = if (shuffle) 0 else index - start))
+            return true
+        }
         if (devices.station) {
             val info = loadedTracks.firstOrNull { it.id == trackId || it.realId == trackId }
             val id = info?.resolvedYandexTrackId() ?: trackId.substringBefore(':')
@@ -3492,7 +3711,11 @@ class SearchViewModel(
                 isTvQueue = true
             }
             trackListNavigation.browse(list, null)
-            val name = if (devices.station) stationQueue?.title else tvQueue.title
+            val name = when {
+                isDesktopSelected -> null
+                devices.station -> stationQueue?.title
+                else -> tvQueue.title
+            }
             list.setExternalCollection(name ?: "Очередь · ${session.device.name}", session.queue)
             list.tracksListOrigin = origin
             session.trackId?.let { requestScrollToTrack(it) }
@@ -3652,6 +3875,10 @@ class SearchViewModel(
         else trackListNavigation.active.currentScreenTitle
 
     fun addToUpNext(track: FullTrackInfo, first: Boolean = false) {
+        if (isDesktopSelected) {
+            launchDesktop(DesktopRequest("enqueue", selectedSession.trackId, tracks = listOf(desktopTrack(track)), first = first))
+            return
+        }
         if (devices.station) {
             val id = track.resolvedYandexTrackId() ?: track.id.substringBefore(':')
             if ((id.toLongOrNull() ?: 0L) <= 0L) return showMessage("Локальный файл недоступен на Станции")
@@ -3671,6 +3898,7 @@ class SearchViewModel(
     }
 
     fun removeFromUpNext(key: Long) {
+        if (isDesktopSelected) return
         if (devices.station) return stationQueues.edit { remove(key) }
         if (selectedTv != null) return tvQueue.changePending { remove(key) }
         playbackManager.upNextQueue.remove(key)
@@ -3678,6 +3906,7 @@ class SearchViewModel(
     }
 
     fun moveUpNext(key: Long, offset: Int) {
+        if (isDesktopSelected) return
         if (devices.station) return stationQueues.edit { move(key, offset) }
         if (selectedTv != null) return tvQueue.changePending { move(key, offset) }
         playbackManager.upNextQueue.move(key, offset)
@@ -3685,6 +3914,7 @@ class SearchViewModel(
     }
 
     fun clearUpNext() {
+        if (isDesktopSelected) return
         if (devices.station) return stationQueues.edit { clearPending() }
         if (selectedTv != null) return tvQueue.changePending { clearPending() }
         playbackManager.upNextQueue.clearPending()
@@ -3758,6 +3988,7 @@ class SearchViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        desktops.close()
         if (releaseOnCleared) {
             playbackManager.release()
         }
