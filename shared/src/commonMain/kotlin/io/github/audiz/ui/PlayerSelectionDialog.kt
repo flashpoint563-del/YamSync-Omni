@@ -22,6 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,14 +53,28 @@ internal fun PlayerSelectionDialog(
     listState: LazyListState,
     onDismiss: () -> Unit,
     trailingContent: @Composable RowScope.() -> Unit,
+    onVolumeKey: ((Int, Boolean) -> Boolean)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val isDarkTheme = isAppThemeDark()
     BackHandler(onBack = onDismiss)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val volumeKeys = if (onVolumeKey == null) Modifier else {
+            val focus = remember { FocusRequester() }
+            androidx.compose.runtime.LaunchedEffect(focus) { focus.requestFocus() }
+            Modifier.onPreviewKeyEvent { event ->
+                val direction = when (event.key) {
+                    Key.VolumeUp -> 1
+                    Key.VolumeDown -> -1
+                    else -> return@onPreviewKeyEvent false
+                }
+                onVolumeKey(direction, event.type == KeyEventType.KeyDown)
+            }.focusRequester(focus).focusable()
+        }
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
+                .then(volumeKeys)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

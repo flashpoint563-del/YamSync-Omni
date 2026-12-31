@@ -52,7 +52,7 @@ fun UpNextDialog(viewModel: SearchViewModel, onOpenPlaylist: () -> Unit, onDismi
                         topBar = {
                             GlassFloatingDialogHeader(
                                 title = "Далее · ${state.pending.size}",
-                                subtitle = "Сейчас: ${viewModel.tvTrack?.title ?: viewModel.playerTrackTitle.ifBlank { "Ничего не играет" }}",
+                                subtitle = "Сейчас: ${viewModel.remoteSession?.track?.title ?: viewModel.playerTrackTitle.ifBlank { "Ничего не играет" }}",
                                 icon = Icons.AutoMirrored.Filled.QueueMusic,
                                 contentPadding = PaddingValues(start = outerPad, end = outerPad, top = outerPad, bottom = 10.dp),
                                 onDismiss = onDismiss

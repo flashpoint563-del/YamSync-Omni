@@ -67,7 +67,31 @@ data class TrackItemActions(
     val onOpenArtist: (() -> Unit)? = null,
     val onOpenAlbum: (() -> Unit)? = null,
     val onSelectAudioSource: (() -> Unit)? = null,
+    val queueEdit: QueueRowEdit? = null,
 )
+
+data class QueueRowEdit(
+    val index: Int,
+    val first: Int,
+    val last: Int,
+    val change: (Int, Int?) -> Unit
+)
+
+@Composable
+internal fun QueueRowMenu(edit: QueueRowEdit, dismiss: () -> Unit) {
+    fun applyChange(to: Int?) {
+        dismiss()
+        edit.change(edit.index, to)
+    }
+    HorizontalDivider()
+    if (edit.index > edit.first) {
+        DropdownMenuItem(text = { Text("Выше в очереди") }, onClick = { applyChange(edit.index - 1) })
+    }
+    if (edit.index < edit.last) {
+        DropdownMenuItem(text = { Text("Ниже в очереди") }, onClick = { applyChange(edit.index + 1) })
+    }
+    DropdownMenuItem(text = { Text("Убрать из очереди") }, onClick = { applyChange(null) })
+}
 
 /**
  * 🎵 Единая карточка трека для экранов артиста, плейлистов и результатов поиска.
@@ -541,6 +565,9 @@ private fun LiquidGlassTrackItemRow(
                             }
                         }
 
+                        actions.queueEdit?.let { edit ->
+                            io.github.audiz.ui.QueueRowMenu(edit) { menuExpanded = false }
+                        }
                         if (actions.onPlayNext != null || actions.onAddToQueue != null) {
                             HorizontalDivider()
                             if (actions.onPlayNext != null) {

@@ -37,7 +37,7 @@ internal data class PlaybackSession(
 ) {
     val trackId get() = track?.id
     val paused get() = !playing
-    val canSeek get() = connected && device.type != DeviceType.STATION && duration > 0
+    val canSeek get() = connected && duration > 0 && (device.type != DeviceType.STATION || speaker?.canSeek == true)
     val canTransfer get() = connected && (trackId?.toLongOrNull() ?: 0L) > 0
 
     fun sameTrack(other: PlaybackSession) = connected && other.connected &&
@@ -118,71 +118,94 @@ internal class PlaybackDevices(
         selected.type == DeviceType.TV && it.active?.id == selected.id && it.trackId != null
     }
 
-    private fun watching(id: String) = dialogs > 0 || (station && selected.id == id) ||
-        destination?.let { it.type == DeviceType.STATION && it.id == id } == true
+    suspend fun confirm(
+        id: String, source: SpeakerState, timeout: Long = 5000,
+        matches: (SpeakerState) -> Boolean
+    ): SpeakerState? = withTimeoutOrNull(timeout) {
+        snapshotFlow { stations[id]?.speaker }.first { state ->
+            state == null || state.connection !== source.connection || (state !== source && matches(state))
+        }?.takeIf { it.connection === source.connection }
+    }
 
-    suspend fun observeStations(directory: StationDirectory) = coroutineScope {
+    suspend fun pauseForTimer(id: String, finishTrack: Boolean): Boolean {
+        val initial = stations[id]?.speaker ?: return false
+        var live = initial
+        while (finishTrack && live.playing && live.duration > 0) {
+            val remaining = live.duration - live.position()
+            if (remaining <= 850) break
+            delay(minOf(1000L, remaining - 850))
+            live = stations[id]?.speaker ?: return false
+            if (live.connection !== initial.connection || live.trackId != initial.trackId) return false
+        }
+        if (!live.playing) return true
+        return live.pause() && confirm(id, live) { !it.playing } != null
+    }
+
+    suspend fun observeStations(directory: StationDirectory, retained: () -> Set<String>) = coroutineScope {
         if (!directory.supported) return@coroutineScope
         val jobs = mutableMapOf<String, Job>()
-        snapshotFlow { Triple(dialogs > 0, selected.takeIf { station }?.id, generation) to destination }
-            .collectLatest { (watch, target) ->
-                val all = watch.first
-                val wanted = setOfNotNull(watch.second, target?.takeIf { it.type == DeviceType.STATION }?.id)
-                for (id in jobs.keys.toList()) {
-                    if (!all && id !in wanted) {
-                        jobs.remove(id)?.cancelAndJoin()
-                        stations.remove(id)
-                    }
+        snapshotFlow {
+            val wanted = retained() + setOfNotNull(
+                selected.takeIf { station }?.id,
+                destination?.takeIf { it.type == DeviceType.STATION }?.id
+            )
+            Triple(dialogs > 0, wanted, generation)
+        }.collectLatest { (all, wanted) ->
+            for (id in jobs.keys.toList()) {
+                if (!all && id !in wanted) {
+                    jobs.remove(id)?.cancelAndJoin()
+                    stations.remove(id)
                 }
-                if (!all && wanted.isEmpty()) return@collectLatest
-                while (isActive) {
-                    if (stations.isEmpty()) message = "Поиск Яндекс Станций…"
-                    val devices = try {
-                        withTimeoutOrNull(9000) { directory.devices() }
-                    } catch (e: Exception) {
-                        currentCoroutineContext().ensureActive()
-                        null
-                    }
-                    if (devices != null) {
-                        message = null
-                        for (id in jobs.keys.toList()) {
-                            if (devices.none { it.id == id }) {
-                                jobs.remove(id)?.cancelAndJoin()
-                                stations.remove(id)
-                            }
-                        }
-                        for (device in devices.filter { watching(it.id) }) {
-                            val id = device.id
-                            val previous = stations[id]
-                            if (jobs[id]?.isActive == true && previous?.speaker != null &&
-                                previous.station.sameEndpoint(device)) continue
+            }
+            if (!all && wanted.isEmpty()) return@collectLatest
+            while (isActive) {
+                if (stations.isEmpty()) message = "Поиск Яндекс Станций…"
+                val devices = try {
+                    withTimeoutOrNull(9000) { directory.devices() }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    null
+                }
+                if (devices != null) {
+                    message = null
+                    for (id in jobs.keys.toList()) {
+                        if (devices.none { it.id == id }) {
                             jobs.remove(id)?.cancelAndJoin()
-                            stations[id] = StationStatus(device)
-                            jobs[id] = launch {
-                                try {
-                                    if (device.hasEndpoint) directory.observe(device).collect { state ->
-                                        ensureActive()
-                                        stations[id] = StationStatus(device, state, false)
-                                    }
-                                } catch (e: Exception) {
-                                    currentCoroutineContext().ensureActive()
-                                } finally {
-                                    if (isActive) stations[id] = StationStatus(device, checking = false)
+                            stations.remove(id)
+                        }
+                    }
+                    for (device in devices.filter { all || it.id in wanted }) {
+                        val id = device.id
+                        val previous = stations[id]
+                        if (jobs[id]?.isActive == true && previous?.speaker != null &&
+                            previous.station.sameEndpoint(device)) continue
+                        jobs.remove(id)?.cancelAndJoin()
+                        stations[id] = StationStatus(device)
+                        jobs[id] = launch {
+                            try {
+                                if (device.hasEndpoint) directory.observe(device).collect { state ->
+                                    ensureActive()
+                                    stations[id] = StationStatus(device, state, false)
                                 }
+                            } catch (e: Exception) {
+                                currentCoroutineContext().ensureActive()
+                            } finally {
+                                if (isActive) stations[id] = StationStatus(device, checking = false)
                             }
                         }
-                    } else message = "Не удалось обновить Яндекс Станции"
-                    // Retry failed selected endpoints promptly, even if the socket drops
-                    // just after the directory has been checked.
-                    if (wanted.isEmpty()) {
-                        delay(60_000)
-                    } else {
-                        withTimeoutOrNull(60_000) {
-                            snapshotFlow { wanted.any { stations[it]?.speaker == null } }.first { it }
-                            delay(10_000)
-                        }
+                    }
+                } else message = "Не удалось обновить Яндекс Станции"
+                // Retry failed selected endpoints promptly, even if the socket drops
+                // just after the directory has been checked.
+                if (wanted.isEmpty()) {
+                    delay(60_000)
+                } else {
+                    withTimeoutOrNull(60_000) {
+                        snapshotFlow { wanted.any { stations[it]?.speaker == null } }.first { it }
+                        delay(10_000)
                     }
                 }
             }
+        }
     }
 }

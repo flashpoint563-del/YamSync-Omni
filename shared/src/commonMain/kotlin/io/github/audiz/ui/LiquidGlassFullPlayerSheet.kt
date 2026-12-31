@@ -1112,7 +1112,7 @@ fun LiquidGlassFullPlayerSheet(
                 subtitleColor = artistColor,
                 qualityLabelColor = if (ink) artistColor else subtitleColor.copy(alpha = 0.7f),
                 ink = ink,
-                canSeek = !state.isStation,
+                canSeek = state.canSeek,
                 onSeek = actions.onSeek,
                 onScrubPreviewPositionChange = { scrubPreviewPositionMs = it }
             )
@@ -1281,7 +1281,7 @@ fun LiquidGlassFullPlayerSheet(
                     }
 
                     // 3. Скачать / Сохранить на диск / Удалить файл
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (!state.isStation || state.trackId != null) Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         if (state.isSavingToDisk) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(actionIconSize),
@@ -1312,7 +1312,7 @@ fun LiquidGlassFullPlayerSheet(
                     }
 
                     // 4. Добавить в плейлист
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (!state.isStation || actions.onAddToPlaylist != null) Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         LiquidActionBarButton(
                             icon = if (state.isInPlaylist) Icons.Filled.PlaylistAddCheck else Icons.Filled.PlaylistAdd,
                             contentDescription = "Плейлисты",
@@ -1327,7 +1327,7 @@ fun LiquidGlassFullPlayerSheet(
                     }
 
                     // 5. Таймер сна
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (!state.isStation || actions.onOpenSleepTimer != null) Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         LiquidActionBarButton(
                             icon = if (state.isSleepTimerActive) Icons.Filled.Bedtime else Icons.Outlined.Bedtime,
                             contentDescription = "Таймер сна",
@@ -1342,7 +1342,7 @@ fun LiquidGlassFullPlayerSheet(
                     }
 
                     // 6. Текст песни (синхронизированный по таймингу)
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (!state.isStation || actions.onToggleLyrics != null) Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                         LiquidActionBarButton(
                             icon = if (state.isLyricsVisible) Icons.Filled.Lyrics else Icons.Outlined.Lyrics,
                             contentDescription = if (state.isLyricsVisible) "Скрыть текст" else "Текст песни",

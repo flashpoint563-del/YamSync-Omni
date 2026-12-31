@@ -50,6 +50,8 @@ internal actual fun Station.connect(token: String): Flow<SpeakerState> = callbac
             put("command", command)
             if (command == "setVolume") {
                 put("volume", requireNotNull(trackId).toFloat())
+            } else if (command == "rewind") {
+                put("position", requireNotNull(trackId).toDouble())
             } else if (trackId != null) {
                 put("type", "track")
                 put("id", trackId)
@@ -73,10 +75,13 @@ internal actual fun Station.connect(token: String): Flow<SpeakerState> = callbac
             val id = field("id")?.contentOrNull?.substringBefore(':')?.takeIf {
                 field("type")?.contentOrNull.equals("track", ignoreCase = true) && (it.toLongOrNull() ?: 0L) > 0
             }
+            val cover = ((player?.get("extra") as? JsonObject)?.get("coverURI") as? JsonPrimitive)
+                ?.contentOrNull?.removePrefix("https://")?.takeIf { it.startsWith("avatars.yandex.net/") ||
+                    it.startsWith("avatars.mds.yandex.net/") }
             trySend(SpeakerState(
                 playing, title, id, field("subtitle")?.contentOrNull.orEmpty(),
                 millis("duration"), millis("progress"), (state["volume"] as? JsonPrimitive)?.floatOrNull,
-                field("hasNext")?.booleanOrNull != false, field("hasPrev")?.booleanOrNull != false, connection
+                field("hasNext")?.booleanOrNull == true, field("hasPrev")?.booleanOrNull == true, connection, cover
             ) { command, value -> webSocket.command(command, value) })
         }
 

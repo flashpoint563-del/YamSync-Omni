@@ -231,6 +231,9 @@ fun ArtistTracksList(
     onDeleteTrack: ((trackId: String, trackTitle: String, artistName: String) -> Unit)? = null,
     onAddToPlaylist: ((FullTrackInfo) -> Unit)? = null,
     onRemoveFromPlaylist: ((FullTrackInfo) -> Unit)? = null,
+    queueIndex: Int? = null,
+    onSelectQueueRow: ((Int) -> Unit)? = null,
+    onEditQueueRow: ((Int, Int?) -> Unit)? = null,
     onPlayNext: ((FullTrackInfo) -> Unit)? = null,
     onAddToQueue: ((FullTrackInfo) -> Unit)? = null,
     onOpenTrackArtist: ((FullTrackInfo) -> Unit)? = null,
@@ -452,7 +455,7 @@ fun ArtistTracksList(
                                 is AlbumDisplayRow.TrackRow -> row.lazyKey
                             }
                         }
-                    ) { _, row ->
+                    ) { rowIndex, row ->
                         when (row) {
                             is AlbumDisplayRow.DiscHeader -> {
                                 if (isDejaVu) {
@@ -490,7 +493,7 @@ fun ArtistTracksList(
                                     track.artists.joinToString { it.name }
                                 }
                                 val isCurrentTrackDownloading = isTrackDownloading && downloadingTrackId == track.id
-                                val isCurrentTrackActive = playingTrackId != null &&
+                                val isCurrentTrackActive = (queueIndex == null || queueIndex == rowIndex) && playingTrackId != null &&
                                     matchesTrackTarget(track, playingTrackId) &&
                                     (isPlaying || isPaused)
                                 val isCurrentTrackPlaying = isCurrentTrackActive && isPlaying && !isPaused
@@ -526,7 +529,13 @@ fun ArtistTracksList(
                                         designStyle = designStyle
                                     ),
                                     actions = TrackItemActions(
-                                        onPlay = { onPlayTrack(track.id, track.title, artistsString) },
+                                        onPlay = {
+                                            if (onSelectQueueRow != null) onSelectQueueRow(rowIndex)
+                                            else onPlayTrack(track.id, track.title, artistsString)
+                                        },
+                                        queueEdit = if (queueIndex != null && rowIndex > queueIndex && onEditQueueRow != null) {
+                                            QueueRowEdit(rowIndex, queueIndex + 1, tracks.lastIndex, onEditQueueRow)
+                                        } else null,
                                         onTogglePlayPause = onTogglePlayPause,
                                         onSeek = onSeek,
                                         onDownload = { onDownloadTrack(track.id, track.title, artistsString) },

@@ -42,6 +42,9 @@ object AndroidMediaRuntime {
     @Volatile
     var onAiStateChanged: (() -> Unit)? = null
 
+    fun handleStationVolume(direction: Int, pressed: Boolean): Boolean =
+        sharedViewModel?.handleStationVolume(direction, pressed) == true
+
     fun getViewModelOrNull(): SearchViewModel? = sharedViewModel
 
     fun getOrCreateViewModel(context: Context): SearchViewModel {

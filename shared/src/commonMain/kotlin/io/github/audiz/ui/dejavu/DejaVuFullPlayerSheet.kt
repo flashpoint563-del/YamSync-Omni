@@ -765,7 +765,7 @@ fun DejaVuFullPlayerSheet(
                                         val targetMs = scrubPreviewPositionMs ?: posProvider()
                                         if (durationMs > 0L) (targetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                                     },
-                                    enabled = !state.isStation && durationMs > 0L,
+                                    enabled = state.canSeek && durationMs > 0L,
                                     onSeekStart = { frac ->
                                         if (durationMs > 0L) {
                                             scrubPreviewPositionMs = (frac * durationMs).toLong()

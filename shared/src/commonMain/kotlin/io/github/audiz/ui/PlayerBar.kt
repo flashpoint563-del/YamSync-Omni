@@ -83,6 +83,7 @@ data class PlayerBarState(
     val isLocalSubstituted: Boolean = false,
     val isTv: Boolean = false,
     val isStation: Boolean = false,
+    val canSeek: Boolean = true,
 )
 
 /**

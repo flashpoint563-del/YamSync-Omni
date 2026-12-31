@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import io.github.audiz.api.YnisonRemote
 import io.github.audiz.api.TvCommand
 import io.github.audiz.player.TvQueueManager
+import io.github.audiz.player.StationQueue
+import io.github.audiz.player.StationQueues
 import io.github.audiz.player.PlaybackDevices
 import io.github.audiz.player.PlaybackDevice
 import io.github.audiz.player.PlaybackSession
@@ -116,14 +118,21 @@ class SearchViewModel(
                 ?: FullTrackInfo(id = id, title = current.title, durationMs = current.duration)
         }
     private var transferJob: Job? = null
-    private var tvTimerTarget by mutableStateOf<String?>(null)
+    private var timerDevice by mutableStateOf<PlaybackDevice?>(null)
     private var tvSelectionJob: Job? = null
 
     private fun routeToTv(trackId: String, title: String, info: FullTrackInfo?, albumId: Long? = null): Boolean {
         if (!devices.remote) return false
         if (devices.station) {
             val id = info?.resolvedYandexTrackId() ?: trackId.substringBefore(':')
-            if (remoteSession?.speaker?.playTrack(id) != true) showMessage("Не удалось передать трек на Станцию")
+            val queue = stationQueue
+            val index = queue?.ordered?.indexOfFirst { it.id == id } ?: -1
+            if (trackListCoordinator.isTvQueue && index >= 0) {
+                stationQueues.select(index)
+            } else if ((id.toLongOrNull() ?: 0) > 0) {
+                val track = info?.copy(id = id) ?: FullTrackInfo(id, title = title)
+                stationQueues.startList("Очередь", listOf(track), 0)
+            } else showMessage("Этот трек доступен только на телефоне")
             return true
         }
         val current = selectedTv
@@ -1006,6 +1015,17 @@ class SearchViewModel(
 
     // 📂 МЕНЕДЖЕР ПОЛЬЗОВАТЕЛЬСКИХ МЕДИА (Папки, файлы, M3U):
     private val tvQueue = TvQueueManager(scope, tvRemote, repository, waveManager, { selectedTv }, ::showMessage)
+    private val stationQueues = StationQueues(scope, devices, repository, waveManager, ::showMessage)
+    internal val stationQueue get() = stationQueues.selected
+
+    internal fun selectStationRow(queue: StationQueue, index: Int) {
+        if (queue === stationQueue) stationQueues.select(index)
+    }
+
+    internal fun reorderStationRow(queue: StationQueue, from: Int, to: Int?) {
+        stationQueues.reorder(queue, from, to)
+    }
+
     internal fun connectDevice(device: PlaybackDevice) {
         if (devices.destination != null) return
         if (!sessionFor(device).connected) {
@@ -1024,6 +1044,13 @@ class SearchViewModel(
         }
         devices.choose(device)
         selectedTv?.let(tvQueue::onSnapshot)
+    }
+
+    internal fun handleStationVolume(direction: Int, pressed: Boolean): Boolean {
+        val current = remoteSession ?: return false
+        val volume = current.speaker?.volume ?: return false
+        if (pressed) sendRemote(current, TvCommand.Volume((volume + direction * 0.1f).coerceIn(0f, 1f)))
+        return true
     }
 
     internal fun sendRemote(source: PlaybackSession, command: TvCommand) {
@@ -1045,13 +1072,44 @@ class SearchViewModel(
             return
         }
         val speaker = current.speaker ?: return
-        when (command) {
-            is TvCommand.Pause -> if (speaker.playing == command.paused) speaker.togglePlayback()
+        val id = current.device.id
+        val queue = stationQueues.queueFor(id, speaker)
+        if (queue != null && command is TvCommand.Skip) {
+            stationQueues.select(queue.index + command.direction)
+            return
+        }
+        val accepted = when (command) {
+            is TvCommand.Seek -> speaker.seek(command.ms)
+            is TvCommand.Pause -> if (speaker.playing == command.paused) speaker.togglePlayback() else return
             is TvCommand.Skip -> if (command.direction > 0) speaker.next() else speaker.previous()
             is TvCommand.Volume -> speaker.setVolume(command.value)
             else -> return
         }
+        if (!accepted) {
+            showMessage("Нет связи со Станцией")
+            return
+        }
+        if (command is TvCommand.Seek) stationQueues.noteSeek(id, speaker, command.ms)
+        stationCommandJob?.cancel()
+        stationCommandJob = scope.launch {
+            val ack = devices.confirm(id, speaker) { state ->
+                when (command) {
+                    is TvCommand.Seek -> state.trackId == speaker.trackId &&
+                        kotlin.math.abs(state.position() - command.ms.coerceIn(0, speaker.duration)) < 2500
+                    is TvCommand.Pause -> state.playing != command.paused
+                    is TvCommand.Skip -> state.trackId != speaker.trackId || state.title != speaker.title ||
+                        state.position() + 1500 < speaker.position()
+                    is TvCommand.Volume -> kotlin.math.abs((state.volume ?: -1f) - command.value) < 0.051f
+                    else -> false
+                }
+            }
+            if (ack == null && current.sameTrack(selectedSession)) {
+                showMessage("Станция не подтвердила команду")
+            }
+        }
     }
+
+    private var stationCommandJob: Job? = null
 
     internal fun transferPlayback(target: PlaybackDevice) {
         if (devices.destination != null || devices.selected == target) return
@@ -1099,11 +1157,17 @@ class SearchViewModel(
     private suspend fun transferToStation(source: PlaybackSession, target: PlaybackDevice): Boolean {
         val speaker = devices.stations[target.id]?.speaker ?: return false
         val id = source.trackId ?: return false
-        if (speaker.trackId == id && speaker.playing) return true
-        if (!speaker.playTrack(id)) return false
-        val result = snapshotFlow { devices.stations[target.id]?.speaker }
-            .first { it?.connection !== speaker.connection || (it !== speaker && it.playing && it.trackId == id) }
-        return result?.connection === speaker.connection
+        stationQueues.release(target.id)
+        val playing = if (speaker.trackId == id && speaker.playing) speaker else {
+            if (!speaker.playTrack(id)) return false
+            devices.confirm(target.id, speaker, 10000) { it.playing && it.trackId == id } ?: return false
+        }
+        val position = source.position().coerceIn(0, playing.duration)
+        if (!playing.canSeek || position < 1500) return true
+        if (!playing.seek(position)) return false
+        return devices.confirm(target.id, playing) {
+            it.playing && it.trackId == id && kotlin.math.abs(it.position() - position) < 2500
+        } != null
     }
 
     private suspend fun transferToTv(source: PlaybackSession, target: PlaybackDevice): Boolean {
@@ -1208,18 +1272,21 @@ class SearchViewModel(
             }
             DeviceType.STATION -> {
                 val speaker = devices.stations[device.id]?.speaker ?: return PlaybackSession(device, connected = false)
+                val queue = stationQueues.queueFor(device.id, speaker)
                 val track = tvMetadata?.takeIf { it.id == speaker.trackId }
-                    ?: FullTrackInfo(speaker.trackId.orEmpty(), title = speaker.title, durationMs = speaker.duration)
+                    ?: FullTrackInfo(speaker.trackId.orEmpty(), title = speaker.title, durationMs = speaker.duration, coverUri = speaker.coverUri)
                 val artist = speaker.artist.ifBlank { track.artists.joinToString { it.name } }
                 return PlaybackSession(device, track, artist, speaker.playing,
                     speaker.duration.takeIf { it > 0 } ?: track.durationMs, speaker::position,
-                    volume = speaker.volume, canNext = speaker.canNext,
-                    canPrevious = speaker.canPrevious, speaker = speaker)
+                    queue = queue?.ordered.orEmpty(), index = queue?.index ?: -1,
+                    volume = speaker.volume, canNext = queue?.canNext ?: speaker.canNext,
+                    canPrevious = queue?.let { it.index > 0 } ?: speaker.canPrevious, speaker = speaker)
             }
         }
     }
 
-    val tvQueueTracks get() = selectedTv?.let { tvQueue.tracks(it) }
+    val tvQueueTracks get() = if (devices.station) stationQueue?.ordered.orEmpty()
+        else selectedTv?.let { tvQueue.tracks(it) }
     var tvEnded by mutableStateOf(false)
         private set
 
@@ -1234,11 +1301,16 @@ class SearchViewModel(
         tvRemote.send(current, TvCommand.Pause(!play))
     }
 
-    val tvWaveActive get() = selectedTv?.let { tvQueue.seeds != null || it.isWave } == true
+    val tvWaveActive get() = if (devices.station) stationQueue?.seeds != null
+        else selectedTv?.let { tvQueue.seeds != null || it.isWave } == true
     val waveTileActive get() = if (devices.remote) tvWaveActive else isWaveMode && (playerIsPlaying || playerIsPaused)
-    val waveTilePlaying get() = waveTileActive && (selectedTv?.let { !it.paused && !tvEnded } ?: (playerIsPlaying && !playerIsPaused))
-    val waveTileTrack get() = if (devices.remote) tvTrack else activeWaveTrack
-    val waveTileTitle get() = if (devices.remote) (tvQueue.title ?: "Моя волна").takeIf { tvWaveActive } else currentWaveTitle
+    val waveTilePlaying get() = waveTileActive && (remoteSession?.playing ?: (playerIsPlaying && !playerIsPaused))
+    val waveTileTrack get() = if (devices.remote) remoteSession?.track else activeWaveTrack
+    val waveTileTitle get() = when {
+        devices.station -> stationQueue?.title?.takeIf { tvWaveActive }
+        devices.remote -> (tvQueue.title ?: "Моя волна").takeIf { tvWaveActive }
+        else -> currentWaveTitle
+    }
 
     val localMediaManager = LocalMediaManager()
 
@@ -1640,14 +1712,18 @@ class SearchViewModel(
 
     val sleepTimerState: io.github.audiz.player.SleepTimerState get() = playbackManager.sleepTimerState
     fun startSleepTimer(minutes: Int, finishAtEndOfTrack: Boolean) {
-        if (devices.remote && selectedTv == null) return
-        val target = selectedTv?.active?.id
-        tvTimerTarget = target
-        if (target == null) {
+        val target = devices.selected
+        if (remoteSession?.connected == false) {
+            showMessage("Нет связи с выбранным устройством")
+            return
+        }
+        timerDevice = target.takeIf { devices.remote }
+        if (!devices.remote) {
             playbackManager.startSleepTimer(minutes, finishAtEndOfTrack)
         } else {
             playbackManager.startSleepTimer(minutes, finishAtEndOfTrack) { finish ->
-                tvRemote.pauseForTimer(target, finish)
+                if (target.type == DeviceType.STATION) devices.pauseForTimer(target.id, finish)
+                else tvRemote.pauseForTimer(target.id, finish)
             }
         }
     }
@@ -1878,11 +1954,13 @@ class SearchViewModel(
         playbackManager.changeSkipTrackSilence(settingsManager.skipTrackSilence)
         scope.launch {
             snapshotFlow { currentAccessToken }.collectLatest { token ->
-                if (tvTimerTarget != null) {
+                if (timerDevice != null && sleepTimerState.isActive) {
                     playbackManager.cancelSleepTimer(notify = false)
-                    tvTimerTarget = null
+                    timerDevice = null
                 }
+                stationCommandJob?.cancel()
                 transferJob?.cancel()
+                stationQueues.reset()
                 devices.reset()
                 tvSnapshot = null
                 tvQueue.reset()
@@ -1901,12 +1979,16 @@ class SearchViewModel(
                             }
                             delay(5000)
                         }
-                        devices.observeStations(stationDirectory)
+                        devices.observeStations(stationDirectory) {
+                            stationQueues.retainedIds + setOfNotNull(timerDevice?.takeIf {
+                                it.type == DeviceType.STATION && sleepTimerState.isActive
+                            }?.id)
+                        }
                     }
                     snapshotFlow {
                         val needed = visibleTvPlayers > 0 || devices.selected.type == DeviceType.TV ||
                             devices.destination != null || tvQueue.needsConnection ||
-                            (tvTimerTarget != null && sleepTimerState.isActive)
+                            (timerDevice?.type == DeviceType.TV && sleepTimerState.isActive)
                         if (needed) tvRefresh else null
                     }.collectLatest { generation ->
                         if (generation != null) tvRemote.observe()
@@ -1963,9 +2045,9 @@ class SearchViewModel(
                 if (list.isTvQueue && isTracksListVisible) tvQueueTracks?.let { list to it } else null
             }.collectLatest { target ->
                 if (target == null) return@collectLatest
-                val tv = selectedTv ?: return@collectLatest
+                val session = remoteSession ?: return@collectLatest
                 val list = target.first
-                tvQueue.enrich(target.second, tvQueue.index(tv)) { tracks ->
+                tvQueue.enrich(target.second, session.index) { tracks ->
                     if (list === trackListCoordinator && tvQueueTracks == target.second) {
                         list.updateTvQueue(tracks)
                     }
@@ -2139,7 +2221,7 @@ class SearchViewModel(
     private fun startTvWave(title: String?, seeds: List<String>): Boolean {
         if (!devices.remote) return false
         if (devices.station) {
-            showMessage("Для запуска волны выберите телефон или телевизор")
+            stationQueues.startWave(title, seeds)
             return true
         }
         val tv = selectedTv
@@ -2158,6 +2240,11 @@ class SearchViewModel(
     }
 
     fun playWaveTrack(index: Int = waveCurrentIndex, source: TrackPlaySource = TrackPlaySource.PLAY) {
+        if (devices.station) {
+            stationQueues.startList(currentWaveTitle ?: "Моя волна", waveTracks.toList(), index,
+                seeds = currentWaveSeeds, radioId = waveRadioSessionId)
+            return
+        }
         if (devices.remote && selectedTv == null) {
             waveTracks.getOrNull(index)?.let { routeToTv(it.id, it.title, it) }
             return
@@ -2187,6 +2274,10 @@ class SearchViewModel(
     }
 
     fun togglePlayPauseWave() {
+        if (devices.station && tvWaveActive) {
+            remoteSession?.let { sendRemote(it, TvCommand.Pause(it.playing)) }
+            return
+        }
         selectedTv?.let {
             if (tvWaveActive) setTvPlaying(it.paused || tvEnded)
             else startTvWave(null, emptyList())
@@ -2213,7 +2304,8 @@ class SearchViewModel(
 
     fun selectWaveTheme(theme: ThematicWavePreset? = null) {
         if (devices.remote) {
-            if (tvWaveActive && tvQueue.seeds == theme?.seeds.orEmpty()) togglePlayPauseWave()
+            val seeds = if (devices.station) stationQueue?.seeds else tvQueue.seeds
+            if (tvWaveActive && seeds == theme?.seeds.orEmpty()) togglePlayPauseWave()
             else startTvWave(theme?.title, theme?.seeds.orEmpty())
             return
         }
@@ -2605,8 +2697,17 @@ class SearchViewModel(
     }
 
     private fun startTvList(trackId: String, shuffle: Boolean = false): Boolean {
-        val current = selectedTv ?: return false
         if (trackListCoordinator.isTvQueue && !shuffle) return false
+        if (devices.station) {
+            val info = loadedTracks.firstOrNull { it.id == trackId || it.realId == trackId }
+            val id = info?.resolvedYandexTrackId() ?: trackId.substringBefore(':')
+            val list = TvQueueManager.playlist(loadedTracks.toList(), trackListCoordinator.allTrackIds)
+            val skipped = maxOf(loadedTracks.size, trackListCoordinator.allTrackIds.size) - list.size
+            if (skipped > 0) showMessage("Без идентификатора Яндекс Музыки пропущено треков: $skipped")
+            stationQueues.startList(trackListCoordinator.currentScreenTitle, list, list.indexOfFirst { it.id == id }, shuffle)
+            return true
+        }
+        val current = selectedTv ?: return false
         val track = loadedTracks.firstOrNull { it.id == trackId || it.realId == trackId } ?: return false
         tvSelectionJob?.cancel()
         tvQueue.startPlaylist(current, trackListCoordinator.currentScreenTitle, loadedTracks.toList(),
@@ -3359,7 +3460,7 @@ class SearchViewModel(
      * 🎶 Переключить отображение экрана очереди воспроизведения
      */
     fun toggleQueueView() {
-        if (selectedTv != null) {
+        if (devices.remote) {
             if (trackListCoordinator.isTvQueue && isTracksListVisible) closeArtistTracks()
             else openQueueView()
             return
@@ -3384,15 +3485,17 @@ class SearchViewModel(
     fun openQueueView(origin: TracksListOrigin = TracksListOrigin.HOME) {
         queueScrollRequest = null
         closeAllTrackListPreviews()
-        selectedTv?.let { tv ->
+        remoteSession?.let { session ->
+            if (session.queue.isEmpty()) return
             val list = createTrackListCoordinator().apply {
                 isBrowsingPreview = true
                 isTvQueue = true
             }
             trackListNavigation.browse(list, null)
-            list.setExternalCollection(tvQueue.title ?: "Очередь · ${tv.active?.name}", tvQueue.tracks(tv))
+            val name = if (devices.station) stationQueue?.title else tvQueue.title
+            list.setExternalCollection(name ?: "Очередь · ${session.device.name}", session.queue)
             list.tracksListOrigin = origin
-            tv.trackId?.let { requestScrollToTrack(it) }
+            session.trackId?.let { requestScrollToTrack(it) }
             return
         }
         trackListCoordinator.openQueueView(
@@ -3539,11 +3642,22 @@ class SearchViewModel(
         }
     }
 
-    val upNextState get() = if (selectedTv != null) tvQueue.upNext.state else playbackManager.upNextQueue.state
-    val upNextContinuationTitle get() = if (selectedTv != null) tvQueue.title ?: "Очередь ТВ" else if (isWaveMode) currentWaveTitle ?: "Моя Волна"
+    val upNextState get() = when {
+        devices.station -> stationQueue?.inserts ?: io.github.audiz.player.UpNextState()
+        devices.remote -> tvQueue.upNext.state
+        else -> playbackManager.upNextQueue.state
+    }
+    val upNextContinuationTitle get() = if (devices.station) stationQueue?.title ?: "Станция"
+        else if (selectedTv != null) tvQueue.title ?: "Очередь ТВ" else if (isWaveMode) currentWaveTitle ?: "Моя Волна"
         else trackListNavigation.active.currentScreenTitle
 
     fun addToUpNext(track: FullTrackInfo, first: Boolean = false) {
+        if (devices.station) {
+            val id = track.resolvedYandexTrackId() ?: track.id.substringBefore(':')
+            if ((id.toLongOrNull() ?: 0L) <= 0L) return showMessage("Локальный файл недоступен на Станции")
+            stationQueues.edit { add(track.copy(id = id), first) }
+            return
+        }
         if (devices.remote && selectedTv == null) {
             showMessage("Очередь выбранного устройства недоступна")
             return
@@ -3557,18 +3671,21 @@ class SearchViewModel(
     }
 
     fun removeFromUpNext(key: Long) {
+        if (devices.station) return stationQueues.edit { remove(key) }
         if (selectedTv != null) return tvQueue.changePending { remove(key) }
         playbackManager.upNextQueue.remove(key)
         playbackManager.refreshUpNextPreload()
     }
 
     fun moveUpNext(key: Long, offset: Int) {
+        if (devices.station) return stationQueues.edit { move(key, offset) }
         if (selectedTv != null) return tvQueue.changePending { move(key, offset) }
         playbackManager.upNextQueue.move(key, offset)
         playbackManager.refreshUpNextPreload()
     }
 
     fun clearUpNext() {
+        if (devices.station) return stationQueues.edit { clearPending() }
         if (selectedTv != null) return tvQueue.changePending { clearPending() }
         playbackManager.upNextQueue.clearPending()
         playbackManager.refreshUpNextPreload()
@@ -3605,6 +3722,13 @@ class SearchViewModel(
         session: LastPlaybackSession? = null,
         allIds: List<String> = tracks.map { it.id }
     ) {
+        if (devices.station) {
+            val list = TvQueueManager.playlist(tracks, allIds)
+            val id = tracks.firstOrNull { it.id == startTrackId || it.realId == startTrackId }
+                ?.resolvedYandexTrackId() ?: startTrackId.substringBefore(':')
+            stationQueues.startList(collectionTitle, list, list.indexOfFirst { it.id == id })
+            return
+        }
         nonPlaylistPlaySourceTitle = null
         val queue = playbackListForNavigation()
         queue.setExternalCollection(

@@ -433,6 +433,9 @@ fun DejaVuTrackItemRow(
                                 }
                             }
 
+                            actions.queueEdit?.let { edit ->
+                                io.github.audiz.ui.QueueRowMenu(edit) { menuExpanded = false }
+                            }
                             if (actions.onPlayNext != null || actions.onAddToQueue != null) {
                                 HorizontalDivider()
                                 if (actions.onPlayNext != null) {

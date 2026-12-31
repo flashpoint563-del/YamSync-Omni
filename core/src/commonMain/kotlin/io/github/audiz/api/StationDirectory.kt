@@ -91,6 +91,7 @@ class SpeakerState internal constructor(
     val canNext: Boolean,
     val canPrevious: Boolean,
     val connection: Any,
+    val coverUri: String?,
     private val send: (String, String?) -> Boolean
 ) {
     private val received = kotlin.time.TimeSource.Monotonic.markNow()
@@ -99,6 +100,8 @@ class SpeakerState internal constructor(
         return (progress + elapsed).coerceIn(0L, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
     }
 
+    val canSeek get() = trackId != null && duration > 0
+    fun seek(ms: Long) = canSeek && send("rewind", (ms.coerceIn(0, duration) / 1000.0).toString())
     fun setVolume(value: Float) = send("setVolume", value.coerceIn(0f, 1f).toString())
     fun pause() = send("stop", null)
     fun previous() = send("prev", null)

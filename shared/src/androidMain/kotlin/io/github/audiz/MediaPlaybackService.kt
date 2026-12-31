@@ -784,8 +784,13 @@ class MediaPlaybackService : MediaLibraryService() {
         }
 
         override fun handleSetDeviceVolume(volume: Int, flags: Int) = changeVolume { volume / 100f }
-        override fun handleIncreaseDeviceVolume(flags: Int) = changeVolume { it + 0.02f }
-        override fun handleDecreaseDeviceVolume(flags: Int) = changeVolume { it - 0.02f }
+        private fun adjustVolume(direction: Int): ListenableFuture<*> {
+            if (AndroidMediaRuntime.handleStationVolume(direction, true)) return Futures.immediateVoidFuture()
+            return changeVolume { it + direction * 0.02f }
+        }
+
+        override fun handleIncreaseDeviceVolume(flags: Int) = adjustVolume(1)
+        override fun handleDecreaseDeviceVolume(flags: Int) = adjustVolume(-1)
         override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> {
             val session = AndroidMediaRuntime.getViewModelOrNull()?.remoteSession
                 ?: return Futures.immediateVoidFuture()

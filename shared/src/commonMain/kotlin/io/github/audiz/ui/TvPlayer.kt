@@ -94,7 +94,7 @@ internal fun tvPlayer(
         isWave = vm.tvWaveActive,
         waveTitle = vm.waveTileTitle,
         isQueueOpen = vm.trackListCoordinator.isTvQueue && vm.isTracksListVisible,
-        coverUri = info?.effectiveCoverUri,
+        coverUri = current.track?.effectiveCoverUri,
         isMobile = local.isMobile,
         designStyle = local.designStyle,
         playerSnow = local.playerSnow,
@@ -105,7 +105,7 @@ internal fun tvPlayer(
         lyrics = local.lyrics,
         isLyricsLoading = local.isLyricsLoading,
         lyricsError = local.lyricsError,
-        isSleepTimerActive = tv != null && local.isSleepTimerActive,
+        isSleepTimerActive = local.isSleepTimerActive,
         sleepTimerRemainingSeconds = local.sleepTimerRemainingSeconds,
         sleepTimerWaitingForTrackEnd = local.sleepTimerWaitingForTrackEnd,
         isRecordToDisk = info != null && vm.isTrackDownloaded(info.artists.joinToString { it.name }, info.title),
@@ -113,7 +113,8 @@ internal fun tvPlayer(
         playlistCount = info?.let(vm::getTrackPlaylistsCount) ?: 0,
         isFavorite = info != null && vm.isTrackLiked(info),
         isTv = true,
-        isStation = station
+        isStation = station,
+        canSeek = current.canSeek
     )
     // Keep navigation and gestures, but never send local track actions for the TV's track.
     return state to PlayerBarActions(
@@ -131,9 +132,9 @@ internal fun tvPlayer(
         onVolumeChange = { send(TvCommand.Volume(it)) },
         positionStateProvider = { position.longValue },
         livePositionProvider = { current.position() },
-        onOpenQueue = actions.onOpenQueue.takeIf { tv != null },
-        onOpenWaveThemes = actions.onOpenWaveThemes.takeIf { tv != null },
-        onResetWave = actions.onResetWave.takeIf { tv != null },
+        onOpenQueue = actions.onOpenQueue.takeIf { current.queue.isNotEmpty() },
+        onOpenWaveThemes = actions.onOpenWaveThemes.takeIf { current.connected },
+        onResetWave = actions.onResetWave.takeIf { current.connected },
         onToggleFavorite = info?.let { track ->
             {
                 val album = track.albums.firstOrNull()?.id
@@ -143,7 +144,7 @@ internal fun tvPlayer(
         },
         onToggleLyrics = actions.onToggleLyrics.takeIf { info != null },
         onRetryLyrics = actions.onRetryLyrics,
-        onOpenSleepTimer = actions.onOpenSleepTimer.takeIf { tv != null },
+        onOpenSleepTimer = actions.onOpenSleepTimer.takeIf { current.connected },
         onAddToPlaylist = info?.let { track -> { addToPlaylist(track) } },
         onToggleRecordToDisk = info?.takeUnless { state.isRecordToDisk }?.let { track ->
             { vm.downloadTrack(track.id, track.title, track.artists.joinToString { it.name }) }
@@ -202,7 +203,7 @@ private fun TvDialog(vm: SearchViewModel, local: PlayerBarState, dismiss: () -> 
                 }
                 if (current.canTransfer) {
                     if (device.type == DeviceType.STATION) {
-                        Text("Трек начнётся сначала", color = textColor, style = MaterialTheme.typography.bodySmall)
+                        Text("Переносится текущий трек без очереди", color = textColor, style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(enabled = !busy, onClick = { vm.transferPlayback(device) }) {
                         Text(if (devices.destination == device) "Переносим…" else "Перенести воспроизведение")
@@ -218,6 +219,7 @@ private fun TvDialog(vm: SearchViewModel, local: PlayerBarState, dismiss: () -> 
         icon = Icons.Filled.Devices,
         listState = listState,
         onDismiss = dismiss,
+        onVolumeKey = if (current.speaker?.volume != null) vm::handleStationVolume else null,
         trailingContent = {
             IconButton(enabled = !busy, onClick = { devices.generation++; vm.refreshTvDevices() }) {
                 Icon(Icons.Filled.Refresh, "Обновить список устройств")
@@ -244,6 +246,11 @@ private fun TvDialog(vm: SearchViewModel, local: PlayerBarState, dismiss: () -> 
                 accent = accent,
                 onClick = dismiss
             ) {
+                if (vm.stationQueue != null) {
+                    Text("Очередь на телефоне · требуется связь со Станцией",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodySmall, color = textColor)
+                }
                 if (atEnd && vm.tvWaveActive) {
                     TextButton(onClick = { vm.setTvPlaying(true); dismiss() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                         Text("Продолжить волну")

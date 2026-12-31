@@ -7,6 +7,8 @@ import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import io.github.audiz.auto.AndroidMediaRuntime
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -45,6 +47,16 @@ class MainActivity : ComponentActivity() {
         val path = uri?.let { AndroidFilePickerBridge.resolveDocUriToPath(applicationContext, it) }
         pendingFileCallback?.invoke(path)
         pendingFileCallback = null
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> return super.dispatchKeyEvent(event)
+        }
+        if (AndroidMediaRuntime.handleStationVolume(direction, event.action == KeyEvent.ACTION_DOWN)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

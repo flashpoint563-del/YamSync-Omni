@@ -177,7 +177,7 @@ class PlaybackManager(
      * [finished] = false означает, что трек не доигран (ошибка), и о завершении Волне не сообщаем.
      */
     internal fun advanceAfterTrackEnd(prevId: String? = trackId, crossfadeMs: Long, finished: Boolean = true) {
-        if (finished && sleepTimerState.isActive && sleepTimerState.waitingForTrackEnd) {
+        if (finished && !remoteSleepTimer && sleepTimerState.isActive && sleepTimerState.waitingForTrackEnd) {
             val current = sleepTimerState
             sleepTimerJob?.cancel()
             sleepTimerJob = null
@@ -403,6 +403,7 @@ class PlaybackManager(
         private set
     var onSleepTimerStatusMessage: ((String) -> Unit)? = null
     private var sleepTimerJob: Job? = null
+    private var remoteSleepTimer = false
 
     val isShuffleEnabled: Boolean get() = queueManager.isShuffleEnabled
     val repeatMode: RepeatMode3 get() = queueManager.repeatMode
@@ -707,6 +708,7 @@ class PlaybackManager(
         val clamped = SleepTimerMath.clampMinutes(minutes)
         rememberSleepDuration(clamped)
         sleepTimerJob?.cancel()
+        remoteSleepTimer = remoteExpiry != null
         val totalSeconds = clamped * 60L
         sleepTimerState = SleepTimerState(
             isActive = true,
@@ -725,8 +727,8 @@ class PlaybackManager(
                     val stopped = remoteExpiry(finishTrack)
                     sleepTimerState = sleepTimerState.copy(isActive = false, waitingForTrackEnd = false)
                     onSleepTimerStatusMessage?.invoke(
-                        if (stopped) "Таймер сна: воспроизведение на ТВ остановлено"
-                        else "Таймер сна: не удалось подтвердить остановку на выбранном ТВ"
+                        if (stopped) "Таймер сна: воспроизведение остановлено"
+                        else "Таймер сна: не удалось подтвердить остановку на устройстве"
                     )
                     break
                 }
@@ -782,6 +784,7 @@ class PlaybackManager(
     }
 
     fun cancelSleepTimer(notify: Boolean = true) {
+        remoteSleepTimer = false
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         val current = sleepTimerState
@@ -2100,7 +2103,7 @@ class PlaybackManager(
     }
 
     internal fun isPlaylistFinishedForAutoAdvance(activeId: String?): Boolean {
-        if (sleepTimerState.isActive && sleepTimerState.waitingForTrackEnd) return true
+        if (!remoteSleepTimer && sleepTimerState.isActive && sleepTimerState.waitingForTrackEnd) return true
         if (waveBridge?.isWaveMode == true || hasUpNextTransition) return false
         if (queueManager.repeatMode != RepeatMode3.OFF) return false
         val loaded = queueSource.getLoadedTracks()

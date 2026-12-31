@@ -2430,7 +2430,13 @@ private fun TracksScreenLayer(
 
     val renderTracksList: @Composable (Dp, Dp, Modifier) -> Unit = { topPad, bottomPad, listModifier ->
         val tv = searchViewModel.remoteSession
+        val queue = searchViewModel.stationQueue?.takeIf {
+            coordinator.isTvQueue && it.ordered.map { track -> track.id } == tracks.map { track -> track.id }
+        }
         ArtistTracksList(
+            queueIndex = queue?.index,
+            onSelectQueueRow = queue?.let { { index -> searchViewModel.selectStationRow(it, index) } },
+            onEditQueueRow = queue?.let { { from, to -> searchViewModel.reorderStationRow(it, from, to) } },
             tracks = tracks,
             canLoadMore = coordinator.canLoadMore,
             onLoadMore = { coordinator.loadNextPage() },
